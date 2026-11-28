@@ -288,6 +288,7 @@ const CO_SIZE = 8, DIV_SIZE = 32, CO_KIND: Record<string, string> = { barracks: 
 const TOWN = 9, FORT = 6; // town-centre reach and fortified-line spacing, in squares
 const LINE_DEPTH = 2, LINE_GATE = 20, LINE_MAX = 240; // a defence line: under fire 2 squares before the line, a 2-square gate after 20 solid ones, 240 squares at most
 const STEP = 1 / 20; // seconds of play in one step of the battle's rules
+const WORDS = 40, PUFFS = 15000; // at most so many FLANKED words on screen, and so many puffs of smoke, dust and sparks in the air (the oldest go first)
 const DOT = ['#6ab8ff', '#ff5a40', '#d8d4c8', '#7ad860', '#ffc040', '#d07ae0']; // each side's colour on the radar and icons
 const FLAG = [['#5a8ac0', '#3a5a80'], ['#c85040', '#8a3428'], ['#d8d4c8', '#9a968a'], ['#5a9a40', '#3a6a28'], ['#d0a038', '#8a6a20'], ['#a060b0', '#6a3a78']];
 // how many sides and whether it's teams, read before the map is made (the map's symmetry depends on it)
@@ -453,6 +454,7 @@ export class Puffs {
   cols: string[] = []; private colIx = new Map<string, number>();
   push(...ps: Puff[]) {
     for (const p of ps) {
+      if (this.n >= PUFFS) this.drop(PUFFS >> 3); // (at the ceiling: the oldest eighth, the most faded, makes way)
       if (this.n === this.x.length) for (const k of ['x', 'y', 'vx', 'vy', 't', 'life', 'g', 's', 'c', 'glow'] as const) { const a = this[k], b = new (a.constructor as Float64ArrayConstructor)(a.length * 2); b.set(a); (this as Record<string, unknown>)[k] = b; }
       let ci = this.colIx.get(p.c); if (ci === undefined) { ci = this.cols.length; this.cols.push(p.c); this.colIx.set(p.c, ci); }
       const i = this.n++;
@@ -462,6 +464,7 @@ export class Puffs {
     return this.n;
   }
   get length() { return this.n; }
+  private drop(k: number) { for (const a of [this.x, this.y, this.vx, this.vy, this.t, this.life, this.g, this.s, this.c, this.glow]) a.copyWithin(0, k, this.n); this.n -= k; }
   // a step of their lives: drifting, falling where they fall, and the spent ones dropped (the rest keep their order)
   age(dt: number) {
     const { x, y, vx, vy, t, life, g, s, c, glow } = this; let k = 0;
@@ -2585,12 +2588,15 @@ export class Game {
       if (x < -8 || x > this.FW + 8 || y < -8 || y > this.FH + 8) continue;
       ctx.fillStyle = C.ink; ctx.fillRect(x - 1, y - 1, 7, 5); ctx.fillRect(x - 1, y, 2, 9); ctx.fillStyle = C.cream; ctx.fillRect(x, y, 5, 3); ctx.fillRect(x, y, 1, 8);
     }
-    // FLANKED / REAR HIT: a word rising off armour hit where it's thin
-    for (const w of this.words) {
-      const [wx, wy] = this.scr(w), lift = Math.round(w.t * 14), a = Math.min(1, (1.2 - w.t) * 3);
-      if (a <= 0) continue;
-      ctx.globalAlpha = a; text(ctx, w.s, Math.round(wx - vx - textWidth(w.s) / 2), Math.round(wy - vy) - 24 - lift, C.warn, 1, C.ink); ctx.globalAlpha = 1;
+    // FLANKED / REAR HIT: a word rising off armour hit where it's thin. At most the newest WORDS on screen: in a huge battle
+    // there were a thousand at once, which no one can read
+    const shownWords: { w: (typeof this.words)[number]; x: number; y: number; a: number }[] = [];
+    for (let i = this.words.length - 1; i >= 0 && shownWords.length < WORDS; i--) {
+      const w = this.words[i], [wx, wy] = this.scr(w), a = Math.min(1, (1.2 - w.t) * 3), x = Math.round(wx - vx - textWidth(w.s) / 2), y = Math.round(wy - vy) - 24 - Math.round(w.t * 14);
+      if (a <= 0 || x > this.FW || y > this.FH || x < -60 || y < -12) continue;
+      shownWords.push({ w, x, y, a });
     }
+    for (let i = shownWords.length - 1; i >= 0; i--) { const { w, x, y, a } = shownWords[i]; ctx.globalAlpha = a; text(ctx, w.s, x, y, C.warn, 1, C.ink); ctx.globalAlpha = 1; } // (oldest first, as before: the newest on top)
     // selection brackets and health pips
     for (const u of this.units) {
       if (!u.selected) continue;
