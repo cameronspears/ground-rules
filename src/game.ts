@@ -1217,7 +1217,7 @@ export class Game {
       if (e.button === 1) { M.mid = true; e.preventDefault(); return; }
       if (this.uiClick(e.button)) return;
       if (this.placing) { if (e.button === 0) { if (this.placing.key === 'derrick') this.orderBlock([this.placeAt(this.placing)]); else this.planFrom = this.groundAt(M.x + this.vx, M.y + this.vy); } else if (this.planFrom) this.planFrom = null; else this.placing = null; return; } // press, drag to plan a line of wall or a block of buildings, let go to order it (a click is one)
-      if (this.aiming === 'attack') { if (e.button === 0) this.command(M.x + this.vx, M.y + this.vy, true); this.aiming = null; return; }
+      if (this.aiming === 'attack') { if (e.button === 0) this.command(M.x + this.vx, M.y + this.vy, true, undefined, this.bldAtScreen(M.x + this.vx, M.y + this.vy)); this.aiming = null; return; }
       if (this.aiming === 'barrage' || this.aiming === 'orbital') { if (e.button === 0) this.callIn(0, this.aiming, ...this.groundAt(M.x + this.vx, M.y + this.vy)); this.aiming = null; return; } // (AUTOPILOT's call-ins)
       if (this.aiming === 'guard') { if (e.button === 0) this.guardFrom = this.groundAt(M.x + this.vx, M.y + this.vy); else this.aiming = null; return; } // press: a click guards, a drag patrols
       if (e.button === 0) { M.down = true; M.sx = M.x; M.sy = M.y; M.drag = false; }
@@ -1230,7 +1230,7 @@ export class Game {
           const [gx, gy] = this.groundAt(M.x + this.vx, M.y + this.vy);
           this.setRally(this.selBld, gx, gy); this.markers.push({ x: gx, y: gy, t: 0 }); audio.click();
         } else if (this.intent(M.x + this.vx, M.y + this.vy).kind === 'move') { M.rdown = true; M.rsx = M.x + this.vx; M.rsy = M.y + this.vy; } // a move waits for the release: it may be a drag
-        else this.command(M.x + this.vx, M.y + this.vy);
+        else this.command(M.x + this.vx, M.y + this.vy, false, undefined, this.bldAtScreen(M.x + this.vx, M.y + this.vy));
       }
     });
     addEventListener('pointermove', (e) => {
@@ -1252,7 +1252,7 @@ export class Game {
         return;
       }
       if (e.button === 1) M.mid = false;
-      if (e.button === 2 && M.rdown) { const d = this.dragLine(); M.rdown = false; this.command(M.rsx, M.rsy, false, d?.line); return; }
+      if (e.button === 2 && M.rdown) { const d = this.dragLine(); M.rdown = false; this.command(M.rsx, M.rsy, false, d?.line, this.bldAtScreen(M.rsx, M.rsy)); return; }
       if (e.button !== 0 || !M.down) return;
       M.down = false;
       if (M.onMap) { M.onMap = false; return; }
@@ -1363,7 +1363,14 @@ export class Game {
     if (d && d.team === 2 && d.def.weapon && this.sees(d.x, d.y) && sel.some((u) => !u.def.air)) return { kind: 'claim' };
     return { kind: 'move' };
   }
-  command(px: number, py: number, amove = false, line?: { mx: number; my: number; fx: number; fy: number; width: number }) {
+  // at: the building the page saw under the cursor. The rules' own thread has no pictures to pick by, only the buildings'
+  // footprints, so a click on the top of a building's picture used to come out there as a plain move (the cursor said CAPTURE).
+  command(px: number, py: number, amove = false, line?: { mx: number; my: number; fx: number; fy: number; width: number }, at?: Bld | null) {
+    this.pickAt = at !== undefined ? { px, py, b: at } : null;
+    try { this.commandAt(px, py, amove, line); } finally { this.pickAt = null; }
+  }
+  pickAt: { px: number; py: number; b: Bld | null } | null = null;
+  commandAt(px: number, py: number, amove: boolean, line?: { mx: number; my: number; fx: number; fy: number; width: number }) {
     this.general?.release(this.selected()); // (AUTOPILOT: units you order are yours until they're done)
     for (const u of this.selected()) { if (u.ride) this.dismount(u); u.fallBack = false; u.scouting = false; } this.unpatrol(this.selected()); for (const d of this.divisions) if (d?.attack && d.units.some((u) => u.selected)) d.attack = false; // (and an attacking division stands down) // a new order: off the vehicle first, and no longer falling back
     const sel = this.selected().filter((u) => u.team === 0);
@@ -2601,6 +2608,9 @@ export class Game {
       ctx.fillStyle = C.ok;
       for (let i = -r; i <= r; i++) { const j = r - Math.abs(i); ctx.fillRect(x + i, y + Math.round(j / 2), 1, 1); ctx.fillRect(x + i, y - Math.round(j / 2), 1, 1); }
     }
+    // where selected soldiers are going in: the capture cursor's gold flag waving over the site until they're there
+    { const ins = new Set<Bld>(); for (const u of this.selected()) if (u.enter && u.team === 0) ins.add(u.enter);
+      for (const b of ins) { const [bx, by] = this.scr({ x: (b.cx + b.w / 2) * CELL, y: (b.cy + b.h / 2) * CELL }); cursor(ctx as CanvasRenderingContext2D, 'capture', bx - vx, by - vy - 30, this.time); } }
     // rank chevrons over every veteran, gold on a dark edge, one per rank (not at the furthest zoom: there units are symbols)
     if (this.k > 1) for (const u of this.units) {
       if (!u.rank || u.ride || !this.spot(u)) continue; // only where you can see the unit itself (an enemy veteran in the fog or hiding in the woods showed its chevrons)
@@ -4604,6 +4614,7 @@ export class Game {
   // The building under a point on the screen (world pixels): its picture, not just its squares (in this view a
   // building stands up off its footprint), the front one where pictures overlap. Unspotted ones don't count.
   bldAtScreen(px: number, py: number) {
+    if (this.pickAt && this.pickAt.px === px && this.pickAt.py === py) return this.pickAt.b; // (picked on the page: see command)
     let best: Bld | null = null, bf = -1e9;
     for (const b of this.blds) {
       if (b.type === 'bridge' || (!this.friendly(b.team) && b.team !== 2 && !b.seen)) continue;
@@ -4627,7 +4638,7 @@ export class Game {
     u.enter = null;
     const c = CAPTURE[b.type];
     if (!c) return;
-    if (c.garrison && b.team === u.team && b.garrison >= c.garrison) { u.path = []; u.goal = null; return; }
+    if (b.team === u.team && (!c.garrison || b.garrison >= c.garrison)) { u.path = []; u.goal = null; return; } // already ours (a squad sent to take it: the first in took it) or full: wait at the door (they used to walk in and vanish)
     if (b.team !== u.team && b.garrison > 0) { u.path = []; u.goal = null; return; } // held by the other side
     this.drop(u);
     const was = b.team;
