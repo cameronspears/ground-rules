@@ -1715,7 +1715,7 @@ export class Game {
     this.updateRadar(dt);
     for (const u of this.units) { this.move(u, dt); this.placed(u); }
     this.separate();
-    if ((globalThis as { pathVerify?: boolean }).pathVerify) for (const u of this.units) { const k = u.id < this.slot.length ? this.slot[u.id] : -1; if (k >= 0 && this.gid[k] === u.id && (this.gx[k] !== u.x || this.gy[k] !== u.y)) throw new Error(`stale grid place: unit ${u.id}`); } // (the simulator's check: the flat copy was kept up to date)
+    this.checkPlaces();
     this.updateTrees(dt);
     this.updateLife(dt);
     this.updateSites(dt);
@@ -1777,7 +1777,10 @@ export class Game {
     for (const p of this.pings) { p.t += dt; p.dmg *= Math.exp(-dt * 0.1); }
     this.pings = this.pings.filter((p) => p.t < 8); // eight quiet seconds and it's over
     this.markers = this.markers.filter((m) => m.t < 0.6);
+    this.checkPlaces();
   }
+  // the simulator's check (with the route-finder's): the grid's flat copy was kept up to date with every unit's place
+  checkPlaces() { if ((globalThis as { pathVerify?: boolean }).pathVerify) for (const u of this.units) { const k = u.id < this.slot.length ? this.slot[u.id] : -1; if (k >= 0 && this.gid[k] === u.id && (this.gx[k] !== u.x || this.gy[k] !== u.y)) throw new Error(`stale grid place: unit ${u.id}`); } }
 
   move(u: Unit, dt: number) {
     const d = u.def, t = this.terrain;
@@ -2522,7 +2525,9 @@ export class Game {
     let best: Unit | Bld | null = null, bd = range;
     const far = range > 150; // long guns: only what that side can actually see, or has on radar (the computer plays by your rules)
     const foes = this.teamsOk ? this.teamsWhere((t) => this.hostile(team, t)) : -1, S = CELL * 4, ru = range + 12, ux0 = Math.max(0, Math.floor((x - ru) / S)), ux1 = Math.min(GB - 1, Math.floor((x + ru) / S)), uy0 = Math.max(0, Math.floor((y - ru) / S)), uy1 = Math.min(GB - 1, Math.floor((y + ru) / S));
-    for (let gy = uy0; gy <= uy1; gy++) for (let gx = ux0; gx <= ux1; gx++) if (this.gridTeams[gy * GB + gx] & foes) for (const u of this.grid[gy * GB + gx]) { // (near written out: every gun looks round every few frames)
+    for (let gy = uy0; gy <= uy1; gy++) for (let gx = ux0; gx <= ux1; gx++) if (this.gridTeams[gy * GB + gx] & foes) for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx]; j < list.length; j++) { // (near written out, over the grid's flat copy: every gun looks round every few frames)
+      if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) - this.gridR >= bd) continue; // (no nearer than the best so far, however big it is: not even read)
+      const u = list[j];
       if (!this.hostile(team, u.team)) continue;
       const d = this.reach(x, y, u); if (!(d < bd && d >= min)) continue;
       if (!this.hid(u, team) && (!w || this.canHit(w, u)) && ((far && this.onRadar(team, u.x, u.y)) || (this.friendly(team) ? this.sees(u.x, u.y) : !far || this.seenBy(team, u.x, u.y)))) { bd = d; best = u; } // (nearer than the best so far before the costly can-they-see-it: the same answer, as none of it changes anything)
@@ -2576,7 +2581,11 @@ export class Game {
   seenBy(team: number, x: number, y: number) {
     const S = CELL * 4, r = 16 * CELL, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S)), a = this.ally[team];
     const ours = this.teamsOk ? this.teamsWhere((t) => t !== 2 && this.ally[t] === a) : -1;
-    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) if (this.gridTeams[gy * GB + gx] & ours) for (const o of this.grid[gy * GB + gx]) if (o.team !== 2 && this.ally[o.team] === a && Math.hypot(o.x - x, o.y - y) < this.sightOf(o.type) * CELL) return true; // (near written out)
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) if (this.gridTeams[gy * GB + gx] & ours) for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx]; j < list.length; j++) { // (near written out, over the grid's flat copy)
+      if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) >= 24 * CELL) continue; // (further than anyone sees: not even read)
+      const o = list[j];
+      if (o.team !== 2 && this.ally[o.team] === a && Math.hypot(o.x - x, o.y - y) < this.sightOf(o.type) * CELL) return true;
+    }
     for (const b of this.eyesNow().get(this.ally[team]) ?? []) { const dx = (b.cx + b.w / 2) * CELL - x, dy = (b.cy + b.h / 2) * CELL - y; if (dx > 25 * CELL || dx < -25 * CELL || dy > 25 * CELL || dy < -25 * CELL) continue; if (b.team !== 2 && this.ally[b.team] === this.ally[team] && b.dying < 0 && Math.hypot(dx, dy) < this.bldSight(b) * CELL) return true; } // nothing sees further than 24 squares
     return false;
   }
