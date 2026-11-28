@@ -38,7 +38,7 @@ export async function setup(n = 5000, town = false, seed = 1) {
   else r = crowd(g, n, town, seed);
   g.centre(r.mx * CELL, r.my * CELL); g.vx = g.goalX; g.vy = g.goalY;
   g.state = 'play';
-  if (g.split) while (g.units.length < r.units) await wait(50); // (the crowd arrives with the next step)
+  if (g.split) { const t = g.time; while (g.time < t + 0.1) await wait(20); } // (the crowd arrives with the next steps)
   return { units: r.units, blds: r.blds };
 }
 

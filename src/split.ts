@@ -47,8 +47,9 @@ const GROUND = ['type', 'elev', 'forest', 'occupied', 'scrap'] as const; // the 
 // Units: who they point at (a unit, a building or nobody); numbers that may be missing; lists and spots, sent when they change
 const REFS = ['mother', 'base', 'enter', 'strike', 'ride', 'buildSite', 'target', 'target2'];
 const MAYBE = ['face', 'turret'];
-const RARE = ['goal', 'path', 'queue', 'riders', 'post', 'home', 'spot', 'mopUp', 'chaseTo', 'cant', 'wave', 'gather'];
-const UNSENT = new Set(['def', 'type', 'id', 'selected', 'px', 'py', 'qx', 'qy']); // made on the page, or the page's own
+const RARE = ['goal', 'path', 'queue', 'riders'];
+const UNSENT = new Set(['def', 'type', 'id', 'selected', 'px', 'py', 'qx', 'qy', // made on the page, or the page's own
+  'post', 'home', 'spot', 'mopUp', 'chaseTo', 'cant', 'wave', 'gather']); // (and the rules' private plans: nothing drawn reads them)
 // The drawing a step asks for: the worker passes the call on, and the page makes it
 const DRAWN = ['scorch', 'quake', 'wreck', 'rubble', 'repaintSquares', 'paintFlood', 'paintLayer', 'handOver'];
 const DRAWN_T = ['track', 'oilPool', 'scrapGone'];
@@ -173,11 +174,13 @@ export class WorkerSide {
     G.updateLand = (...a: Any[]) => { land.apply(G, a); this.landed = true; };
     this.ground = GROUND.map((k) => G.terrain[k].slice()); this.floods = G.floodMask.slice();
   }
+  calls = 0; // the player's actions applied so far (the page knows which of its own it has seen the answer to)
   forget() { for (const k of Object.keys(this.out)) this.out[k] = []; }
   bid(b: Bld) { let n = this.bids.get(b); if (!n) this.bids.set(b, (n = this.nextBid++)); return n; }
   byBid(): Bld[] { const out: Bld[] = []; for (const b of (this.g as Any).blds) out[this.bid(b)] = b; return out; }
   // A player's action from the page: what the page had selected and where it was looking, then the call
   call(name: string, args: Any[], ctx: Any) {
+    this.calls++;
     if (name === 'menu' && RELOADS.has(args[0])) return; // (the page reloads: nothing for the rules to do)
     this.context(ctx);
     this.applying = true;
@@ -197,6 +200,7 @@ export class WorkerSide {
   // Everything the page needs after a step (see the top of the file). Typed arrays go across without a copy.
   step(dt: number) {
     const G = this.g as Any, enc = this.enc, full = this.full; this.full = false;
+    const pp: Record<string, number> = {}; let pt = performance.now(); const lap = (k: string) => { const n = performance.now(); pp[k] = n - pt; pt = n; };
     const us: Unit[] = G.units, n = us.length, { K, R } = this.L;
     const ids = new Int32Array(n), a = new Float64Array(n * K), c = new Int32Array(n * R), born: Any[] = [], rare: Any[] = [];
     const ref = (v: Any) => (!v ? 0 : 'def' in v ? v.id : -this.bid(v));
@@ -207,6 +211,7 @@ export class WorkerSide {
       let memo = this.sentU.get(u); if (!memo) this.sentU.set(u, (memo = new Array(RARE.length * 2).fill(GONE)));
       for (let j = 0; j < RARE.length; j++) { const v = u[RARE[j]], s = sizeOf(v); if (memo[j * 2] !== v || memo[j * 2 + 1] !== s || full) { memo[j * 2] = v; memo[j * 2 + 1] = s; rare.push(u.id, j, enc(v) ?? null); } }
     }
+    lap('units');
     // buildings: their order, and the fields of any that changed
     const bs: Bld[] = G.blds, order = new Int32Array(bs.length), bodies: Any[] = [], live = new Set<number>();
     for (let i = 0; i < bs.length; i++) {
@@ -216,6 +221,7 @@ export class WorkerSide {
       this.sentB.set(k, body); bodies.push(k, body);
     }
     for (const k of this.sentB.keys()) if (!live.has(k)) this.sentB.delete(k);
+    lap('blds');
     // the Game's other fields, each when it changed
     const gs: Any[] = [];
     const field = (k: string, v: Any) => { dropped = false; const e = enc(v) ?? null; if (dropped && k !== 'radio' && !this.warned.has(k)) { this.warned.add(k); console.warn(`split: Game.${k} holds functions, which stay behind`); } if (!full && same(this.sentG.get(k), e)) return; this.sentG.set(k, e); gs.push(k, e); };
@@ -223,17 +229,25 @@ export class WorkerSide {
     field('terrain.oil', G.terrain.oil); field('terrain.drained', G.terrain.drained);
     const ais = G.ais.map((x: Any) => ({ me: x.me, role: x.role, stance: x.stance, plan: x.plan, planName: x.planName }));
     const aisNew = full || !same(this.sentAis, ais) ? (this.sentAis = ais) : null;
+    lap('fields');
     // new shells in flight; trees starting to fall; changed squares
     const shells: Any[] = []; for (const s of G.shells) if (!this.sentShells.has(s)) { this.sentShells.add(s); shells.push(enc(s)); }
     const falls: number[] = []; for (const r of G.fallingRows) for (const tr of G.trees[r] ?? []) if (tr.fall >= 0 && !this.fell.has(tr)) { this.fell.add(tr); falls.push(tr.i, tr.dir); }
     const ground: Any[] = [], tables = [...GROUND.map((k) => G.terrain[k]), G.floodMask], was = [...this.ground, this.floods];
-    tables.forEach((t: Uint8Array, j: number) => { const w = was[j], idx: number[] = []; for (let i = 0; i < t.length; i++) if (t[i] !== w[i]) { w[i] = t[i]; idx.push(i); } if (idx.length) ground.push(j, Int32Array.from(idx), Int32Array.from(idx, (i) => t[i])); });
+    tables.forEach((t: Uint8Array | Uint16Array, j: number) => { // (compared four bytes at a time: almost every step nothing changed)
+      const w = was[j], a = new Uint32Array(t.buffer, t.byteOffset, t.byteLength >> 2), b = new Uint32Array(w.buffer, w.byteOffset, w.byteLength >> 2), per = 4 / t.BYTES_PER_ELEMENT, idx: number[] = [];
+      for (let q = 0; q < a.length; q++) if (a[q] !== b[q]) { b[q] = a[q]; for (let i = q * per; i < (q + 1) * per; i++) idx.push(i); }
+      for (let i = a.length * per; i < t.length; i++) if (t[i] !== w[i]) { w[i] = t[i]; idx.push(i); }
+      if (idx.length) ground.push(j, Int32Array.from(idx), Int32Array.from(idx, (i) => t[i]));
+    });
+    lap('ground');
     const vis = this.fogged || full ? G.vis.slice() : null; this.fogged = false;
     const T = G.territory, land = this.landed || full ? { owner: T.owner.slice(), area: new Map(T.area), linked: [...T.linked].map((b: Bld) => this.bid(b)), hearts: new Map(T.hearts) } : null; this.landed = false;
     const streams = Object.fromEntries(STREAMS.map((k) => [k, this.out[k]])); for (const k of STREAMS) this.out[k] = [];
     streams.bodies = streams.bodies.map((b: Any) => ({ x: b.x, y: b.y, t: b.t, k: b.k, h: b.h }));
     const ev = this.out.ev; this.out.ev = [];
-    const msg = { op: 'step', dt, time: G.time, state: G.state, ids, a, c, born, rare, order, bodies, gs, ais: aisNew, shells, falls, ground, vis, land, streams, ev };
+    lap('rest');
+    const msg = { op: 'step', calls: this.calls, pp, dt, time: G.time, state: G.state, ids, a, c, born, rare, order, bodies, gs, ais: aisNew, shells, falls, ground, vis, land, streams, ev };
     const moved = [ids.buffer, a.buffer, c.buffer, order.buffer, ...(vis ? [vis.buffer] : []), ...(land ? [land.owner.buffer] : []), ...ground.filter((x) => ArrayBuffer.isView(x)).map((x: Int32Array) => x.buffer)];
     return { msg, moved };
   }
@@ -261,7 +275,7 @@ export class MainSide {
       const own = G[name];
       G[name] = (...args: Any[]) => {
         if (this.depth > 0) return local ? own.apply(G, args) : undefined; // (part of an action already on its way)
-        this.send({ op: 'call', name, args: this.enc(args), ctx: this.context(true) });
+        this.send({ op: 'call', name, args: this.enc(args), ctx: this.context(true) }); this.calls++;
         if (!local) return undefined;
         this.depth++;
         const keep = GROUND.map((k) => G.terrain[k].slice()); // (the map stays as the worker last said: it decides)
@@ -292,6 +306,7 @@ export class MainSide {
   pump(dt: number) {
     const G = this.g as Any, STEP = 1 / 20;
     G.owed = Math.min(G.owed + dt, STEP * 2); G.since = Math.min(G.since + dt, STEP * 2); // (as the page's own loop: past two steps behind, the game slows instead)
+    this.decor();
     this.next();
   }
   next() {
@@ -316,6 +331,8 @@ export class MainSide {
     const t0 = performance.now();
     try { this.apply(m); } catch (err) { console.error('split: reading a step:', err); }
     this.lastMs = performance.now() - t0;
+    if (m.ms) { this.prof.step = (this.prof.step ?? m.ms[0]) * 0.9 + m.ms[0] * 0.1; this.prof.pack = (this.prof.pack ?? m.ms[1]) * 0.9 + m.ms[1] * 0.1; this.prof.read = (this.prof.read ?? this.lastMs) * 0.9 + this.lastMs * 0.1; }
+    if (m.pp) for (const k in m.pp) this.prof['w.' + k] = (this.prof['w.' + k] ?? m.pp[k]) * 0.9 + m.pp[k] * 0.1; // (smoothed: the worker's step and packing, the page's reading)
     G.since = Math.max(0, G.since - 1 / 20); G.shownAt = G.time; G.shotsAt = G.time;
     this.next();
   }
@@ -333,6 +350,7 @@ export class MainSide {
     // buildings first (units point at them), as empty records where new
     const blds: Bld[] = new Array(m.order.length), was: Bld[] = G.blds;
     for (let i = 0; i < m.order.length; i++) { const k = m.order[i]; let b = this.byBid[k]; if (!b) { b = this.byBid[k] = { cx: 0, cy: 0, rise: 0, type: '' }; this.bidOf.set(b, k); } blds[i] = b; }
+    if (m.calls < this.calls) for (const b of was) if (!this.bidOf.has(b) && !b.gone) blds.push(b); // (a site just placed here, that this step was worked out before the worker heard of: kept till it has)
     const here = new Set(blds); for (const b of was) if (!here.has(b)) { b.gone = true; const k = this.bidOf.get(b); if (k) this.byBid[k] = undefined; }
     G.blds = blds;
     // units: the new ones made, then everyone's numbers
@@ -387,21 +405,23 @@ export class MainSide {
     if (G.bodies.length > 200) G.bodies.splice(0, G.bodies.length - 200);
     for (const [tag, ...args] of m.ev) {
       const a = args.map((x: Any) => { const d = dec(x); return d === GONE ? null : d; });
-      const e0 = performance.now();
       try { if (tag.startsWith('a.')) this.audio[tag.slice(2)](...a); else if (tag.startsWith('t.')) t[tag.slice(2)](...a); else G[tag](...a); } catch (err) { console.warn('split:', tag, err); }
-      P['ev:' + tag] = (P['ev:' + tag] ?? 0) + performance.now() - e0;
     }
     lap('drawn');
     // the page's own pointers to what's gone
     if (G.selBld && (G.selBld.gone || !this.bidOf.has(G.selBld) || G.selBld.dying >= 0)) G.selBld = null;
     if (G.hoverBld && (G.hoverBld.gone || !this.bidOf.has(G.hoverBld))) G.hoverBld = null;
     G.eyesStale = true;
-    // and the page's own decoration ages a step
-    const dt = m.dt;
+    this.owedDecor += m.dt; // (the page's own decoration ages in the next frame: the step's reading and the aging never land in one frame)
+  }
+  private owedDecor = 0;
+  decor() {
+    const G = this.g as Any, dt = this.owedDecor, P = this.prof; if (!dt) return;
+    this.owedDecor = 0;
+    const t0 = performance.now();
     G.agePuffs(dt); G.ageShots(dt);
     for (const s of G.shells) s.t += dt; G.shells = G.shells.filter((s: Any) => s.t < s.life);
-    lap('age');
     G.updateTrees(dt); G.updateLife(dt);
-    lap('life');
+    P.decor = (P.decor ?? 0) * 0.9 + (performance.now() - t0) * 0.1;
   }
 }

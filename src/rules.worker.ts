@@ -35,10 +35,10 @@ async function handle(m: Any) {
     if (!g || !side) return;
     if (m.op === 'step') {
       side.context(m.ctx);
-      const t0 = g.time;
+      const t0 = g.time, w0 = performance.now();
       if (g.state === 'play') { const tick = g.tick(); while (!tick.next().done); }
-      const { msg, moved } = side.step(g.time - t0);
-      post(msg, moved);
+      const w1 = performance.now(), { msg, moved } = side.step(g.time - t0);
+      post({ ...msg, ms: [w1 - w0, performance.now() - w1] }, moved); // (the step's own time, and packing it up)
     } else if (m.op === 'call') side.call(m.name, m.args, m.ctx);
     else if (m.op === 'tool') { const mod = await import(/* @vite-ignore */ m.url); post({ op: 'tool', result: await mod[m.fn](g, ...m.args) }); }
   } catch (e) {
