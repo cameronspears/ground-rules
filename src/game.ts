@@ -3125,7 +3125,7 @@ export class Game {
     if (this.isUnit(t) && t.riders.length && amt > 0) { const rs = [...t.riders]; for (const r of rs) this.dismount(r); for (const r of rs) this.damage(r, amt * 0.35, team, src); } // riders are exposed: a hit hurts them and knocks them off
     if (src && this.isUnit(src) && this.hostile(src.team, t.team)) { // experience: the damage that landed (half for buildings)
       const before = src.rank; src.xp += Math.min(amt, Math.max(0, t.hp)) * (this.isUnit(t) ? 1 : 0.5);
-      if (src.rank > before && src.team === 0) this.bark = { who: src.def.name, line: ['Promoted!', 'Veteran now.', 'Elite!'][src.rank - 1], t: 2, pri: 0 }; // (chatter: in a big fight promotions come in strings)
+      if (src.rank > before && src.team === 0 && this.chatter('promoted')) this.bark = { who: src.def.name, line: ['Promoted!', 'Veteran now.', 'Elite!'][src.rank - 1], t: 2, pri: 0 }; // (chatter: in a big fight promotions come in strings)
     }
     t.hp -= amt;
     if (src && this.nations(src.team) && src.type === 'rocket' && (!this.isUnit(t) || t.def.vehicle)) t.burn = this.time + BURN_T; // (WILD WEST: a fire arrow sets wagons, balloons and buildings burning)
@@ -3152,7 +3152,7 @@ export class Game {
     this.drop(u);
     if (u.type === 'drone') { const [sx, sy] = this.scr(u); this.blasts.push({ x: sx, y: sy - ALT, t: 0, size: 5 }); for (let i = 0; i < 4; i++) this.puffs.push({ x: sx, y: sy - ALT, vx: (fx() - 0.5) * 30, vy: -10 - fx() * 10, t: 0, life: 0.6, c: '#3a3a3e', s: 1, g: 90 }); return; } // a drone: a pop in the air and some falling bits, nothing more
     if (WEST) { this.carrion.push({ x: u.x, y: u.y, t: this.time }); if (this.carrion.length > 60) this.carrion.shift(); } // (WILD WEST: the vultures come)
-    if (u.team === 0 && u.rank >= 2 && (!this.bark || this.bark.t < 1)) this.bark = { who: 'Command', line: u.rank === 3 ? 'We lost an elite crew.' : 'We lost a veteran.', t: 2.5 };
+    if (u.team === 0 && u.rank >= 2 && (!this.bark || this.bark.t < 1) && this.chatter('veteranLost')) this.bark = { who: 'Command', line: u.rank === 3 ? 'We lost an elite crew.' : 'We lost a veteran.', t: 2.5 };
     this.stats.lost[u.team === 2 ? 0 : u.team]++;
     for (const d of this.divisions) if (d) { d.units = d.units.filter((o) => o !== u); d.fresh = d.fresh.filter((o) => o !== u); d.companies = (d.companies ?? []).map((c) => c.filter((o) => o !== u)).filter((c) => c.length); }
     const [sx, sy] = this.scr(u);
@@ -3655,6 +3655,15 @@ export class Game {
   // Attack markers: places your side is taking real damage. They pulse on the radar, and an arrow at
   // the edge of the screen points to any that are out of view. Space jumps to the latest.
   pings: { x: number; y: number; t: number; dmg: number; from?: [number, number] }[] = []; // from: where the last hit came from
+  // Lines a big fight would say over and over (a promotion, a veteran lost): each kind at most once a minute, and none
+  // while a big fight is going on round your troops, where strings of them were all you heard. (The chevrons still show.)
+  chatT: Record<string, number> = {};
+  chatter(kind: string) {
+    if (this.time - (this.chatT[kind] ?? -1e9) < 60) return false;
+    let hurt = 0; for (const p of this.pings) hurt += p.dmg;
+    if (hurt > 1500) return false;
+    this.chatT[kind] = this.time; return true;
+  }
   ping(x: number, y: number, amt: number, from?: [number, number]) {
     let p = this.pings.find((q) => Math.hypot(q.x - x, q.y - y) < 12 * CELL);
     if (!p) { p = { x, y, t: 0, dmg: 0 }; this.pings.push(p); }
