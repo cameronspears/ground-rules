@@ -4,6 +4,7 @@
 // for the orbital strike, rockets for a Colossus). It gathers its waves at
 // a staging point before striking, pulls back to repair when a fight goes badly, raids your economy
 // with gunships, and aims the uplink's strike where it will hurt most.
+import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
 import type { Game } from './game';
 import { WEAPONS } from './combat';
 import { BuildDef, UPLINK_TIME, EMP_TIME, INTERCEPT_RANGE, MARAUDER } from './build';
@@ -93,8 +94,8 @@ export class AI {
   strikeAt: [number, number] | null = null; // launch the next wave now, at this spot, with whatever is ready
   pullBack() { const w = this.wave; if (!w) return 0; const us = w.units.filter((u) => !u.gone); if (!this.g.fallBack(us)) { const [hx, hy] = this.home(); this.g.orderUnits(us, hx * CELL, hy * CELL, false); } for (const u of us) this.raiders.delete(u); this.wave = null; this.nextWave = this.t + this.cfg.gap * 0.6; return us.length; }
   allIn() { const w = this.wave; if (!w) return 0; const fresh = this.g.units.filter((u) => u.team === this.me && u.def.weapon && !u.def.air && u.type !== 'scout' && u.type !== 'builder' && !u.enter && !w.units.includes(u) && !u.forced); for (const u of fresh) { this.raiders.add(u); this.guards.delete(u); w.units.push(u); } w.hp0 += fresh.reduce((s, u) => s + u.hp, 0); this.g.orderUnits(fresh, w.target[0], w.target[1], true, true); return fresh.length; }
-  defendHome() { const n = this.pullBack(), [hx, hy] = this.home(), all = this.g.units.filter((u) => u.team === this.me && u.def.weapon && !u.def.air && u.type !== 'scout' && u.type !== 'builder' && !u.enter && !u.forced && Math.hypot(u.x / CELL - hx, u.y / CELL - hy) < 60); this.g.orderUnits(all, hx * CELL, hy * CELL, true); this.nextWave = this.t + 60; return n + all.length; }
-  sendTo(x: number, y: number, n = 16) { const near = this.g.units.filter((u) => u.team === this.me && u.def.weapon && !u.def.air && u.type !== 'builder' && !u.enter && !u.forced && !(this.wave?.units.includes(u))).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)).slice(0, n); for (const u of near) { this.guards.delete(u); this.raiders.add(u); } this.g.orderUnits(near, x, y, true, true); return near.length; }
+  defendHome() { const n = this.pullBack(), [hx, hy] = this.home(), all = this.g.units.filter((u) => u.team === this.me && u.def.weapon && !u.def.air && u.type !== 'scout' && u.type !== 'builder' && !u.enter && !u.forced && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 60); this.g.orderUnits(all, hx * CELL, hy * CELL, true); this.nextWave = this.t + 60; return n + all.length; }
+  sendTo(x: number, y: number, n = 16) { const near = this.g.units.filter((u) => u.team === this.me && u.def.weapon && !u.def.air && u.type !== 'builder' && !u.enter && !u.forced && !(this.wave?.units.includes(u))).sort((a, b) => dm.hypot(a.x - x, a.y - y) - dm.hypot(b.x - x, b.y - y)).slice(0, n); for (const u of near) { this.guards.delete(u); this.raiders.add(u); } this.g.orderUnits(near, x, y, true, true); return near.length; }
   nextPlan() { const all = PLANS.normal; this.plan = all[(all.indexOf(this.plan) + 1) % all.length]; return this.plan; }
   // units the player has just given an order: off its hands until they're done with it
   release(units: any[]) {
@@ -109,7 +110,7 @@ export class AI {
     const g = this.g, [hx, hy] = g.terrain.bases[g.baseOf(this.me)];
     const alive = g.sides.filter((t) => g.hostile(this.me, t) && !g.out.has(t));
     // nearest first, nudged by its own leanings, and by a grudge against whoever has been hurting it
-    const score = (t: number) => { const [x, y] = g.terrain.bases[g.baseOf(t)]; return Math.hypot(x - hx, y - hy) * this.lean[t] - (this.grudge[t] ?? 0) / 40; };
+    const score = (t: number) => { const [x, y] = g.terrain.bases[g.baseOf(t)]; return dm.hypot(x - hx, y - hy) * this.lean[t] - (this.grudge[t] ?? 0) / 40; };
     alive.sort((a, b) => score(a) - score(b));
     for (const t of g.sides) this.grudge[t] = (this.grudge[t] ?? 0) * 0.5; // grudges fade
     return alive[0] ?? this.foe ?? 0;
@@ -139,17 +140,17 @@ export class AI {
     const g = this.g; if (!g.nations(this.me)) return;
     for (const u of g.units) {
       if (u.team !== this.me || u.type !== 'camp' || u.hp <= 0) continue;
-      const to = this.campTo, far = to && Math.hypot(u.x - to[0], u.y - to[1]) > 6 * CELL;
+      const to = this.campTo, far = to && dm.hypot(u.x - to[0], u.y - to[1]) > 6 * CELL;
       if (far && !u.moving && !u.path.length && !u.goal) g.orderUnits([u], to![0], to![1], false);
       else if (!far && !u.moving && !u.path.length) { if (g.pitchCamp(u)) this.campTo = null; else g.orderUnits([u], u.x + (Math.random() - 0.5) * 8 * CELL, u.y + (Math.random() - 0.5) * 8 * CELL, false); }
     }
     if (this.campTo) return;
     const hearts = g.blds.filter((b) => b.team === this.me && b.type === 'fieldCommand' && b.rise >= 1 && b.dying < 0 && !b.camp);
     if (hearts.length < 2) return; // (its only heart stands and fights: there's nowhere safer to go)
-    const near = (b: (typeof hearts)[number], foe: boolean) => g.units.filter((u) => u.hp > 0 && u.def.weapon && (foe ? this.rival(u.team) : u.team === this.me) && Math.hypot(u.x - (b.cx + 1.5) * CELL, u.y - (b.cy + 1.5) * CELL) < 8 * CELL).length;
+    const near = (b: (typeof hearts)[number], foe: boolean) => g.units.filter((u) => u.hp > 0 && u.def.weapon && (foe ? this.rival(u.team) : u.team === this.me) && dm.hypot(u.x - (b.cx + 1.5) * CELL, u.y - (b.cy + 1.5) * CELL) < 8 * CELL).length;
     for (const b of hearts) {
       if (b.hp > b.max * 0.5 || near(b, true) <= near(b, false) + 2) continue;
-      const safe = hearts.filter((o) => o !== b).sort((a, c) => near(a, true) - near(c, true) || Math.hypot(a.cx - b.cx, a.cy - b.cy) - Math.hypot(c.cx - b.cx, c.cy - b.cy))[0];
+      const safe = hearts.filter((o) => o !== b).sort((a, c) => near(a, true) - near(c, true) || dm.hypot(a.cx - b.cx, a.cy - b.cy) - dm.hypot(c.cx - b.cx, c.cy - b.cy))[0];
       if (g.packCamp(b)) { this.campTo = [(safe.cx + 1.5) * CELL + 6 * CELL, (safe.cy + 1.5) * CELL + 6 * CELL]; return; }
     }
   }
@@ -292,8 +293,8 @@ export class AI {
     if (!this.cfg.towers || !this.count('barracks') || this.t < 180 || g.barred('line', this.me)) return; // (WILD WEST: the Plains Nations lay no lines: it used to lay them towers and barricades they can't build)
     for (const h of g.blds) {
       if (h.team !== this.me || h.type !== 'fieldCommand' || h.rise < 1 || h.dying >= 0 || this.planned.get(h)) continue;
-      const face = Math.atan2(ey - h.cy, ex - h.cx), path: [number, number][] = [];
-      for (let a = -0.9; a <= 0.9; a += 0.08) { const cx = Math.round(h.cx + 1 + Math.cos(face + a) * 11), cy = Math.round(h.cy + 1 + Math.sin(face + a) * 11); if (t.inside(cx, cy)) path.push([cx, cy]); }
+      const face = dm.atan2(ey - h.cy, ex - h.cx), path: [number, number][] = [];
+      for (let a = -0.9; a <= 0.9; a += 0.08) { const cx = Math.round(h.cx + 1 + dm.cos(face + a) * 11), cy = Math.round(h.cy + 1 + dm.sin(face + a) * 11); if (t.inside(cx, cy)) path.push([cx, cy]); }
       if (this.t < this.nextLine) return;
       const plan = g.linePlan(path, this.me, { air: this.intel.air, armour: this.intel.heavies });
       if (plan.towers.length || plan.walls.some((w) => w[2])) g.layLine(plan, this.me); // (paid as the builders lay it: waiting for the money in hand meant it was almost never laid, as the army spends everything)
@@ -301,11 +302,11 @@ export class AI {
       return;
     }
   }
-  private defenceAt(h: any) { return this.g.blds.filter((b) => b.team === this.me && b.dying < 0 && DEFENCES.includes(b.type) && Math.hypot(b.cx - h.cx, b.cy - h.cy) < 13).length; }
+  private defenceAt(h: any) { return this.g.blds.filter((b) => b.team === this.me && b.dying < 0 && DEFENCES.includes(b.type) && dm.hypot(b.cx - h.cx, b.cy - h.cy) < 13).length; }
   // A hub short of its share of defences: hubs nearer the enemy want more, and every hub wants more as the game goes on.
   private weakHub() {
     const g = this.g, [ex, ey] = g.terrain.bases[g.baseOf(this.foe)];
-    const hubs = g.blds.filter((b) => b.team === this.me && b.type === 'fieldCommand' && b.rise >= 1 && b.dying < 0).sort((a, b) => Math.hypot(a.cx - ex, a.cy - ey) - Math.hypot(b.cx - ex, b.cy - ey));
+    const hubs = g.blds.filter((b) => b.team === this.me && b.type === 'fieldCommand' && b.rise >= 1 && b.dying < 0).sort((a, b) => dm.hypot(a.cx - ex, a.cy - ey) - dm.hypot(b.cx - ex, b.cy - ey));
     for (const [k, h] of hubs.entries()) if (this.defenceAt(h) < 2 + (k < 2 ? 2 : 0) + Math.floor(this.t / 600)) return h;
     return null;
   }
@@ -316,7 +317,7 @@ export class AI {
     const g = this.g;
     if (this.clearing) {
       const c = this.clearing; c.units = c.units.filter((u: any) => !u.gone);
-      const left = g.blds.some((b) => b.team === MARAUDER && b.dying < 0 && Math.hypot(b.cx + 1 - c.x, b.cy + 1 - c.y) < 9) || g.units.some((u) => u.team === MARAUDER && Math.hypot(u.x / CELL - c.x, u.y / CELL - c.y) < 9);
+      const left = g.blds.some((b) => b.team === MARAUDER && b.dying < 0 && dm.hypot(b.cx + 1 - c.x, b.cy + 1 - c.y) < 9) || g.units.some((u) => u.team === MARAUDER && dm.hypot(u.x / CELL - c.x, u.y / CELL - c.y) < 9);
       const beaten = c.units.length < c.n0 * 0.4; // most of the squad lost: next time it sends half as many again
       if (beaten) this.clearBoost.set(`${c.x | 0},${c.y | 0}`, (this.clearBoost.get(`${c.x | 0},${c.y | 0}`) ?? 1) * 1.5);
       if (!left || beaten || this.t > c.until) { for (const u of c.units) this.raiders.delete(u); this.clearing = null; }
@@ -326,15 +327,15 @@ export class AI {
     this.nextClear = this.t + 20;
     const ground = idle.filter((u) => !u.def.air && u.def.weapon && !WEAPONS[u.def.weapon].airOnly && !WEAPONS[u.def.weapon].footOnly && !['scout', 'harvester', 'builder'].includes(u.type)); // fighters only: no flak, scouts, salvagers or builders
     const [hx, hy] = this.home();
-    const spots: { x: number; y: number; worth: number }[] = [...this.spotted].filter((b) => b.team === MARAUDER && 'cx' in b).map((b) => ({ x: b.cx + 1, y: b.cy + 1, worth: g.blds.filter((s) => g.isCapturable(s) && s.team !== this.me && Math.hypot(s.cx - b.cx, s.cy - b.cy) < 8).reduce((m, s) => Math.max(m, WORTH[s.type] ?? 2), 0) || 5 }));
+    const spots: { x: number; y: number; worth: number }[] = [...this.spotted].filter((b) => b.team === MARAUDER && 'cx' in b).map((b) => ({ x: b.cx + 1, y: b.cy + 1, worth: g.blds.filter((s) => g.isCapturable(s) && s.team !== this.me && dm.hypot(s.cx - b.cx, s.cy - b.cy) < 8).reduce((m, s) => Math.max(m, WORTH[s.type] ?? 2), 0) || 5 }));
     for (const c of g.camps) if (this.spotted.has(c)) spots.push({ x: c.x / CELL, y: c.y / CELL, worth: 14 }); // a $1,500 bounty: worth as much as a dam
-    const pick = spots.map((s) => ({ ...s, need: Math.ceil(Math.max(8, 4 + this.danger(s.x, s.y) * 1.5) * (this.clearBoost.get(`${s.x | 0},${s.y | 0}`) ?? 1)), score: s.worth / (1 + Math.hypot(s.x - hx, s.y - hy) / 40) })).filter((x) => x.need <= ground.length).sort((a, b) => b.score - a.score)[0];
+    const pick = spots.map((s) => ({ ...s, need: Math.ceil(Math.max(8, 4 + this.danger(s.x, s.y) * 1.5) * (this.clearBoost.get(`${s.x | 0},${s.y | 0}`) ?? 1)), score: s.worth / (1 + dm.hypot(s.x - hx, s.y - hy) / 40) })).filter((x) => x.need <= ground.length).sort((a, b) => b.score - a.score)[0];
     if (!pick) return;
-    const dist = (u: any) => Math.hypot(u.x / CELL - pick.x, u.y / CELL - pick.y) + (this.guards.has(u) ? 1e4 : 0); // the nearest go, posted guards last
+    const dist = (u: any) => dm.hypot(u.x / CELL - pick.x, u.y / CELL - pick.y) + (this.guards.has(u) ? 1e4 : 0); // the nearest go, posted guards last
     const squad = ground.sort((a, b) => dist(a) - dist(b)).slice(0, pick.need + 2);
     for (const u of squad) { this.raiders.add(u); this.guards.delete(u); }
     g.orderUnits(squad, pick.x * CELL, pick.y * CELL, true, true);
-    const far = Math.max(...squad.map((u) => Math.hypot(u.x / CELL - pick.x, u.y / CELL - pick.y) * CELL / u.def.speed)); // seconds for the slowest to walk there in a straight line
+    const far = Math.max(...squad.map((u) => dm.hypot(u.x / CELL - pick.x, u.y / CELL - pick.y) * CELL / u.def.speed)); // seconds for the slowest to walk there in a straight line
     this.clearing = { units: squad, n0: squad.length, x: pick.x, y: pick.y, until: this.t + far * 1.5 + 120 }; // time to get there (roads wind), then two minutes to finish the job
   }
   // A dam whose valley holds more of the enemy than of its own: a squad goes to blow it.
@@ -351,7 +352,7 @@ export class AI {
       for (const b of g.blds) if (b.max > 0 && b.dying < 0 && inZone(b.cx, b.cy) && (b.team === this.me || seen((b.cx + 1) * CELL, (b.cy + 1) * CELL))) value += (this.rival(b.team) ? 1 : b.team === this.me ? -1.5 : 0) * g.costOf(b.type);
       for (const u of g.units) if (u.def.weapon && inZone(t.cellOf(u.x), t.cellOf(u.y)) && (u.team === this.me || (seen(u.x, u.y) && !g.hid(u, this.me)))) value += this.rival(u.team) ? 150 : u.team === this.me ? -200 : 0;
       if (d.b.team === this.me) value -= 2500; else if (this.rival(d.b.team)) value += 1200; // its own power station is costly to lose; the enemy's is worth denying
-      const [dx, dy] = g.posOf(d.b), watch = idle.filter((u) => this.guards.has(u) && Math.hypot(u.x - dx, u.y - dy) < 8 * CELL);
+      const [dx, dy] = g.posOf(d.b), watch = idle.filter((u) => this.guards.has(u) && dm.hypot(u.x - dx, u.y - dy) < 8 * CELL);
       if (value >= 1000 && !g.units.some((u: any) => u.team === this.me && u.target === d.b) && this.danger(d.b.cx + 1, d.b.cy + 1) < 4) { // blow it: the watch at the dam first, then anyone idle (one squad at a time, and not into a strong guard: squads of eight sent every eight seconds into a defended dam bled whole armies away)
         const squad = [...watch, ...idle.filter((u) => !u.def.air && u.def.weapon && !this.raiders.has(u) && !watch.includes(u))].filter((u) => blasts(u)).slice(0, 8); // only explosives bring a dam down
         for (const u of squad) { this.raiders.add(u); u.target = d.b; u.forced = true; u.amove = false; u.goal = null; u.path = []; }
@@ -359,9 +360,9 @@ export class AI {
       }
       // the better players post a small watch near a dam whose valley the enemy could come down, ready to blow it
       if (this.cfg.anticipate && this.t > 420 && !watch.length) {
-        const mine = g.blds.some((b) => b.team === this.me && b.dying < 0 && Math.hypot(b.cx - dx / CELL, b.cy - dy / CELL) < 30);
+        const mine = g.blds.some((b) => b.team === this.me && b.dying < 0 && dm.hypot(b.cx - dx / CELL, b.cy - dy / CELL) < 30);
         const pick = idle.filter((u) => !u.def.air && u.def.weapon && !this.raiders.has(u) && !this.guards.has(u) && (u.type === 'tank' || u.type === 'artillery' || u.type === 'rocket')).slice(0, 3);
-        if (mine && pick.length) { const a = Math.atan2(dy - this.home()[1] * CELL, dx - this.home()[0] * CELL); g.orderUnits(pick, dx - Math.cos(a) * 4 * CELL, dy - Math.sin(a) * 4 * CELL, true); for (const u of pick) this.guards.add(u); }
+        if (mine && pick.length) { const a = dm.atan2(dy - this.home()[1] * CELL, dx - this.home()[0] * CELL); g.orderUnits(pick, dx - dm.cos(a) * 4 * CELL, dy - dm.sin(a) * 4 * CELL, true); for (const u of pick) this.guards.add(u); }
       }
     }
   }
@@ -374,13 +375,13 @@ export class AI {
       let value = 0; const [bx, by] = g.posOf(b);
       for (const u of g.units) if (u.def.weapon && !u.def.air && u.x > (b.cx - 1) * CELL && u.x < (b.cx + b.w + 1) * CELL && u.y > (b.cy - 1) * CELL && u.y < (b.cy + b.h + 1) * CELL) value += u.team === this.me ? -300 : this.rival(u.team) && g.seenBy(this.me, u.x, u.y) ? 150 : 0;
       if (value < 900 || g.units.some((u: any) => u.team === this.me && u.target === b)) continue; // (one squad at a time)
-      const squad = idle.filter((u) => !u.def.air && blasts(u) && !this.raiders.has(u) && Math.hypot(u.x - bx, u.y - by) < 25 * CELL).slice(0, 8);
+      const squad = idle.filter((u) => !u.def.air && blasts(u) && !this.raiders.has(u) && dm.hypot(u.x - bx, u.y - by) < 25 * CELL).slice(0, 8);
       for (const u of squad) { this.raiders.add(u); u.target = b; u.forced = true; u.amove = false; u.goal = null; u.path = []; }
     }
     if (g.prods[this.me].credits < 2500) return;
     for (const f of g.fallen) {
       if (g.blds.some((b) => b.type === 'bridge' && b.cx === f.cx && b.cy === f.cy)) continue;
-      if (!g.blds.some((b) => b.team === this.me && b.dying < 0 && Math.hypot(b.cx - f.cx, b.cy - f.cy) < 35)) continue;
+      if (!g.blds.some((b) => b.team === this.me && b.dying < 0 && dm.hypot(b.cx - f.cx, b.cy - f.cy) < 35)) continue;
       const crew = g.builders(this.me).filter((u) => !u.buildSite).slice(0, 1);
       if (crew.length) { g.rebuildBridge(f, this.me, crew); return; }
     }
@@ -395,15 +396,15 @@ export class AI {
     let best: [number, number] | null = null, bs = 0;
     for (let k = 0; k < 160; k++) {
       const h = hubs[(Math.random() * hubs.length) | 0], a = Math.random() * Math.PI * 2, r = 20 + Math.random() * 14;
-      const x = Math.round(h.cx + 1 + Math.cos(a) * r), y = Math.round(h.cy + 1 + Math.sin(a) * r);
-      if (t.edge(x, y) < 5 || hubs.some((o) => Math.hypot(o.cx - x, o.cy - y) < 18) || g.floodMask[t.idx(x, y)]) continue; // not in a flood valley
+      const x = Math.round(h.cx + 1 + dm.cos(a) * r), y = Math.round(h.cy + 1 + dm.sin(a) * r);
+      if (t.edge(x, y) < 5 || hubs.some((o) => dm.hypot(o.cx - x, o.cy - y) < 18) || g.floodMask[t.idx(x, y)]) continue; // not in a flood valley
       let fresh = 0;
       for (let dy = -12; dy <= 12; dy += 3) for (let dx = -12; dx <= 12; dx += 3) { const i = t.idx(Math.min(N - 1, Math.max(0, x + dx)), Math.min(N - 1, Math.max(0, y + dy))); if (own[i] === -1 && t.type[i] !== T.WATER) fresh++; }
       let prize = t.scrap[t.idx(x, y)] ? 0.5 : 0;
-      for (const b of g.blds) if (g.isCapturable(b) && b.team !== this.me && Math.hypot(b.cx - x, b.cy - y) < 14) prize += 1.5;
-      for (const b of g.blds) if (b.team === this.me && !g.territory.linked.has(b) && Math.hypot(b.cx - x, b.cy - y) < 14) prize += 1; // brings its stray buildings home
-      for (const o of t.oil) if (!o.tapped && Math.hypot(o.cx - x, o.cy - y) < 14) prize += 1.5;
-      const score = fresh * 0.12 + prize - this.danger(x, y) * 2 - (Math.hypot(ex - x, ey - y) < 35 ? 5 : 0);
+      for (const b of g.blds) if (g.isCapturable(b) && b.team !== this.me && dm.hypot(b.cx - x, b.cy - y) < 14) prize += 1.5;
+      for (const b of g.blds) if (b.team === this.me && !g.territory.linked.has(b) && dm.hypot(b.cx - x, b.cy - y) < 14) prize += 1; // brings its stray buildings home
+      for (const o of t.oil) if (!o.tapped && dm.hypot(o.cx - x, o.cy - y) < 14) prize += 1.5;
+      const score = fresh * 0.12 + prize - this.danger(x, y) * 2 - (dm.hypot(ex - x, ey - y) < 35 ? 5 : 0);
       if (score > bs) { bs = score; best = [x, y]; }
     }
     return best;
@@ -427,7 +428,7 @@ export class AI {
     // power as needed, not spare: generators early; reactors once it's big and can afford them (cheaper to run)
     if (!this.count('fieldCommand') && this.count('barracks') && g.prods[this.me].credits > 1200) return this.D.fieldCommand;
     const [hx, hy] = this.home();
-    if (g.terrain.oil.some((o) => o.found && !o.tapped && Math.hypot(o.cx - hx, o.cy - hy) < 30)) return this.D.derrick;
+    if (g.terrain.oil.some((o) => o.found && !o.tapped && dm.hypot(o.cx - hx, o.cy - hy) < 30)) return this.D.derrick;
     const cash = g.prods[this.me].credits;
     { // the plan's milestones (and a long game's escalation) come before more factories and towers, or a busy, growing empire never gets round to them
       const min = this.t / 60, due: [string, number, number][] = [...PLAN_WANTS[this.plan].filter(([, , at]) => min >= at), ...ESCALATE.filter(([k, , at]) => min >= at && (k !== 'empCannon' || this.cfg.tactics))];
@@ -476,66 +477,66 @@ export class AI {
   private place(d: BuildDef): boolean {
     const g = this.g, [hx, hy] = this.home();
     if (d.key === 'derrick') {
-      const o = g.terrain.oil.filter((x) => x.found && !x.tapped).sort((a, b) => Math.hypot(a.cx - hx, a.cy - hy) - Math.hypot(b.cx - hx, b.cy - hy))[0];
+      const o = g.terrain.oil.filter((x) => x.found && !x.tapped).sort((a, b) => dm.hypot(a.cx - hx, a.cy - hy) - dm.hypot(b.cx - hx, b.cy - hy))[0];
       if (!o) return false;
       g.tapSeep(o, this.me);
       return true;
     }
-    const [px, py] = g.terrain.bases[g.baseOf(this.foe)], toward = Math.atan2(py - hy, px - hx);
+    const [px, py] = g.terrain.bases[g.baseOf(this.foe)], toward = dm.atan2(py - hy, px - hx);
     const defence = DEFENCES.includes(d.key);
     if (d.key === 'flakTower') { // flak guards the economy first: the scrapyard with least flak nearby
       const yard = g.blds.filter((b) => b.team === this.me && b.type === 'scrapyard' && b.dying < 0).sort((a, b) => this.flakNear(a) - this.flakNear(b))[0];
-      if (yard && this.flakNear(yard) === 0) for (let k = 0; k < 6; k++) { const a = Math.random() * Math.PI * 2; if (g.autoPlace('flakTower', this.me, Math.round(yard.cx + 1 + Math.cos(a) * 4), Math.round(yard.cy + 1 + Math.sin(a) * 4), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; } }
+      if (yard && this.flakNear(yard) === 0) for (let k = 0; k < 6; k++) { const a = Math.random() * Math.PI * 2; if (g.autoPlace('flakTower', this.me, Math.round(yard.cx + 1 + dm.cos(a) * 4), Math.round(yard.cy + 1 + dm.sin(a) * 4), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; } }
     }
     const size = g.blds.filter((b) => b.team === this.me && b.max > 0).length;
     if (d.key === 'scrapyard' && this.count('scrapyard') >= 1) {
       const t = g.terrain; let best: [number, number] | null = null, bd = 1e9;
       for (let y = 0; y < N; y += 2) for (let x = 0; x < N; x += 2) {
-        const dd = Math.hypot(x - hx, y - hy);
-        if (t.scrap[t.idx(x, y)] > 200 && dd > 10 && dd < (this.t > 900 ? PLAY * 0.4 : 45) && dd < bd && !g.blds.some((b) => b.type === 'scrapyard' && Math.hypot(b.cx - x, b.cy - y) < 10)) { bd = dd; best = [x, y]; }
+        const dd = dm.hypot(x - hx, y - hy);
+        if (t.scrap[t.idx(x, y)] > 200 && dd > 10 && dd < (this.t > 900 ? PLAY * 0.4 : 45) && dd < bd && !g.blds.some((b) => b.type === 'scrapyard' && dm.hypot(b.cx - x, b.cy - y) < 10)) { bd = dd; best = [x, y]; }
       }
       if (best && g.autoPlace('scrapyard', this.me, best[0], best[1] - 3, true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
     }
     if (defence && this.fortifyAt && !this.fortifyAt.gone) { // the hub's defensive line: evenly along an arc facing the enemy
-      const h = this.fortifyAt, n = this.defenceAt(h), face = Math.atan2(py - h.cy, px - h.cx); this.fortifyAt = null;
+      const h = this.fortifyAt, n = this.defenceAt(h), face = dm.atan2(py - h.cy, px - h.cx); this.fortifyAt = null;
       for (let k = 0; k < 4; k++) {
         const a = face + [0, -0.45, 0.45, -0.9, 0.9, -0.22, 0.22, -0.67, 0.67][(n + k) % 9];
-        if (g.autoPlace(d.key, this.me, Math.round(h.cx + 1 + Math.cos(a) * 9), Math.round(h.cy + 1 + Math.sin(a) * 9), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
+        if (g.autoPlace(d.key, this.me, Math.round(h.cx + 1 + dm.cos(a) * 9), Math.round(h.cy + 1 + dm.sin(a) * 9), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
       }
     }
     const hearts = g.blds.filter((b) => b.team === this.me && b.type === 'fieldCommand' && b.rise >= 1 && b.dying < 0);
-    const around = (h: any) => g.blds.filter((b) => b.team === this.me && b.max > 0 && Math.hypot(b.cx - h.cx, b.cy - h.cy) < 12).length;
+    const around = (h: any) => g.blds.filter((b) => b.team === this.me && b.max > 0 && dm.hypot(b.cx - h.cx, b.cy - h.cy) < 12).length;
     const hub = hearts.sort((a, b) => around(a) - around(b))[0]; // the emptiest heart gets the next building
     const [cx, cy] = hub ? [hub.cx + 1, hub.cy + 1] : [hx, hy], local = hub ? around(hub) * 1.5 : size;
-    const face = defence ? Math.atan2(py - cy, px - cx) : toward;
+    const face = defence ? dm.atan2(py - cy, px - cx) : toward;
     if (this.bridgeTo && !defence) { // into the gap: a few squares out from the linked building nearest the cut-off one, toward it
       const f = this.bridgeTo, fx = f.cx + f.w / 2, fy = f.cy + f.h / 2;
-      const from = g.blds.filter((b) => b.team === this.me && b.dying < 0 && g.territory.linked.has(b)).sort((a, b) => Math.hypot(a.cx - fx, a.cy - fy) - Math.hypot(b.cx - fx, b.cy - fy))[0];
+      const from = g.blds.filter((b) => b.team === this.me && b.dying < 0 && g.territory.linked.has(b)).sort((a, b) => dm.hypot(a.cx - fx, a.cy - fy) - dm.hypot(b.cx - fx, b.cy - fy))[0];
       if (from) {
-        const ox = from.cx + from.w / 2, oy = from.cy + from.h / 2, a0 = Math.atan2(fy - oy, fx - ox), r = Math.max(from.w, from.h) / 2 + 3 + (d.w ?? 2) / 2;
-        for (const da of [0, 0.4, -0.4, 0.8, -0.8]) if (g.autoPlace(d.key, this.me, Math.round(ox + Math.cos(a0 + da) * r - (d.w ?? 2) / 2), Math.round(oy + Math.sin(a0 + da) * r - (d.h ?? 2) / 2), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
+        const ox = from.cx + from.w / 2, oy = from.cy + from.h / 2, a0 = dm.atan2(fy - oy, fx - ox), r = Math.max(from.w, from.h) / 2 + 3 + (d.w ?? 2) / 2;
+        for (const da of [0, 0.4, -0.4, 0.8, -0.8]) if (g.autoPlace(d.key, this.me, Math.round(ox + dm.cos(a0 + da) * r - (d.w ?? 2) / 2), Math.round(oy + dm.sin(a0 + da) * r - (d.h ?? 2) / 2), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
       }
     }
     if (hub && !defence) { // round the emptiest hub, nearest first
       for (const r of [0, 6, 9, 12]) for (let k = 0; k < (r ? 8 : 1); k++) {
         const a = (k / 8) * Math.PI * 2 + r;
-        if (g.autoPlace(d.key, this.me, Math.round(cx - (d.w ?? 2) / 2 + Math.cos(a) * r), Math.round(cy - (d.h ?? 2) / 2 + Math.sin(a) * r), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
+        if (g.autoPlace(d.key, this.me, Math.round(cx - (d.w ?? 2) / 2 + dm.cos(a) * r), Math.round(cy - (d.h ?? 2) / 2 + dm.sin(a) * r), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
       }
     }
     for (let k = 0; k < 6; k++) {
       const a = defence ? face + (Math.random() - 0.5) * 1.6 : Math.random() * Math.PI * 2;
       const r = (defence ? 6 + Math.random() * 3 : 3 + Math.random() * 5) + local * 0.35 + this.placeFails * 1.5;
-      if (g.autoPlace(d.key, this.me, Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
+      if (g.autoPlace(d.key, this.me, Math.round(cx + dm.cos(a) * r), Math.round(cy + dm.sin(a) * r), true)) { g.startSite(g.blds[g.blds.length - 1]); return true; }
     }
     return false;
   }
 
-  private flakNear(b: { cx: number; cy: number }) { return this.g.blds.filter((o) => o.team === this.me && o.type === 'flakTower' && Math.hypot(o.cx - b.cx, o.cy - b.cy) < 8).length; }
+  private flakNear(b: { cx: number; cy: number }) { return this.g.blds.filter((o) => o.team === this.me && o.type === 'flakTower' && dm.hypot(o.cx - b.cx, o.cy - b.cy) < 8).length; }
   // How well defended is a spot? (Defences and armed units within six cells.)
   private danger(x: number, y: number, air = false) {
     const g = this.g; let d = 0;
-    g.bldsNear(x * CELL, y * CELL, 8 * CELL, (b) => { if (this.enemy(b.team) && b.dying < 0 && Math.hypot(b.cx - x, b.cy - y) < 6 && (this.known.has(b) || this.spotted.has(b))) d += air ? (b.type === 'flakTower' ? 3 : 0) : DEFENCES.includes(b.type) ? 2 : 0; }); // only what's nearby (the grids)
-    g.near(x * CELL, y * CELL, 6 * CELL, (u) => { if (this.enemy(u.team) && u.def.weapon && Math.hypot(u.x / CELL - x, u.y / CELL - y) < 6 && g.seenBy(this.me, u.x, u.y) && !g.hid(u, this.me)) d += air ? (u.type === 'quad' || u.type === 'rocket' ? 1.5 : 0) : u.def.vehicle ? 1 : 0.4; });
+    g.bldsNear(x * CELL, y * CELL, 8 * CELL, (b) => { if (this.enemy(b.team) && b.dying < 0 && dm.hypot(b.cx - x, b.cy - y) < 6 && (this.known.has(b) || this.spotted.has(b))) d += air ? (b.type === 'flakTower' ? 3 : 0) : DEFENCES.includes(b.type) ? 2 : 0; }); // only what's nearby (the grids)
+    g.near(x * CELL, y * CELL, 6 * CELL, (u) => { if (this.enemy(u.team) && u.def.weapon && dm.hypot(u.x / CELL - x, u.y / CELL - y) < 6 && g.seenBy(this.me, u.x, u.y) && !g.hid(u, this.me)) d += air ? (u.type === 'quad' || u.type === 'rocket' ? 1.5 : 0) : u.def.vehicle ? 1 : 0.4; });
     return d; // only what its side has seen, like a player
   }
 
@@ -548,8 +549,8 @@ export class AI {
     for (const u of this.raiders) if (u.gone || (!busy.has(u) && !u.goal && !u.path.length && !u.target)) this.raiders.delete(u);
     const idle = army.filter((u) => !u.goal && !u.path.length && !u.forced && !this.raiders.has(u));
     // defend with the units at home; an attack under way keeps going
-    const homeGuard = army.filter((u) => !this.raiders.has(u) && Math.hypot(u.x / CELL - hx, u.y / CELL - hy) < 30);
-    const intruder = g.units.find((u) => this.enemy(u.team) && Math.hypot(u.x / CELL - hx, u.y / CELL - hy) < 15);
+    const homeGuard = army.filter((u) => !this.raiders.has(u) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 30);
+    const intruder = g.units.find((u) => this.enemy(u.team) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 15);
     if (intruder) g.orderUnits(homeGuard.filter((u) => !u.target), intruder.x, intruder.y, true);
     // a hub or held site under attack calls for help: the idle troops within reach go to it
     if (this.cfg.tactics && this.t >= this.nextHelp) {
@@ -562,7 +563,7 @@ export class AI {
       }
       if (worst && most >= 6) {
         const [bx, by] = g.posOf(worst);
-        const help = idle.filter((u) => !this.guards.has(u) && !u.def.air && u.type !== 'scout' && Math.hypot(u.x - bx, u.y - by) < 50 * CELL).slice(0, most * 2);
+        const help = idle.filter((u) => !this.guards.has(u) && !u.def.air && u.type !== 'scout' && dm.hypot(u.x - bx, u.y - by) < 50 * CELL).slice(0, most * 2);
         if (help.length) g.orderUnits(help, bx, by, true, true);
       }
     }
@@ -576,7 +577,7 @@ export class AI {
       const missions = g.units.filter((u) => u.team === this.me && u.enter && u.goal).length; // errands still under way
       if (spare.length >= 3 && missions < 9) {
         const site = g.blds.filter((b) => g.isCapturable(b) && (b.team === 2 || this.enemy(b.team)) && b.garrison === 0 && !g.units.some((u) => u.team === this.me && u.enter === b && u.goal))
-          .map((b) => ({ b, score: (WORTH[b.type] ?? 2) / (1 + Math.hypot(b.cx - hx, b.cy - hy) / 50) - this.danger(b.cx, b.cy) * 0.6 }))
+          .map((b) => ({ b, score: (WORTH[b.type] ?? 2) / (1 + dm.hypot(b.cx - hx, b.cy - hy) / 50) - this.danger(b.cx, b.cy) * 0.6 }))
           .sort((a, b) => b.score - a.score)[0];
         if (site && site.score > 0.5) for (const u of spare.slice(0, 3)) g.sendIn(u, site.b);
       }
@@ -584,26 +585,26 @@ export class AI {
     // fast units go after supply crates and abandoned machines out on the map (everyone knows the first
     // crates fall round the middle, so those are worth the long drive)
     const runners = idle.filter((u) => u.type === 'tank' || u.type === 'scout').slice(0, 2);
-    const middle = (x: number, y: number) => Math.hypot(x / CELL - N / 2, y / CELL - N / 2) < 45;
+    const middle = (x: number, y: number) => dm.hypot(x / CELL - N / 2, y / CELL - N / 2) < 45;
     for (const u of runners) {
-      const prizes: [number, number][] = [...g.crates.filter((c) => g.seenBy(this.me, c.x, c.y) || middle(c.x, c.y) || Math.hypot(c.x / CELL - hx, c.y / CELL - hy) < 40).map((c) => [c.x, c.y] as [number, number]),
+      const prizes: [number, number][] = [...g.crates.filter((c) => g.seenBy(this.me, c.x, c.y) || middle(c.x, c.y) || dm.hypot(c.x / CELL - hx, c.y / CELL - hy) < 40).map((c) => [c.x, c.y] as [number, number]),
         ...[...this.spotted].filter((d) => 'def' in d).map((d) => [d.x, d.y] as [number, number])]; // only abandoned machines its side has seen
-      const best = prizes.filter(([x, y]) => this.danger(x / CELL, y / CELL) < 2).sort((a, b) => Math.hypot(a[0] - u.x, a[1] - u.y) - Math.hypot(b[0] - u.x, b[1] - u.y))[0];
-      if (best && (middle(best[0], best[1]) || Math.hypot(best[0] - u.x, best[1] - u.y) < 70 * CELL)) g.orderUnits([u], best[0], best[1], true); // attack-move: whoever else came for it gets a fight
+      const best = prizes.filter(([x, y]) => this.danger(x / CELL, y / CELL) < 2).sort((a, b) => dm.hypot(a[0] - u.x, a[1] - u.y) - dm.hypot(b[0] - u.x, b[1] - u.y))[0];
+      if (best && (middle(best[0], best[1]) || dm.hypot(best[0] - u.x, best[1] - u.y) < 70 * CELL)) g.orderUnits([u], best[0], best[1], true); // attack-move: whoever else came for it gets a fight
     }
     // scouting: buggies run into enemy country to find what to hit (it may strike oil on the way).
     // The better players scout more.
     if (this.t > this.nextScout) {
       this.nextScout = this.t + (this.cfg.anticipate ? 45 : 90);
       for (const u of idle.filter((u) => u.type === 'scout')) { // a point deep in their half, towards their base
-        const [ex, ey] = g.terrain.bases[g.baseOf(this.foe)], a = Math.atan2(ey - hy, ex - hx) + (Math.random() - 0.5) * 1.2, d = Math.hypot(ex - hx, ey - hy) * (0.6 + Math.random() * 0.45);
-        g.orderUnits([u], Math.max(2, Math.min(N - 2, hx + Math.cos(a) * d)) * CELL, Math.max(2, Math.min(N - 2, hy + Math.sin(a) * d)) * CELL, false);
+        const [ex, ey] = g.terrain.bases[g.baseOf(this.foe)], a = dm.atan2(ey - hy, ex - hx) + (Math.random() - 0.5) * 1.2, d = dm.hypot(ex - hx, ey - hy) * (0.6 + Math.random() * 0.45);
+        g.orderUnits([u], Math.max(2, Math.min(N - 2, hx + dm.cos(a) * d)) * CELL, Math.max(2, Math.min(N - 2, hy + dm.sin(a) * d)) * CELL, false);
       }
     }
     // a supply drop announced: a strong force races for it (your general waits for your word in AUTOPILOT)
     const drop = g.prize;
     if (drop && this.g.general !== this && this.prizeFor !== drop.at && this.cfg.capture) { // (it asked whether it was side 0, so a computer playing blue in a test never went for a drop)
-      const go = idle.filter((u) => !u.def.air && u.type !== 'builder' && !this.guards.has(u)).sort((a, b) => Math.hypot(a.x - drop.x, a.y - drop.y) - Math.hypot(b.x - drop.x, b.y - drop.y)).slice(0, 12);
+      const go = idle.filter((u) => !u.def.air && u.type !== 'builder' && !this.guards.has(u)).sort((a, b) => dm.hypot(a.x - drop.x, a.y - drop.y) - dm.hypot(b.x - drop.x, b.y - drop.y)).slice(0, 12);
       if (go.length >= 4) this.prizeFor = drop.at; // (too few free: it looks again next thought)
       for (const u of go) this.raiders.add(u);
       g.orderUnits(go, drop.x, drop.y, true, true);
@@ -613,17 +614,17 @@ export class AI {
     if (this.t >= (this.nextBridge ?? 0)) { this.nextBridge = this.t + 8; this.bridges(idle); }
     // standing guards: idle units hold the hearts and sites nearest the enemy, up to four on each
     const [ex, ey] = g.terrain.bases[g.baseOf(this.foe)];
-    const posts = g.blds.filter((b) => b.team === this.me && b.dying < 0 && (b.type === 'fieldCommand' || g.isCapturable(b))).sort((a, b) => Math.hypot(a.cx - ex, a.cy - ey) - Math.hypot(b.cx - ex, b.cy - ey)).slice(0, 6);
+    const posts = g.blds.filter((b) => b.team === this.me && b.dying < 0 && (b.type === 'fieldCommand' || g.isCapturable(b))).sort((a, b) => dm.hypot(a.cx - ex, a.cy - ey) - dm.hypot(b.cx - ex, b.cy - ey)).slice(0, 6);
     const posted = g.units.filter((u) => u.team === this.me && this.guards.has(u) && !this.raiders.has(u)).length;
     if (posts.length > 1 && posted < posts.length * 4 + 3) { // four on each post (plus a dam watch), counting those on their way
-      const free = idle.filter((u) => !u.def.air && u.type !== 'scout' && posts.every((b) => Math.hypot(u.x / CELL - b.cx, u.y / CELL - b.cy) > 10));
+      const free = idle.filter((u) => !u.def.air && u.type !== 'scout' && posts.every((b) => dm.hypot(u.x / CELL - b.cx, u.y / CELL - b.cy) > 10));
       for (const b of posts) {
         if (!free.length) break;
         let guards = 0; g.near((b.cx + 1) * CELL, (b.cy + 1) * CELL, 8 * CELL, (u: any) => { if (u.team === this.me && u.def.weapon) guards++; });
         if (guards < 4) {
-          const u = free.shift(), a = Math.atan2(ey - b.cy, ex - b.cx);
-          let px = Math.round(b.cx + 1 + Math.cos(a) * 4), py = Math.round(b.cy + 1 + Math.sin(a) * 4);
-          if (CAMO.includes(u.type)) { const t = g.terrain; let bd = 99; for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const x = px + dx, y = py + dy; if (t.inside(x, y) && t.forest[t.idx(x, y)] && Math.hypot(dx, dy) < bd) { bd = Math.hypot(dx, dy); px = x; py = y; } } } // foot soldiers and field guns wait in the trees: an ambush
+          const u = free.shift(), a = dm.atan2(ey - b.cy, ex - b.cx);
+          let px = Math.round(b.cx + 1 + dm.cos(a) * 4), py = Math.round(b.cy + 1 + dm.sin(a) * 4);
+          if (CAMO.includes(u.type)) { const t = g.terrain; let bd = 99; for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const x = px + dx, y = py + dy; if (t.inside(x, y) && t.forest[t.idx(x, y)] && dm.hypot(dx, dy) < bd) { bd = dm.hypot(dx, dy); px = x; py = y; } } } // foot soldiers and field guns wait in the trees: an ambush
           g.orderUnits([u], (px + 0.5) * CELL, (py + 0.5) * CELL, true); this.guards.add(u);
         }
       }
@@ -641,11 +642,11 @@ export class AI {
       if (!w.units.length) { this.wave = null; return; }
       if (w.state === 'gather') {
         const groups = w.groups ?? [{ units: w.units, stage: w.stage }];
-        const ready = groups.every((gp) => { const live = gp.units.filter((u) => !u.gone); return !live.length || live.filter((u) => Math.hypot(u.x - gp.stage[0], u.y - gp.stage[1]) < 8 * CELL).length >= live.length * 0.7; });
+        const ready = groups.every((gp) => { const live = gp.units.filter((u) => !u.gone); return !live.length || live.filter((u) => dm.hypot(u.x - gp.stage[0], u.y - gp.stage[1]) < 8 * CELL).length >= live.length * 0.7; });
         if (ready || this.t > w.until) {
           w.state = 'attack'; w.hp0 = hp; w.n0 = w.units.length;
           for (const gp of groups) g.orderUnits(gp.units.filter((u) => !u.gone), w.target[0], w.target[1], true, true); // all at once, from every side
-          const guns = (w.guns ?? []).filter((u) => !u.gone); if (guns.length) { const [tx, ty] = w.target, gx = guns[0].x, gy = guns[0].y, d = Math.hypot(tx - gx, ty - gy) || 1, r = 12 * CELL; g.orderUnits(guns, tx + ((gx - tx) / d) * r, ty + ((gy - ty) / d) * r, true, true); } // in range, not in the brawl
+          const guns = (w.guns ?? []).filter((u) => !u.gone); if (guns.length) { const [tx, ty] = w.target, gx = guns[0].x, gy = guns[0].y, d = dm.hypot(tx - gx, ty - gy) || 1, r = 12 * CELL; g.orderUnits(guns, tx + ((gx - tx) / d) * r, ty + ((gy - ty) / d) * r, true, true); } // in range, not in the brawl
           if (this.foe === 0) g.warn('Enemy forces advancing on your base!', w.target);
           else if (g.friendly(this.foe)) g.warn('Enemy forces moving on our ally!', w.target);
         }
@@ -657,7 +658,7 @@ export class AI {
         w.hp0 += fresh.reduce((s, u) => s + u.hp, 0); g.orderUnits(fresh, w.target[0], w.target[1], true, true);
       }
       { // stragglers (slow, blocked, or whose route ran out) are sent on to the fight, each at most every 20 seconds, instead of standing where they stopped
-        const lag = w.units.filter((u) => !u.goal && !u.path.length && !u.target && !u.ride && !u.gather && this.t > (u.resent ?? 0) && Math.hypot(u.x - w.target[0], u.y - w.target[1]) > 16 * CELL);
+        const lag = w.units.filter((u) => !u.goal && !u.path.length && !u.target && !u.ride && !u.gather && this.t > (u.resent ?? 0) && dm.hypot(u.x - w.target[0], u.y - w.target[1]) > 16 * CELL);
         if (lag.length) { for (const u of lag) u.resent = this.t + 20; g.orderUnits(lag, w.target[0], w.target[1], true, true); }
       }
       const seasoned = w.units.filter((u) => u.rank).length / w.units.length; // a wave of veterans is worth pulling out sooner
@@ -681,7 +682,7 @@ export class AI {
     const target = forced ?? (uplink ? g.posOf(uplink) : this.pickTarget(undefined, ground.length)); // the first wave races for the citadel: the prize in the middle, the same distance from everyone
     if (!target) return;
     this.waves++;
-    const base = g.blds.filter((b) => b.team === this.me && b.type === 'fieldCommand' && b.dying < 0).sort((a, b) => Math.hypot((a.cx + 1) * CELL - target[0], (a.cy + 1) * CELL - target[1]) - Math.hypot((b.cx + 1) * CELL - target[0], (b.cy + 1) * CELL - target[1]))[0];
+    const base = g.blds.filter((b) => b.team === this.me && b.type === 'fieldCommand' && b.dying < 0).sort((a, b) => dm.hypot((a.cx + 1) * CELL - target[0], (a.cy + 1) * CELL - target[1]) - dm.hypot((b.cx + 1) * CELL - target[0], (b.cy + 1) * CELL - target[1]))[0];
     const ox = base ? (base.cx + 1.5) * CELL : hx * CELL, oy = base ? (base.cy + 1.5) * CELL : hy * CELL; // marshal at the forward hub nearest the target
     for (const u of ground) { this.raiders.add(u); this.guards.delete(u); }
     // Tactics, as an old general would, where they work in this game:
@@ -689,11 +690,11 @@ export class AI {
     //   units swing round and strike from the side they don't face;
     // - pincer: two halves close from two directions at once, splitting the defenders' fire;
     // - and the field guns always set up behind the line, shelling from range.
-    const R = 13 * CELL, dx = ox - target[0], dy = oy - target[1], dl = Math.hypot(dx, dy) || 1, toUs = Math.atan2(dy, dx);
-    const at = (a: number, r = R): [number, number] => [target[0] + Math.cos(a) * r, target[1] + Math.sin(a) * r];
+    const R = 13 * CELL, dx = ox - target[0], dy = oy - target[1], dl = dm.hypot(dx, dy) || 1, toUs = dm.atan2(dy, dx);
+    const at = (a: number, r = R): [number, number] => [target[0] + dm.cos(a) * r, target[1] + dm.sin(a) * r];
     const guns = ground.filter((u) => u.type === 'artillery'), fast = ground.filter((u) => u.type === 'scout' || (u.type === 'tank' && u.id % 2 === 0)), rest = ground.filter((u) => !guns.includes(u));
-    const defs = g.blds.filter((b) => this.rival(b.team) && b.dying < 0 && DEFENCES.includes(b.type) && Math.hypot((b.cx + 1) * CELL - target[0], (b.cy + 1) * CELL - target[1]) < 12 * CELL);
-    const front = defs.length ? Math.atan2(defs.reduce((s, b) => s + (b.cy + 1) * CELL - target[1], 0), defs.reduce((s, b) => s + (b.cx + 1) * CELL - target[0], 0)) : toUs;
+    const defs = g.blds.filter((b) => this.rival(b.team) && b.dying < 0 && DEFENCES.includes(b.type) && dm.hypot((b.cx + 1) * CELL - target[0], (b.cy + 1) * CELL - target[1]) < 12 * CELL);
+    const front = defs.length ? dm.atan2(defs.reduce((s, b) => s + (b.cy + 1) * CELL - target[1], 0), defs.reduce((s, b) => s + (b.cx + 1) * CELL - target[0], 0)) : toUs;
     let tactic = 'direct', groups: { units: any[]; stage: [number, number] }[];
     if (this.cfg.tactics && defs.length >= 3 && fast.length >= 4 && rest.length - fast.length >= 6) { // hammer and anvil
       tactic = 'flank';
@@ -717,9 +718,9 @@ export class AI {
     let best: [number, number] | null = null, bs = -1e9;
     for (const b of this.known) { // only what it has scouted
       if (b.team !== this.foe || b.max <= 0 || b.dying >= 0 || b.type === 'wall') continue;
-      const value = g.costOf(b.type) * (b.type === 'fieldCommand' ? 3 : econ.includes(b.type) ? 2 : 1), dist = Math.hypot(b.cx - hx, b.cy - hy); // a hub is the prize: it cuts their network
+      const value = g.costOf(b.type) * (b.type === 'fieldCommand' ? 3 : econ.includes(b.type) ? 2 : 1), dist = dm.hypot(b.cx - hx, b.cy - hy); // a hub is the prize: it cuts their network
       let score = value / 1000 - this.danger(b.cx, b.cy) * 1.5 * Math.min(1, 20 / Math.max(1, strength)) - dist * 0.03; // a big army minds defences less
-      if (avoid && Math.hypot((b.cx + 1) * CELL - avoid[0], (b.cy + 1) * CELL - avoid[1]) < 25 * CELL) score -= 100; // the flank goes somewhere else
+      if (avoid && dm.hypot((b.cx + 1) * CELL - avoid[0], (b.cy + 1) * CELL - avoid[1]) < 25 * CELL) score -= 100; // the flank goes somewhere else
       if (score > bs) { bs = score; best = g.posOf(b); }
     }
     if (best) return best;
@@ -769,7 +770,7 @@ export class AI {
     const prey: [number, number, number][] = [...[...this.known].filter((b) => this.rival(b.team) && b.dying < 0 && ['generator', 'reactor', 'scrapyard', 'derrick'].includes(b.type)).map((b) => [b.cx + 1, b.cy + 1, g.costOf(b.type, b.team) * (b.type === 'derrick' ? 1 : 2)] as [number, number, number]),
       ...g.units.filter((u) => this.rival(u.team) && u.type === 'harvester' && g.seenBy(this.me, u.x, u.y)).map((u) => [u.x / CELL, u.y / CELL, 2500] as [number, number, number])]; // (prospectors first: they're the gold)
     const [hx, hy] = this.home();
-    const best = prey.map(([x, y, v]) => ({ x, y, s: v / 1000 - this.danger(x, y) * 1.2 - Math.hypot(x - hx, y - hy) * 0.01 })).filter((p) => this.danger(p.x, p.y) < band.length * 0.4).sort((a, b) => b.s - a.s)[0];
+    const best = prey.map(([x, y, v]) => ({ x, y, s: v / 1000 - this.danger(x, y) * 1.2 - dm.hypot(x - hx, y - hy) * 0.01 })).filter((p) => this.danger(p.x, p.y) < band.length * 0.4).sort((a, b) => b.s - a.s)[0];
     if (!best || best.s <= 0) return;
     for (const u of band) { this.raiders.add(u); this.guards.delete(u); }
     g.orderUnits(band, best.x * CELL, best.y * CELL, true, true);
@@ -789,7 +790,7 @@ export class AI {
     const g = this.g, emp = this.chargedEmp(); if (!emp) return;
     if (g.nations(this.me)) { this.stampede(emp); return; }
     if (this.wave?.state === 'attack') { g.launch(emp, this.wave.target[0], this.wave.target[1]); return; }
-    const [hx, hy] = this.home(), near = g.units.filter((u) => this.rival(u.team) && (u.def.vehicle || u.def.air) && Math.hypot(u.x / CELL - hx, u.y / CELL - hy) < 25 && g.seenBy(this.me, u.x, u.y));
+    const [hx, hy] = this.home(), near = g.units.filter((u) => this.rival(u.team) && (u.def.vehicle || u.def.air) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 25 && g.seenBy(this.me, u.x, u.y));
     if (near.length >= 6) g.launch(emp, near.reduce((a, u) => a + u.x, 0) / near.length, near.reduce((a, u) => a + u.y, 0) / near.length);
   }
   // WILD WEST: the Plains Nations' stampede tramples everyone on its line, theirs too, and breaks on the first barricade, tower or
@@ -806,7 +807,7 @@ export class AI {
     for (const [tx, ty] of aims) {
       const { pts, R } = g.stampedeLine(emp, tx, ty, (b) => this.known.has(b) || b.team === MARAUDER), hit = new Set<any>(), struck = new Set<any>();
       for (const [x, y] of pts) {
-        g.near(x, y, R + 3 * CELL, (u: any) => { if (!u.def.air && counts.has(u) && Math.hypot(u.x - x, u.y - y) - u.def.radius < (u.team === this.me ? R + 3 * CELL : R)) hit.add(u); }); // (its own a little way off too: they move while the herd runs)
+        g.near(x, y, R + 3 * CELL, (u: any) => { if (!u.def.air && counts.has(u) && dm.hypot(u.x - x, u.y - y) - u.def.radius < (u.team === this.me ? R + 3 * CELL : R)) hit.add(u); }); // (its own a little way off too: they move while the herd runs)
         g.bldsNear(x, y, 4 * CELL, (b) => { if (this.known.has(b) && g.reach(x, y, b) < R * 0.7) struck.add(b); });
       }
       let v = 0; for (const u of hit) v += g.costOf(u.type, u.team) * (u.team === this.me ? -2 : 1);
@@ -827,9 +828,9 @@ export class AI {
     let best: [number, number] | null = null, bs = 0;
     for (const [x, y] of spots) {
       let value = 0;
-      if (aim !== 'army') for (const o of theirs) if (Math.hypot((o.cx + 1) * CELL - x, (o.cy + 1) * CELL - y) < 5 * CELL) value += g.costOf(o.type);
-      if (aim !== 'base') for (const u of troops) if (Math.hypot(u.x - x, u.y - y) < 4 * CELL) value += g.costOf(u.type);
-      if (guards.some((i) => Math.hypot((i.cx + 1) * CELL - x, (i.cy + 1) * CELL - y) < INTERCEPT_RANGE * CELL)) value *= 0.25; // probably shot down: try elsewhere
+      if (aim !== 'army') for (const o of theirs) if (dm.hypot((o.cx + 1) * CELL - x, (o.cy + 1) * CELL - y) < 5 * CELL) value += g.costOf(o.type);
+      if (aim !== 'base') for (const u of troops) if (dm.hypot(u.x - x, u.y - y) < 4 * CELL) value += g.costOf(u.type);
+      if (guards.some((i) => dm.hypot((i.cx + 1) * CELL - x, (i.cy + 1) * CELL - y) < INTERCEPT_RANGE * CELL)) value *= 0.25; // probably shot down: try elsewhere
       if (value > bs) { bs = value; best = [x, y]; }
     }
     return best && bs > 2000 ? best : null;
