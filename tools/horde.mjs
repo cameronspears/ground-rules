@@ -2,6 +2,8 @@
 // units dropped onto the map in armies that march at each other. Prints how long a battle step takes.
 //   node tools/horde.mjs --units 10000 --steps 60
 //   node --cpu-prof --cpu-prof-dir tools/out tools/horde.mjs --units 10000   (then open the .cpuprofile in Chrome)
+// --blob: each side's army stands packed together and is ordered in groups of 200 (as a player orders a big army),
+// instead of scattered over half the map in groups of 40 (the worst case for route-finding)
 // Options: --units N (extra units, split between two sides)  --steps N  --seed 777  --size 362|452  --fp (print a fingerprint)
 import { boot, fingerprint } from './headless.mjs';
 
@@ -13,14 +15,17 @@ const CELL = 24, N = g.terrain.n ?? Math.round(Math.sqrt(g.terrain.type.length))
 const MIX = ['rifle', 'rifle', 'rifle', 'rocket', 'grenadier', 'tank', 'tank', 'scout', 'artillery', 'quad', 'gunship'];
 // each side's armies stand in blocks on open ground around its half of the map, and are sent at the far half
 let r = 12345; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
-const made = [[], []];
+const made = [[], []], blob = args.includes('--blob');
 for (let i = 0, tries = 0; i < units && tries < units * 50; tries++) {
-  const team = i % 2, cx = Math.floor(N / 2 + (team ? 1 : -1) * (10 + rnd() * N * 0.3) + (rnd() - 0.5) * 20), cy = Math.floor(N / 2 + (rnd() - 0.5) * N * 0.5);
+  const team = i % 2, side = team ? 1 : -1;
+  const cx = blob ? Math.floor(N / 2 + side * N * 0.18 + (rnd() - 0.5) * Math.sqrt(units) * 0.9) : Math.floor(N / 2 + side * (10 + rnd() * N * 0.3) + (rnd() - 0.5) * 20);
+  const cy = blob ? Math.floor(N / 2 + (rnd() - 0.5) * Math.sqrt(units) * 0.9) : Math.floor(N / 2 + (rnd() - 0.5) * N * 0.5);
   if (!g.terrain.open(cx, cy, false)) continue;
   const u = g.addUnit(MIX[i % MIX.length], team, (cx + rnd()) * CELL, (cy + rnd()) * CELL);
   made[team].push(u); i++;
 }
-for (const t of [0, 1]) for (let k = 0; k < made[t].length; k += 40) { const grp = made[t].slice(k, k + 40), x = (N / 2 + (t ? -1 : 1) * N * 0.2) * CELL, y = grp[0].y; g.orderUnits(grp, x, y, true); }
+const G = blob ? 200 : 40;
+for (const t of [0, 1]) for (let k = 0; k < made[t].length; k += G) { const grp = made[t].slice(k, k + G), x = (N / 2 + (t ? -1 : 1) * N * 0.2) * CELL, y = blob ? N / 2 * CELL : grp[0].y; g.orderUnits(grp, x, y, true); }
 const times = [];
 for (let s = 0; s < steps; s++) { const t0 = performance.now(); g.step(1 / 20); times.push(performance.now() - t0); }
 const q = (p) => { const a = [...times].sort((x, y) => x - y); return Math.round(a[Math.floor(a.length * p)] * 10) / 10; };

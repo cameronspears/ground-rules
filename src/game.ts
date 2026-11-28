@@ -422,6 +422,23 @@ const frameAt = (frames: Sprite[][], phase: number) => frames[Math.floor((phase 
 const ICON_SHAPES = { dot: [-1, -1, 2, 2], square: [-2, -2, 4, 4], smallDiamond: [-1, -2, 2, 4, -2, -1, 4, 2], diamond: [-1, -3, 2, 6, -2, -2, 4, 4, -3, -1, 6, 2], huge: [-2, -6, 4, 12, -4, -4, 8, 8, -6, -2, 12, 4], triangle: [-1, -3, 2, 2, -2, -1, 4, 2, -3, 1, 6, 2], arrow: [-1, -3, 2, 2, -3, -1, 6, 2, -3, 1, 2, 2, 1, 1, 2, 2] };
 const ICONS: Record<string, number[]> = { rifle: ICON_SHAPES.dot, rocket: ICON_SHAPES.dot, grenadier: ICON_SHAPES.dot, scout: ICON_SHAPES.smallDiamond, tank: ICON_SHAPES.diamond, quad: ICON_SHAPES.diamond, colossus: ICON_SHAPES.huge, bomber: ICON_SHAPES.arrow, artillery: ICON_SHAPES.triangle, harvester: ICON_SHAPES.square, builder: ICON_SHAPES.square, gunship: ICON_SHAPES.arrow };
 
+// A unit's symbol in one colour, drawn once into a little picture (ICON_O: where its middle is): a dark edge round its
+// rectangles, then the colour, then rocket soldiers' and quads' dark pip (anti-armour, anti-air) and workers' gold
+const ICON_O = 7, iconCache = new Map<string, HTMLCanvasElement>();
+function iconOf(type: string, colour: string) {
+  const key = type + colour; let c = iconCache.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = c.height = ICON_O * 2 + 1;
+    const g = c.getContext('2d')!, pts = ICONS[type] ?? ICONS.rifle, O = ICON_O;
+    g.fillStyle = C.ink; for (let k = 0; k < pts.length; k += 4) g.fillRect(O + pts[k] - 1, O + pts[k + 1] - 1, pts[k + 2] + 2, pts[k + 3] + 2);
+    g.fillStyle = colour; for (let k = 0; k < pts.length; k += 4) g.fillRect(O + pts[k], O + pts[k + 1], pts[k + 2], pts[k + 3]);
+    if (type === 'rocket' || type === 'quad') { g.fillStyle = C.ink; g.fillRect(O, O, 1, 1); }
+    if (type === 'harvester' || type === 'builder') { g.fillStyle = C.gold; g.fillRect(O - 1, O - 1, 2, 2); }
+    iconCache.set(key, c);
+  }
+  return c;
+}
+
 // A small picture written pixel by pixel: px(w) clears it to w by w and hands back its pixels (one number each, as
 // rgba32 makes them), done() puts them on the picture to draw
 function pixelLayer() {
@@ -2141,12 +2158,12 @@ export class Game {
   // ------------------------------------------------------------------ drawing
   // What a frame asks about every unit again and again (who's selected; have you a builder?) is worked out once for it:
   // with tens of thousands of units, the side panel asking dozens of times was a quarter of the frame
-  frame: { selected: Unit[]; builder: boolean } | null = null; // (only while a frame is drawn)
+  frame: { selected: Unit[]; builder: boolean; shown: [Unit, number, number][] } | null = null; // (only while a frame is drawn; shown: the units the battlefield drew, at their screen points)
   // Drawn a moment behind the rules, between their last two steps, so movement is smooth at any frame rate: each unit
   // slid from where it was a step ago towards where it is, the clock and shots in flight set back to match. Put back after.
   owed = 0; // seconds of play the rules have yet to step (less than a step)
   render() {
-    this.frame = { selected: this.units.filter((u) => u.selected), builder: this.builders(0).length > 0 };
+    this.frame = { selected: this.units.filter((u) => u.selected), builder: this.builders(0).length > 0, shown: [] };
     const f = this.state === 'play' || this.state === 'paused' ? this.owed / STEP : 1, lag = (1 - f) * STEP, us = this.units, keep = new Float64Array(us.length * 2);
     for (let i = 0; i < us.length; i++) {
       const u = us[i]; keep[i * 2] = u.x; keep[i * 2 + 1] = u.y;
@@ -2184,7 +2201,11 @@ export class Game {
     }
     const damShown = [this.hoverBld, this.selBld].find((b) => b?.type === 'dam' && b.dying < 0);
     if (damShown) { const d = this.dams.find((x) => x.b === damShown && !x.burst); if (d) { const blink = 0.45 + Math.sin(this.time * 4) * 0.2; ctx.fillStyle = `rgba(110,190,255,${blink})`; for (const i of d.zone) { const [sx, sy] = toScreen(((i % N) + 0.5) * CELL, (Math.floor(i / N) + 0.5) * CELL); if (sx - vx > -12 && sx - vx < this.FW + 12 && sy - vy > -12 && sy - vy < this.FH + 12) ctx.fillRect(Math.round(sx - vx) - 5, Math.round(sy - vy) - 3, 10, 6); } } } // the valley it would flood
-    const items: { y: number; draw: () => void; shadow: () => void; sp?: Sprite; sx?: number; sy?: number }[] = []; // (sp at sx, sy: what casts a shadow under a flare)
+    // What's drawn, nearest last. Most things (trees, people and animals, units) are plain records, drawn by the code after the
+    // sort: with tens of thousands, making two little functions for each, every frame, was a large part of the drawing. The rest
+    // bring their own draw and shadow. (sp at sx, sy: what casts a shadow under a flare.)
+    type Item = { y: number; draw?: () => void; shadow?: () => void; sp?: Sprite; sx?: number; sy?: number; u?: Unit; body?: Sprite; look?: Look; gy?: number };
+    const items: Item[] = [];
     // everything standing and its shadow goes to the graphics card in one batch (see sprites.ts): W paints like ctx
     const W = (this.batch ??= new SpriteBatch()); W.begin(this.FW, this.FH);
     // the light of the hour: art that was baked under the day's suns blends the two nearest, and every
@@ -2204,7 +2225,7 @@ export class Game {
       if (x < -30 || x > this.FW + 30 || y < -60 || y > this.FH + 40) continue;
       const look = this.treeLooks[tr.v];
       const s = tr.fall < 0 ? look.stand : look.fall[tr.dir][Math.min(2, Math.floor(tr.fall / 0.17))];
-      items.push({ y: y + vy, draw: () => sprite(s, x, y), shadow: () => shadow(s, x, y), sp: s, sx: x, sy: y });
+      items.push({ y: y + vy, sp: s, sx: x, sy: y }); // (a plain picture: see Item)
     }
     for (const m of this.mountains) { const x = m.x - vx, y = m.y - vy; if (x > this.FW || y > this.FH || x + m.img.width < 0 || y + m.img.height < 0) continue; items.push({ y: m.sortY, shadow: () => {}, draw: () => { W.lit(m.imgs, li0, li1, lt, x, y); } }); } // (a mountain's three lights blend like a building's)
     for (const b of this.blds) {
@@ -2251,44 +2272,16 @@ export class Game {
       } });
     }
     this.sortBuildings();
+    const shown = this.frame!.shown;
     for (const u of this.units) {
       const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy - (!u.def.vehicle && u.moving ? Math.round(Math.abs(Math.sin(u.bob))) : 0) - (u.ride ? 8 : 0) - (WEST && u.def.air ? Math.round(Math.sin(this.time * 1.3 + u.id) * 1.5) : 0); // (riders sit up on the hull; WILD WEST: balloons and airships ride the air, rising and sinking a little)
       if (x < -30 || x > this.FW + 30 || y < -30 || y > this.FH + 30) continue; // (off screen first: a big war has most of its units elsewhere)
       if (!this.spot(u)) continue; // hidden in the fog, or concealed
+      shown.push([u, ux, uy]);
       const look = this.looks[u.type === 'gunship' && u.def.weapon === 'drones' && u.nest < NESTS.gunship.brood && u.brood >= 0 ? 'droneTruck' + u.nest + u.team : u.type + u.team]; // (a drone truck shows the drones it has home)
       const body = facing(look.frames && u.moving ? frameAt(look.frames, u.type === 'colossus' ? (u.bob * Math.PI * 2) / TITAN_STRIDE : u.bob) : look.body, u.heading + YAW); // headings are on the ground; the map is turned on screen (WILD WEST: legs and wheels go round as it moves)
       const air = !!u.def.air, gy = air ? toScreen(u.x, u.y)[1] - vy : y; // aircraft cast their shadow on the ground far below
-      items.push({
-        y: (air ? toScreen(u.x, u.y)[1] + 4000 : this.drawDepth(u)) + (u.ride ? 12 : 0), shadow: () => { if (!u.ride) shadow(body, x, gy); }, sp: air || u.ride ? undefined : body, sx: x, sy: y, // (aircraft fly too high to throw a flare's shadow; riders are part of their vehicle's)
-        draw: () => {
-          // a gun firing a shell kicks back: the turret slides back along the barrel, the hull rocks a pixel
-          const since = this.time - u.firedAt, kick = u.def.vehicle && since < 0.2 && WEAPONS[u.def.weapon]?.kind === 'shell' ? 1 - since / 0.2 : 0;
-          const ka = u.tHead + YAW, big = u.def.radius > 12 ? 2 : 1, kx = -Math.cos(ka) * kick * big, ky = -Math.sin(ka) * kick * big * 0.6;
-          const ha = u.heading + YAW, lu = Math.max(-3, Math.min(3, u.lurch)), lx = Math.cos(ha) * lu, ly = Math.sin(ha) * lu * 0.6 + Math.abs(lu) * 0.4; // rocking on its springs (see update): the hull pitches forward or back, dipping a little
-          const bx = x + Math.round(kx + lx), by = y + Math.round(ky + ly), flash = this.time - u.flashAt < 0.07;
-          sprite(body, bx, by);
-          if (flash) W.whiteOf(body.img, Math.round(bx - body.ax), Math.round(by - body.ay)); // hit by a blast: a white flash
-          if (u.burn > this.time) { const f = Math.floor(this.time * 12 + u.id) % 3; W.fillStyle = '#ffd24a'; W.fillRect(bx - 2 + f, by - 8 - (f & 1), 1, 2); W.fillStyle = '#f07828'; W.fillRect(bx + 1 - f, by - 6, 1, 2); W.fillRect(bx, by - 10 + (f & 1), 1, 1); } // (WILD WEST: on fire)
-          if (u.type === 'gunship' && !WEST) { // rotor: a spinning blur of dark pixels (WILD WEST: a balloon has none)
-            const a = this.time * 30 + u.id, c = Math.cos(a), sn = Math.sin(a);
-            W.fillStyle = 'rgba(20,20,20,0.55)';
-            for (let r = -11; r <= 11; r += 1) { W.fillRect(Math.round(x + c * r), Math.round(y - 9 + sn * r * 0.5), 1, 1); W.fillRect(Math.round(x - sn * r), Math.round(y - 9 + c * r * 0.5), 1, 1); }
-          }
-          if (u.type === 'harvester' && u.moving && !WEST) { // (WILD WEST: a mule cart has no beacon)
-            // amber beacon bar on the cab flashes while it drives
-            const a = u.heading + YAW, lx = x + Math.cos(a) * 9, ly = y + Math.sin(a) * 9 - 12;
-            W.fillStyle = Math.floor(this.time * 6) % 2 ? '#ffc040' : '#a06818';
-            W.fillRect(Math.round(lx) - 1, Math.round(ly), 2, 1);
-          }
-          if (look.turret) {
-            const d = look.def, at = d.turretAt!, ox = at[0] - d.bodyPivot[0], oz = at[2] - d.bodyPivot[2];
-            const c = Math.cos(u.heading + YAW), s = Math.sin(u.heading + YAW), ts = facing(look.turret, u.tHead + YAW);
-            const tx = bx + Math.round(kx * 1.5 + lx * 0.5) + ox * c - oz * s, ty = by + Math.round(ky * 1.5 + ly * 0.5) + ox * s + oz * c - (at[1] - d.bodyPivot[1]); // (the turret sits up top: it swings a bit further than the hull)
-            sprite(ts, tx, ty);
-            if (flash) W.whiteOf(ts.img, Math.round(tx - ts.ax), Math.round(ty - ts.ay));
-          }
-        },
-      });
+      items.push({ y: (air ? toScreen(u.x, u.y)[1] + 4000 : this.drawDepth(u)) + (u.ride ? 12 : 0), u, body, look, gy, sp: air || u.ride ? undefined : body, sx: x, sy: y }); // (aircraft fly too high to throw a flare's shadow; riders are part of their vehicle's)
     }
     for (const a of this.agents) {
       if (!this.vis[this.terrain.idx(Math.max(0, Math.min(N - 1, this.terrain.cellOf(a.x))), Math.max(0, Math.min(N - 1, this.terrain.cellOf(a.y))))]) continue;
@@ -2296,7 +2289,7 @@ export class Game {
       const [ax, ay] = this.scr(a), x = ax - vx, y = ay - vy - (a.kind === 'civilian' && a.goal ? Math.round(Math.abs(Math.sin(a.step))) : 0);
       if (x < -20 || x > this.FW + 20 || y < -20 || y > this.FH + 20) continue;
       const walk = (a.goal || (a.route?.length && a.wait <= 0)) && this.lifeWalk.get(a.look), s = facing(walk ? frameAt(walk, a.step) : a.look, a.heading + YAW); // (WILD WEST: legs and hooves stepping)
-      items.push({ y: ay, draw: () => sprite(s, x, y), shadow: () => shadow(s, x, y), sp: s, sx: x, sy: y });
+      items.push({ y: ay, sp: s, sx: x, sy: y });
     }
     if (WEST && this.lifeLooks.loco0) { // WILD WEST: a train steaming across: the locomotive, then its cars, smoke puffing from the stack
       const r = this.railroad(), run = this.time - this.trainAt, SPEED = 70, cars = ['loco', 'railcar', 'railcar', 'boxcar'], back = Math.floor(this.trainAt / 7) % 2 === 1;
@@ -2366,8 +2359,39 @@ export class Game {
       ctx.drawImage(b.s.img, x, y); ctx.globalAlpha = 1;
     }
     const order = byDepth(items);
-    if (day.alpha > 0) for (const it of order) it.shadow(); // (all shadows go on one layer, laid down once: overlapping shadows never stack up darker)
-    for (const it of order) it.draw();
+    const drawUnit = (it: Item) => {
+      const u = it.u!, body = it.body!, look = it.look!, x = it.sx!, y = it.sy!;
+      // a gun firing a shell kicks back: the turret slides back along the barrel, the hull rocks a pixel
+      const since = this.time - u.firedAt, kick = u.def.vehicle && since < 0.2 && WEAPONS[u.def.weapon]?.kind === 'shell' ? 1 - since / 0.2 : 0;
+      const ka = u.tHead + YAW, big = u.def.radius > 12 ? 2 : 1, kx = -Math.cos(ka) * kick * big, ky = -Math.sin(ka) * kick * big * 0.6;
+      const ha = u.heading + YAW, lu = Math.max(-3, Math.min(3, u.lurch)), lx = Math.cos(ha) * lu, ly = Math.sin(ha) * lu * 0.6 + Math.abs(lu) * 0.4; // rocking on its springs (see update): the hull pitches forward or back, dipping a little
+      const bx = x + Math.round(kx + lx), by = y + Math.round(ky + ly), flash = this.time - u.flashAt < 0.07;
+      sprite(body, bx, by);
+      if (flash) W.whiteOf(body.img, Math.round(bx - body.ax), Math.round(by - body.ay)); // hit by a blast: a white flash
+      if (u.burn > this.time) { const f = Math.floor(this.time * 12 + u.id) % 3; W.fillStyle = '#ffd24a'; W.fillRect(bx - 2 + f, by - 8 - (f & 1), 1, 2); W.fillStyle = '#f07828'; W.fillRect(bx + 1 - f, by - 6, 1, 2); W.fillRect(bx, by - 10 + (f & 1), 1, 1); } // (WILD WEST: on fire)
+      if (u.type === 'gunship' && !WEST) { // rotor: a spinning blur of dark pixels (WILD WEST: a balloon has none)
+        const a = this.time * 30 + u.id, c = Math.cos(a), sn = Math.sin(a);
+        W.fillStyle = 'rgba(20,20,20,0.55)';
+        for (let r = -11; r <= 11; r += 1) { W.fillRect(Math.round(x + c * r), Math.round(y - 9 + sn * r * 0.5), 1, 1); W.fillRect(Math.round(x - sn * r), Math.round(y - 9 + c * r * 0.5), 1, 1); }
+      }
+      if (u.type === 'harvester' && u.moving && !WEST) { // (WILD WEST: a mule cart has no beacon)
+        // amber beacon bar on the cab flashes while it drives
+        const a = u.heading + YAW, lx = x + Math.cos(a) * 9, ly = y + Math.sin(a) * 9 - 12;
+        W.fillStyle = Math.floor(this.time * 6) % 2 ? '#ffc040' : '#a06818';
+        W.fillRect(Math.round(lx) - 1, Math.round(ly), 2, 1);
+      }
+      if (look.turret) {
+        const d = look.def, at = d.turretAt!, ox = at[0] - d.bodyPivot[0], oz = at[2] - d.bodyPivot[2];
+        const c = Math.cos(u.heading + YAW), s = Math.sin(u.heading + YAW), ts = facing(look.turret, u.tHead + YAW);
+        const tx = bx + Math.round(kx * 1.5 + lx * 0.5) + ox * c - oz * s, ty = by + Math.round(ky * 1.5 + ly * 0.5) + ox * s + oz * c - (at[1] - d.bodyPivot[1]); // (the turret sits up top: it swings a bit further than the hull)
+        sprite(ts, tx, ty);
+        if (flash) W.whiteOf(ts.img, Math.round(tx - ts.ax), Math.round(ty - ts.ay));
+      }
+    };
+    if (day.alpha > 0) for (const it of order) { // (all shadows go on one layer, laid down once: overlapping shadows never stack up darker)
+      if (it.shadow) it.shadow(); else if (it.u) { if (!it.u.ride) shadow(it.body!, it.sx!, it.gy!); } else shadow(it.sp!, it.sx!, it.sy!);
+    }
+    for (const it of order) { if (it.draw) it.draw(); else if (it.u) drawUnit(it); else sprite(it.sp!, it.sx!, it.sy!); }
     ctx.drawImage(W.end(day.alpha), 0, 0);
     // dust and smoke: pixel puffs that thin out as they rise
     for (const p of this.puffs) {
@@ -5355,15 +5379,11 @@ export class Game {
       ctx.fillStyle = cols[b.team]; ctx.fillRect(sx - r, sy - r, r * 2, 1); ctx.fillRect(sx - r, sy + r, r * 2 + 1, 1); ctx.fillRect(sx - r, sy - r, 1, r * 2); ctx.fillRect(sx + r, sy - r, 1, r * 2);
       if (DEFENCE[b.type]) ctx.fillRect(sx - 1, sy - 1, 3, 3);
     }
-    for (const u of this.units) {
+    for (const [u, ux, uy] of this.frame?.shown ?? []) { // (the units the battlefield drew this frame, where it drew them: every unit with a symbol on screen is among them)
       if (u.team === 2) continue;
-      const [sx, sy] = at(...this.scr(u));
-      if (sx < -6 || sy < -6 || sx > this.FW + 6 || sy > this.FH + 6 || !this.spot(u)) continue; // (off screen first: it's the cheaper question)
-      const pts = ICONS[u.type] ?? ICONS.rifle; // the symbol's rectangles, a dark edge round them first
-      ctx.fillStyle = C.ink; for (let k = 0; k < pts.length; k += 4) ctx.fillRect(sx + pts[k] - 1, sy + pts[k + 1] - 1, pts[k + 2] + 2, pts[k + 3] + 2);
-      ctx.fillStyle = u.selected ? '#ffffff' : cols[u.team]; for (let k = 0; k < pts.length; k += 4) ctx.fillRect(sx + pts[k], sy + pts[k + 1], pts[k + 2], pts[k + 3]);
-      if (u.type === 'rocket' || u.type === 'quad') { ctx.fillStyle = C.ink; ctx.fillRect(sx, sy, 1, 1); } // anti-armour / anti-air: a dark pip
-      if (u.type === 'harvester' || u.type === 'builder') { ctx.fillStyle = C.gold; ctx.fillRect(sx - 1, sy - 1, 2, 2); }
+      const [sx, sy] = at(ux, uy);
+      if (sx < -6 || sy < -6 || sx > this.FW + 6 || sy > this.FH + 6) continue;
+      ctx.drawImage(iconOf(u.type, u.selected ? '#ffffff' : cols[u.team]), sx - ICON_O, sy - ICON_O);
     }
   }
 
