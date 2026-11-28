@@ -58,8 +58,17 @@ What changed:
 3. **Drawing bookkeeping**: off-screen units skipped first, depth against nearby buildings only, an exact fast depth sort, the radar's dots in one picture, the side panel asks about every unit once a frame.
 4. **The rules** (helper branch, merged): quicker route search, neighbour loops without callbacks, buckets that know which sides are in them, a flat copy of where everyone stands, all-pairs order checks replaced by nearby-only ones (a 5,000-unit order: 336 ms to 9 ms), and smaller whole-army scans removed.
 
+## Second round (same day)
+
+5. **Steps spread over frames**: in the browser a rules step is worked through in slices over the frames before the next is due; the screen shows the last two finished steps. The simulator steps whole through the same code.
+6. **The furthest zoom** (the owner's usual view; 3024x1890 on their screen): units, trees and people are plain records drawn after the sort, no per-unit throwaway functions; unit symbols are one ready-made picture each. 14,000 of 30,000 units in view: 54 ms a frame to about 28.
+7. **Effects at scale**: puffs, shots, blasts and health bars through batches; a blast's fireball and scorch are ready-made pictures. A 10,000-unit clash raises 40,000-70,000 puffs and 3,500 blasts at once: drawing them went from about 220 ms to a few.
+8. **Steering look-ahead** reads neighbours' size from the grid's flat copy.
+
+Worst case measured: 10,000 units meeting head-on in one packed mass at the furthest zoom, in the browser on the loaded Mac: about 6 frames a second (a rules step about 100 ms in the browser, about 50 in Node; drawing about 44 ms of processor and 16 of graphics card). Smaller and steadier battles are far better; this is the case still to win.
+
 ## Not reached, and why
 
 - **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.
-- **Next steps, biggest first:** run the rules in a worker thread so drawing never waits for them; move units' hot numbers into flat arrays; share routes for armies ordered together (changes behaviour, so the owner's call).
+- **Next steps, biggest first:** a data-oriented core: units' hot numbers (position, heading, health, target, team) in flat arrays instead of thousands of large objects, which the rules loop over far faster and which a second thread can read, so the rules can then move off the drawing's thread; then share routes for armies ordered together.
 - **Real frame rate** not measured: needs the browser pane shown on a quiet machine.
