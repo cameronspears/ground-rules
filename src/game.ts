@@ -182,7 +182,7 @@ const NATION_ROLE: Record<string, string> = { // WILD WEST: what's different abo
   grenadier: 'SHIELD WARRIORS: BREAK CROWDS AND STORM BLOCKHOUSES. HIDE STANDING STILL IN OPEN SCRUB.',
   scout: 'MOUNTED ARCHERS: THE FASTEST THING ON THE PLAINS, QUICKER THAN THE SETTLERS\' RIDERS. HUNTS FOOT TROOPS.',
   tank: 'LANCERS: ALL-ROUND RIDERS, QUICKER THAN WAR WAGONS. WEAK AGAINST FIRE ARCHERS AND GATLINGS.',
-  empCannon: 'STAMPEDE GROUNDS: EVERY FEW MINUTES, CLICK A SPOT AND A BUFFALO STAMPEDE THUNDERS THERE AND ON PAST IT, TRAMPLING EVERYONE IN ITS PATH. A BARRICADE, TOWER OR REDOUBT BREAKS IT.',
+  empCannon: 'STAMPEDE GROUNDS: THE HERD GATHERS FOR 4 MINUTES. THEN SELECT THE GROUNDS AND RIGHT-CLICK A SPOT: THE HERD RUNS FROM HERE TO THERE AND ON PAST IT, TRAMPLING EVERYONE IN ITS PATH, FRIEND OR FOE. A BARRICADE, TOWER, REDOUBT OR FORT IN THE WAY BREAKS IT.',
   flakTower: 'SKY PERCH: THE ONE TOWER THE NATIONS BUILD. ITS ARCHERS SHOOT DOWN AIRSHIPS, AND UNDER YOUR SIGNAL FIRES IT HOLDS ONE FIRE ARROW FOR A LIGHTNING STRIKE COMING DOWN. IT CANNOT HIT ANYTHING ON THE GROUND.',
   fieldCommand: 'COUNCIL CAMP: CLAIMS THE LAND ROUND IT. PACK IT UP TO MOVE THE WHOLE CAMP SOMEWHERE SAFER OR RICHER, THEN SET IT UP AGAIN (10 SECONDS EACH WAY; IT CLAIMS NOTHING WHILE IT TRAVELS). THE PLAINS FEED THE NATIONS: NO POWER NEEDED, AND OPEN LAND PAYS HALF AGAIN AS MUCH. NO FORTS (ONLY THE SKY PERCH) AND NO GOLD DIGGING.',
   barracks: 'WARRIOR LODGE: TRAINS FOOT WARRIORS. LODGES GO UP QUICKER AND CHEAPER THAN SETTLERS\' BUILDINGS.',
@@ -1945,8 +1945,8 @@ export class Game {
     if (!this.lesson) this.prizeTick();
     if (WEST && !this.lesson) this.twisterTick(dt);
     if (WEST) { // fire arrows burning, and stampedes running
-      for (const u of this.units) if (u.burn > this.time) this.storm(u, dt * (u.def.air ? BURN_DPS.air : BURN_DPS.veh));
-      for (const b of this.blds) if ((b.burn ?? 0) > this.time && b.dying < 0) this.storm(b, dt * BURN_DPS.bld);
+      for (const u of this.units) if (u.burn > this.time) this.storm(u, dt * (u.def.air ? BURN_DPS.air : BURN_DPS.veh), 'fire');
+      for (const b of this.blds) if ((b.burn ?? 0) > this.time && b.dying < 0) this.storm(b, dt * BURN_DPS.bld, 'fire');
       if (this.stampedes.length) this.stampedeTick(dt);
     }
     if (this.R.auto) this.radioTick(dt);
@@ -2476,7 +2476,7 @@ export class Game {
     for (const m of this.stampedes) if (this.lifeLooks.buffalo) { // WILD WEST: a stampede: a thundering mass of buffalo, dust boiling up behind
       const hx = m.x0 + m.dx * m.s, hy = m.y0 + m.dy * m.s, look = this.lifeWalk.get(this.lifeLooks.buffalo), px = -m.dy, py = m.dx;
       for (let k = 0; k < 16; k++) {
-        const back = (k % 4) * 14 + (k >> 2) * 6, side = ((k * 7) % 5 - 2) * 11, gx = hx - m.dx * back + px * side, gy = hy - m.dy * back + py * side; if (!this.seenAt(gx, gy)) continue;
+        const back = (k % 4) * 14 + (k >> 2) * 6, side = ((k * 7) % 5 - 2) * 11, gx = hx - m.dx * back + px * side, gy = hy - m.dy * back + py * side; if (!this.friendly(m.team) && !this.sees(gx, gy)) continue; // (your own herd always shows: it was hidden in the fog, and seenAt wants a screen point, not a ground one)
         const [sx, sy] = this.scr({ x: gx, y: gy }), x = sx - vx, y = sy - vy; if (x < -20 || y < -20 || x > this.FW + 20 || y > this.FH + 20) continue;
         const sp = facing(look ? frameAt(look, this.time * 22 + k) : this.lifeLooks.buffalo, Math.atan2(m.dy, m.dx) + YAW), bob = Math.round(Math.abs(Math.sin(this.time * 11 + k)) * 2);
         items.push({ y: sy, draw: () => sprite(sp, x, y - bob), shadow: () => shadow(sp, x, y), sp, sx: x, sy: y - bob });
@@ -2612,6 +2612,21 @@ export class Game {
     // where selected soldiers are going in: the capture cursor's gold flag waving over the site until they're there
     { const ins = new Set<Bld>(); for (const u of this.selected()) if (u.enter && u.team === 0) ins.add(u.enter);
       for (const b of ins) { const [bx, by] = this.scr({ x: (b.cx + b.w / 2) * CELL, y: (b.cy + b.h / 2) * CELL }); cursor(ctx as CanvasRenderingContext2D, 'capture', bx - vx, by - vy - 30, this.time); } }
+    // aiming a stampede: the herd's track from the grounds through the mark and on, its width, and where it would break
+    { const g = this.selBld, M = this.mouse;
+      if (g && g.type === 'empCannon' && g.team === 0 && this.nations(0) && g.rise >= 1 && !this.selected().length && M.in && this.inView(M.y)) {
+        const [tx, ty] = this.groundAt(M.x + vx, M.y + vy), tr = this.stampedeTrack(g, tx, ty), ready = (g.timer ?? 0) >= CHARGE.empCannon, px = -tr.dy, py = tr.dx;
+        const z = this.k > 1 ? 1 : 2, dot = (gx: number, gy: number, c: string) => { const [a, b] = this.scr({ x: gx, y: gy }), x = Math.round(a - vx), y = Math.round(b - vy); ctx.fillStyle = C.ink; ctx.fillRect(x - z, y - z, 2 + 2 * z, 2 + 2 * z); ctx.fillStyle = c; ctx.fillRect(x, y, 2, 2); }; // (bigger at the furthest zoom, where a pixel is tiny)
+        const edge = ready ? C.gold : C.muted, roll = (this.time * 40) % 10;
+        for (let s2 = 2 * CELL + roll; s2 <= tr.end; s2 += 10) for (const k of [-1, 1]) dot(tr.sx + tr.dx * s2 + px * k * STAMPEDE_R, tr.sy + tr.dy * s2 + py * k * STAMPEDE_R, edge); // the edges of what it tramples, rolling forward
+        for (let s2 = 2 * CELL + roll; s2 <= tr.end; s2 += 20) dot(tr.sx + tr.dx * s2, tr.sy + tr.dy * s2, edge);
+        if (tr.broke) { const [a, b] = this.scr({ x: tr.sx + tr.dx * tr.end, y: tr.sy + tr.dy * tr.end }), x = Math.round(a - vx), y = Math.round(b - vy); // where it breaks: a red cross
+          for (let k = -6; k <= 6; k++) { ctx.fillStyle = C.ink; ctx.fillRect(x + k - 2, y + k - 2, 5, 5); ctx.fillRect(x + k - 2, y - k - 2, 5, 5); }
+          for (let k = -6; k <= 6; k++) { ctx.fillStyle = C.bad; ctx.fillRect(x + k - 1, y + k - 1, 2, 2); ctx.fillRect(x + k - 1, y - k - 1, 2, 2); }
+          const say = 'BREAKS HERE'; text(ctx as CanvasRenderingContext2D, say, x - Math.round(textWidth(say) / 2), y + 9, C.bad, 1, C.ink);
+        }
+      }
+    }
     // rank chevrons over every veteran, gold on a dark edge, one per rank (not at the furthest zoom: there units are symbols)
     if (this.k > 1) for (const u of this.units) {
       if (!u.rank || u.ride || !this.spot(u)) continue; // only where you can see the unit itself (an enemy veteran in the fog or hiding in the woods showed its chevrons)
@@ -2707,7 +2722,7 @@ export class Game {
       if (this.state === 'play' && this.inView(M.y) && !M.drag && !this.placing && kind !== 'select') {
         const blow = this.aiming === 'attack' && this.intent(M.x + vx, M.y + vy, true).kind === 'attack' && (this.hoverBld?.type === 'dam' || this.hoverBld?.type === 'bridge');
         const it = blow ? 'attack' : this.aiming === 'attack' ? 'amove' : this.aiming === 'guard' ? 'guard' : this.intent(M.x + vx, M.y + vy).kind, uplink = this.selBld;
-        verb = it === 'launch' && uplink ? ((uplink.timer ?? 0) >= CHARGE[uplink.type] ? (uplink.type === 'empCannon' ? 'EMP PULSE' : 'ORBITAL STRIKE') : `CHARGING ${Math.floor(((uplink.timer ?? 0) / CHARGE[uplink.type]) * 100)}%`)
+        verb = it === 'launch' && uplink ? ((uplink.timer ?? 0) >= CHARGE[uplink.type] ? (uplink.type === 'empCannon' ? 'EMP PULSE' : 'ORBITAL STRIKE') : `${uplink.type === 'empCannon' && this.nations(0) ? 'HERD GATHERING' : 'CHARGING'} ${Math.floor(((uplink.timer ?? 0) / CHARGE[uplink.type]) * 100)}%`)
           : it === 'attack' && this.hoverBld?.type === 'dam' ? 'BLOW THE DAM' : it === 'attack' && this.hoverBld?.type === 'bridge' ? 'BLOW THE BRIDGE' : it === 'rebuild' ? `REBUILD THE BRIDGE $${DEF.bridge.cost}` : ({ guard: this.guardFrom ? 'PATROL THIS LINE' : this.hoverBld?.team === 0 ? 'GUARD THIS BUILDING' : 'GUARD HERE', amove: 'ATTACK-MOVE', rally: 'SET RALLY POINT', enter: 'MOVE IN', capture: 'CAPTURE', build: 'BUILD', repair: 'REPAIR', claim: 'CLAIM' } as Record<string, string>)[it] ?? '';
       }
       if (verb === 'BUILD' || verb === 'REPAIR') cursorKind = 'build'; // a right-click puts the builders to work: the cursor says so
@@ -3203,7 +3218,7 @@ export class Game {
       this.stampedes.push({ team: b.team, x0: sx, y0: sy, dx: (tx - sx) / d, dy: (ty - sy) / d, len: d + STAMPEDE_RUN * CELL, s: 0 });
       audio.fx('reinforce', sx, sy);
       if (this.hostile(0, b.team)) this.warn('STAMPEDE! A herd is coming: get behind a wall or get out of its way!', [tx, ty]);
-      else this.bark = { who: b.name, line: 'The herd is running. Let them have it.', t: 3 };
+      else { this.bark = { who: b.name, line: 'The herd is running. Let them have it.', t: 3 }; this.alertAt = [tx, ty]; }
       return true;
     }
     this.strikes.push({ team: b.team, sx, sy, tx, ty, t: 0, dur: Math.max(emp ? 4 : 6, Math.hypot(tx - sx, ty - sy) / (emp ? 480 : 320)), emp });
@@ -3224,7 +3239,7 @@ export class Game {
         if (before < UPLINK_TIME - 60 && b.timer >= UPLINK_TIME - 60) this.warn(`${who} uplink will be charged in one minute.`, this.posOf(b));
         if (before < UPLINK_TIME && b.timer >= UPLINK_TIME) { this.warn(`${who} uplink is charged: an orbital strike is ready!`, this.posOf(b)); this.banner = { title: 'ORBITAL STRIKE READY', sub: (this.friendly(b.team) ? 'SELECT THE UPLINK AND RIGHT-CLICK A TARGET' : 'TAKE THE UPLINK OR GET UNDER AN INTERCEPTOR'), t: 4, c: C.bad }; }
       }
-      if (b.type === 'empCannon') { const before = b.timer ?? 0; b.timer = Math.min(CHARGE.empCannon, before + dt * rate); if (before < CHARGE.empCannon && b.timer >= CHARGE.empCannon && b.team === 0) { this.warn('Our EMP Cannon is charged: select it and right-click a target.', this.posOf(b)); } }
+      if (b.type === 'empCannon') { const before = b.timer ?? 0; b.timer = Math.min(CHARGE.empCannon, before + dt * rate); if (before < CHARGE.empCannon && b.timer >= CHARGE.empCannon && b.team === 0) { if (this.nations(0)) { this.warn('The herd is ready: select the Stampede Grounds and right-click where to run them.', this.posOf(b)); this.banner = { title: 'STAMPEDE READY', sub: 'SELECT THE STAMPEDE GROUNDS, THEN RIGHT-CLICK WHERE TO RUN THE HERD', t: 4, c: C.gold }; } else this.warn('Our EMP Cannon is charged: select it and right-click a target.', this.posOf(b)); } }
       if (b.type === 'flakTower' && b.rise >= 1 && this.onRadar(b.team, ...this.posOf(b))) { b.ammo = b.ammo ?? 0; if (b.ammo < 1) { b.timer = (b.timer ?? 0) + dt * rate; if (b.timer >= INTERCEPT_RELOAD) { b.timer = 0; b.ammo++; } } }
     }
     for (const m of this.strikes) {
@@ -5828,11 +5843,11 @@ export class Game {
     }
     const b = this.selBld;
     if (b) {
-      const pw = b.pw ?? POWER[b.type] ?? 0, q = b.camp ? undefined : this.prod.queues[b.type];
+      const pw = this.nations(b.team) ? 0 : b.pw ?? POWER[b.type] ?? 0, q = b.camp ? undefined : this.prod.queues[b.type]; // (WILD WEST: the Nations use no power: no power line)
       text(ctx, b.name.toUpperCase(), x, y, C.gold);
       if (b.max > 0) bar(ctx, x, y + 10, w, b.hp / b.max);
       text(ctx, b.camp ? (b.camp === 'packing' ? 'PACKING UP ' : 'SETTING UP ') + Math.round((b.camp === 'packing' ? 1 - b.rise : b.rise) * 100) + '%' : b.rise < 1 ? 'UNDER CONSTRUCTION' : pw ? `POWER ${pw > 0 ? '+' : ''}${pw}` : CAPTURE[b.type]?.garrison ? `${b.garrison} INSIDE` : '', x, y + 15, pw > 0 ? C.ok : C.cream);
-      const ready = CHARGE[b.type] && (b.timer ?? 0) >= CHARGE[b.type], special = CHARGE[b.type] && b.team === 0 ? (ready ? 'READY: RIGHT-CLICK A TARGET' : `${b.type === 'empCannon' ? 'PULSE' : 'STRIKE'} ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}% CHARGED`)
+      const ready = CHARGE[b.type] && (b.timer ?? 0) >= CHARGE[b.type], herd = b.type === 'empCannon' && this.nations(0), special = CHARGE[b.type] && b.team === 0 ? (ready ? (herd ? 'READY: RIGHT-CLICK A SPOT' : 'READY: RIGHT-CLICK A TARGET') : herd ? `HERD GATHERING ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}%` : `${b.type === 'empCannon' ? 'PULSE' : 'STRIKE'} ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}% CHARGED`)
         : b.type === 'flakTower' && this.onRadar(b.team, ...this.posOf(b)) ? (b.ammo ? 'INTERCEPTOR READY' : 'INTERCEPTOR RELOADING') : '';
       if (special && b.rise >= 1) { text(ctx, special, x, y + 25, ready ? C.bad : C.ok); return; }
       const mine = q && this.lineQueue(b.type), head = mine?.[0], info = mine ? (head ? `${head.def.name.toUpperCase()} ${head === q[0] ? Math.floor(this.prod.progress(head) * 100) + '%' : 'WAITING'}  +${mine.length - 1}` : 'CHOOSE UNITS BELOW') : b.type === 'scrapyard' ? 'SALVAGERS UNLOAD HERE' : '';
@@ -6145,29 +6160,43 @@ export class Game {
   }
   twisterDodgeT = 0; twisterFx = 0; twisterRoar = 0;
   // A twister's toll: no side did it, so nobody earns for it and nobody bears a grudge
-  storm(t: Unit | Bld, amt: number) {
+  storm(t: Unit | Bld, amt: number, by = 'twister') { // by: what did it (a twister, fire, a stampede), for the news
     if (!this.alive(t) || amt <= 0) return;
     t.hp -= amt;
     if (this.isUnit(t)) { t.flashAt = this.time; if (t.riders.length) for (const r of [...t.riders]) this.dismount(r); if (t.hp <= 0) this.killUnit(t); }
-    else if (t.hp <= 0 && t.dying < 0) { t.dying = 0; t.hp = 0; if (t === this.selBld) this.selBld = null; this.bark = { who: t.team === 0 ? 'Base' : 'Field report', line: t.team === 0 ? `The twister took our ${t.name}!` : `The twister took a ${t.name}.`, t: 3 }; }
+    else if (t.hp <= 0 && t.dying < 0) { t.dying = 0; t.hp = 0; if (t === this.selBld) this.selBld = null; this.bark = { who: t.team === 0 ? 'Base' : 'Field report', line: t.team === 0 ? `The ${by} took our ${t.name}!` : `The ${by} took a ${t.name}.`, t: 3 }; }
   }
 
   // WILD WEST: a stampede: the Nations' great strike. The herd thunders from their Stampede Grounds down to the mark and on
   // past it, trampling everyone in its path, friend or foe (as a strike from the sky would), and battering buildings; a wall,
   // a tower, a redoubt or a Field Command in its way breaks it there (that's the answer to it). Nobody earns for it.
-  stampedes: { team: number; x0: number; y0: number; dx: number; dy: number; len: number; s: number }[] = [];
+  stampedes: { team: number; x0: number; y0: number; dx: number; dy: number; len: number; s: number; kills?: number; hit?: number; broke?: string }[] = []; // (kills, hit, broke: what it did, told when it's over)
   stampedeTick(dt: number) {
     for (const m of this.stampedes) {
       m.s += STAMPEDE_SPEED * dt;
       const x = m.x0 + m.dx * m.s, y = m.y0 + m.dy * m.s;
       if (m.s < 2 * CELL) continue; // (still leaving its own grounds)
-      this.near(x, y, STAMPEDE_R + 30, (u) => { if (!u.def.air && Math.hypot(u.x - x, u.y - y) - u.def.radius < STAMPEDE_R) this.storm(u, dt * (u.type === 'colossus' ? 400 : u.def.vehicle ? 700 : 500)); });
+      this.near(x, y, STAMPEDE_R + 30, (u) => { if (!u.def.air && Math.hypot(u.x - x, u.y - y) - u.def.radius < STAMPEDE_R) { const was = u.hp > 0; this.storm(u, dt * (u.type === 'colossus' ? 400 : u.def.vehicle ? 700 : 500), 'stampede'); if (was && u.hp <= 0 && this.hostile(m.team, u.team)) m.kills = (m.kills ?? 0) + 1; } });
       const wall = this.blds.find((b) => b.max > 0 && b.dying < 0 && b.rise >= 1 && b.team !== m.team && this.reach(x, y, b) < STAMPEDE_R * 0.6 && BREAKS_STAMPEDE.has(b.type));
-      for (const b of this.blds) if (b.max > 0 && b.dying < 0 && b.rise >= 1 && b.team !== m.team && this.reach(x, y, b) < STAMPEDE_R * 0.7) this.storm(b, dt * b.max * 0.5);
-      if (wall) { m.s = m.len + 1; const [sx, sy] = this.scr({ x, y }); this.quake(0.4, sx, sy); } // broken against it
+      for (const b of this.blds) if (b.max > 0 && b.dying < 0 && b.rise >= 1 && b.team !== m.team && this.reach(x, y, b) < STAMPEDE_R * 0.7) { if (b.hp >= b.max && this.hostile(m.team, b.team)) m.hit = (m.hit ?? 0) + 1; this.storm(b, dt * b.max * 0.5, 'stampede'); }
+      if (wall) { m.broke = wall.name; m.s = m.len + 1; const [sx, sy] = this.scr({ x, y }); this.quake(0.4, sx, sy); } // broken against it
       if ((this.stampedeFx -= dt) <= 0) { this.stampedeFx = 0.25; this.knockTrees(x, y, STAMPEDE_R); const [sx, sy] = this.scr({ x, y }); this.quake(0.25, sx, sy); }
     }
+    for (const m of this.stampedes) if (m.s > m.len && m.team === 0) { // over: what it did, so it never seems to have done nothing
+      const n = m.kills ?? 0, did = `${n ? n + ' trampled' : 'Nobody trampled'}${m.hit ? `, ${m.hit} building${m.hit > 1 ? 's' : ''} battered` : ''}.`;
+      this.bark = { who: 'Field report', line: m.broke ? `The herd broke on their ${m.broke}. ${did}` : `The herd ran its course. ${did}`, t: 5 };
+    }
     this.stampedes = this.stampedes.filter((m) => m.s <= m.len);
+  }
+  // Where a stampede from these grounds toward this spot would run, and where it would break (on a barricade, tower, redoubt
+  // or Field Command of theirs that you know of): shown while you aim it.
+  stampedeTrack(b: Bld, tx: number, ty: number) {
+    const sx = (b.cx + 1) * CELL, sy = (b.cy + 1) * CELL, d = Math.hypot(tx - sx, ty - sy) || 1, dx = (tx - sx) / d, dy = (ty - sy) / d, len = d + STAMPEDE_RUN * CELL;
+    const lo = (v: number, w: number) => Math.min(v, v + w * len) - 3 * CELL, hi = (v: number, w: number) => Math.max(v, v + w * len) + 3 * CELL;
+    const walls = this.blds.filter((o) => BREAKS_STAMPEDE.has(o.type) && o.team !== b.team && o.max > 0 && o.dying < 0 && o.rise >= 1 && (this.friendly(o.team) || o.seen) && (o.cx + o.w) * CELL > lo(sx, dx) && o.cx * CELL < hi(sx, dx) && (o.cy + o.h) * CELL > lo(sy, dy) && o.cy * CELL < hi(sy, dy));
+    let end = len, broke: Bld | null = null;
+    for (let s2 = 2 * CELL; s2 <= len && !broke; s2 += CELL / 2) { const x = sx + dx * s2, y = sy + dy * s2; broke = walls.find((o) => this.reach(x, y, o) < STAMPEDE_R * 0.6) ?? null; if (broke) end = s2; }
+    return { sx, sy, dx, dy, end, broke };
   }
   stampedeFx = 0;
 
