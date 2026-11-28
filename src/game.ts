@@ -2782,10 +2782,21 @@ export class Game {
   seenBy(team: number, x: number, y: number) {
     const S = CELL * 4, r = 16 * CELL, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S)), a = this.ally[team];
     const ours = this.teamsOk ? this.teamsWhere((t) => t !== 2 && this.ally[t] === a) : -1;
-    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) if (this.gridTeams[gy * GB + gx] & ours) for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx]; j < list.length; j++) { // (near written out, over the grid's flat copy)
-      if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) >= 24 * CELL) continue; // (further than anyone sees: not even read)
-      const o = list[j];
-      if (o.team !== 2 && this.ally[o.team] === a && Math.hypot(o.x - x, o.y - y) < this.sightOf(o.type) * CELL) return true;
+    // the buckets round the spot from the middle out, ring by ring: anyone who sees it is usually standing close, and the
+    // question is only whether anyone does (in a crowd, starting from a corner read hundreds too far off to see first)
+    const cx = Math.min(GB - 1, Math.max(0, Math.floor(x / S))), cy = Math.min(GB - 1, Math.max(0, Math.floor(y / S))), rings = Math.max(cx - x0, x1 - cx, cy - y0, y1 - cy);
+    const sees = (gx: number, gy: number) => { // anyone of ours in this bucket who sees the spot
+      if (gx < x0 || gx > x1 || gy < y0 || gy > y1 || !(this.gridTeams[gy * GB + gx] & ours)) return false;
+      for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx]; j < list.length; j++) { // (near written out, over the grid's flat copy)
+        if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) >= 24 * CELL) continue; // (further than anyone sees: not even read)
+        const o = list[j];
+        if (o.team !== 2 && this.ally[o.team] === a && Math.hypot(o.x - x, o.y - y) < this.sightOf(o.type) * CELL) return true;
+      }
+      return false;
+    };
+    for (let k = 0; k <= rings; k++) { // each ring: its top and bottom rows, then the two sides between
+      for (let gx = cx - k; gx <= cx + k; gx++) if (sees(gx, cy - k) || (k && sees(gx, cy + k))) return true;
+      for (let gy = cy - k + 1; gy <= cy + k - 1; gy++) if (sees(cx - k, gy) || sees(cx + k, gy)) return true;
     }
     for (const b of this.eyesNow().get(this.ally[team]) ?? []) { const dx = (b.cx + b.w / 2) * CELL - x, dy = (b.cy + b.h / 2) * CELL - y; if (dx > 25 * CELL || dx < -25 * CELL || dy > 25 * CELL || dy < -25 * CELL) continue; if (b.team !== 2 && this.ally[b.team] === this.ally[team] && b.dying < 0 && Math.hypot(dx, dy) < this.bldSight(b) * CELL) return true; } // nothing sees further than 24 squares
     return false;
