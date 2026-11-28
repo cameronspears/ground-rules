@@ -23,6 +23,7 @@ import { setWords, ownWords } from './west/words';
 import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
 import { C, panel, rivets, inset, button, Button, cursor, bar, glass } from './ui';
+import { MainSide, type Internals } from './split';
 
 // Decoration (smoke, sparks, blasts, rubble, flares, wildlife and the people of the towns) draws its own random numbers,
 // never Math.random: the rules' dice stay the same whatever is on screen, so a match plays out the same in the browser and
@@ -372,6 +373,8 @@ if (WEST) { for (const [k, b] of Object.entries(WEST_BARKS)) if (DEFS[k]) DEFS[k
 const SDEFS: Record<string, UnitDef> = { ...Object.fromEntries(Object.entries(DEFS).map(([k, d]) => [k, swarmUnit(k, d)])), drone: DRONE, hiveDrone: { ...DRONE, weapon: 'hiveDrone' } }; // (a Hive's drone is drawn as any drone, with its own payload)
 const SDEF: Record<string, BuildDef> = Object.fromEntries(Object.entries(DEF).map(([k, d]) => [k, swarmBuild(d)]));
 const SBUILDS = BUILDS.map((d) => SDEF[d.key]);
+// what split.ts needs of this file: the Unit class, a fresh unit to read its fields from (made without using up an id), the classes kept with their methods
+export function internals(): Internals { return { Unit, sample: () => { const u = new Unit('rifle', DEFS.rifle, 0, 0, 0); nextId--; return u; }, classes: { Production } as Record<string, new () => object> }; }
 
 let nextId = 1;
 class Unit {
@@ -639,9 +642,12 @@ export class Game {
   bodies: { x: number; y: number; s: Sprite; t: number; k?: string; h?: number }[] = []; // fallen soldiers (map screen point), lying a while before they fade (k, h: whose look and which way he faced, to draw him again)
   clouds = makeClouds();
   dotLayer = pixelLayer();
+  split: MainSide | null = null; // the rules' own thread, when they run on one
   batch: SpriteBatch | null = null; iconBatch: SpriteBatch | null = null; fxBatch: SpriteBatch | null = null; barBatch: SpriteBatch | null = null; // (made at the first frame drawn: the simulator draws none)
 
-  constructor(host: HTMLElement) {
+  // opts.worker: the battle's rules run on a thread of their own (see split.ts); this Game then only draws and listens
+  constructor(host: HTMLElement, opts: { worker?: boolean } = {}) {
+    if (opts.worker && typeof Worker !== 'undefined') this.split = new MainSide(this, internals(), audio);
     host.append(this.canvas, this.hud);
     Object.assign(this.hud.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none' });
     this.resize();
@@ -665,6 +671,7 @@ export class Game {
       if (!saved) { this.loadNote = 'THAT SAVE COULD NOT BE LOADED'; forgetSave(slot); }
       readMs = Math.round(performance.now() - t0);
     }
+    this.split?.boot(saved); // (the rules' thread makes the same map meanwhile, and loads the same save)
     const jobs: (() => void)[] = [], later: { keys: string[]; run: () => void }[] = []; // later: baked after the title (or when first asked for)
     for (const key of [...Object.keys(ART), ...Object.keys(SWARM).filter((k) => !ART[k]), ...(WEST ? ['camp'] : [])]) // (camp: WILD WEST, the Plains Nations' Council Camp on the move)
       for (const team of ['tank', 'colossus'].includes(key) ? [...this.sides, 2] : ['rifle', 'rocket', 'scout'].includes(key) ? [...this.sides, MARAUDER] : this.sides) later.push({ keys: [key + team, ...(key === 'fieldCommand' && team === 0 ? ['icon:' + key] : [])], run: () => this.bakeUnit(key, team) });
@@ -1763,6 +1770,7 @@ export class Game {
     this.goalY = Math.max(CAM.y0 - 24, Math.min(CAM.y0 + CAM.h - this.FH + 8, this.goalY));
     this.vx += (this.goalX - this.vx) * (1 - Math.exp(-dt * 14));
     this.vy += (this.goalY - this.vy) * (1 - Math.exp(-dt * 14));
+    if (this.split) { this.split.pump(dt); return; } // (the rules' own thread steps them, when asked: see split.ts)
     // The battle's rules run in fixed steps, 20 a second whatever the screen's rate (as the simulator plays them). The screen
     // draws between the last two finished steps (see render), so a step may be worked through over several frames: in the
     // browser (spread) each frame does a slice of it and draws, and a big war's step no longer holds up one frame for all of it.
@@ -3209,6 +3217,7 @@ export class Game {
   }
   // A soldier's sprite tipped over onto the ground and darkened: how he lies where he fell (made once per facing).
   lying = new WeakMap<Sprite, Sprite>();
+  facingOf(key: string, heading: number) { return facing(this.looks[key].body, heading + YAW); }
   fallenOf(s: Sprite) {
     let f = this.lying.get(s);
     if (!f) {

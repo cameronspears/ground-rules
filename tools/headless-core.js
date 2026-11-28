@@ -8,6 +8,36 @@ export function seeded(s) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+// A stand-in for the browser's window, document, canvas and storage, enough for the game to run with nothing drawn: in Node, and in
+// the rules' Web Worker (src/rules.worker.ts), which has no document either
+export function fakeBrowser(store, [w, h, dpr]) {
+  const noop = () => {};
+  const imageData = (w = 1, h = 1) => ({ width: w, height: h, data: new Uint8ClampedArray(Math.max(1, w * h * 4)) });
+  let ctx;
+  const canvas = () => ({ width: 1, height: 1, style: {}, getContext: () => ctx, toDataURL: () => '', addEventListener: noop, removeEventListener: noop, getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }), append: noop, setPointerCapture: noop, focus: noop });
+  // a drawing context that accepts every call and draws nothing
+  const calls = {
+    createImageData: (a, b) => (typeof a === 'object' ? imageData(a.width, a.height) : imageData(a, b)),
+    getImageData: (x, y, w, h) => imageData(w, h),
+    measureText: () => ({ width: 0 }),
+    createLinearGradient: () => ({ addColorStop: noop }), createRadialGradient: () => ({ addColorStop: noop }), createPattern: () => ({}),
+  };
+  ctx = new Proxy({}, { get: (o, k) => (k in o ? o[k] : k in calls ? calls[k] : k === 'canvas' ? canvas() : noop), set: (o, k, v) => { o[k] = v; return true; } });
+  const storage = (m) => ({ getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), clear: () => m.clear() });
+  const g = globalThis;
+  g.window = g;
+  g.document = { createElement: canvas, getElementById: canvas, body: canvas(), hidden: false, addEventListener: noop, removeEventListener: noop };
+  g.addEventListener = noop; g.removeEventListener = noop;
+  g.localStorage = storage(store); g.sessionStorage = storage(new Map());
+  Object.defineProperty(g, 'location', { value: { search: '', reload: noop, href: '' }, configurable: true, writable: true }); // (a worker's own is read-only)
+  g.innerWidth = w; g.innerHeight = h; g.devicePixelRatio = dpr; // (the window's size moves the camera, and some effects on screen draw random numbers)
+  g.matchMedia = () => ({ matches: false, addEventListener: noop });
+  g.requestAnimationFrame = () => 0;
+  g.ImageData = class { constructor(a, b, c) { const d = typeof a === 'object' ? a : null; this.width = d ? b : a; this.height = d ? c : b; this.data = d ?? new Uint8ClampedArray(this.width * this.height * 4); } };
+  g.Worker = class { postMessage() {} terminate() {} addEventListener() {} };
+  try { Object.defineProperty(g, 'navigator', { value: { hardwareConcurrency: 1, userAgent: 'node' }, configurable: true }); } catch {}
+}
+
 // mods: the game's own modules ({ game, audio, art, terrain, territory }, as loaded from /src)
 // opts.pictures: keep everything skipped below for the screen (slower; to check that skipping it changes nothing)
 export function prepare(mods, opts = {}) {

@@ -8,36 +8,8 @@
 import { build } from 'vite';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { prepare, make, fingerprint } from './headless-core.js';
+import { prepare, make, fingerprint, fakeBrowser } from './headless-core.js';
 export { fingerprint };
-
-function fakeBrowser(store, [w, h, dpr]) {
-  const noop = () => {};
-  const imageData = (w = 1, h = 1) => ({ width: w, height: h, data: new Uint8ClampedArray(Math.max(1, w * h * 4)) });
-  let ctx;
-  const canvas = () => ({ width: 1, height: 1, style: {}, getContext: () => ctx, toDataURL: () => '', addEventListener: noop, removeEventListener: noop, getBoundingClientRect: () => ({ left: 0, top: 0, width: w, height: h }), append: noop, setPointerCapture: noop, focus: noop });
-  // a drawing context that accepts every call and draws nothing
-  const calls = {
-    createImageData: (a, b) => (typeof a === 'object' ? imageData(a.width, a.height) : imageData(a, b)),
-    getImageData: (x, y, w, h) => imageData(w, h),
-    measureText: () => ({ width: 0 }),
-    createLinearGradient: () => ({ addColorStop: noop }), createRadialGradient: () => ({ addColorStop: noop }), createPattern: () => ({}),
-  };
-  ctx = new Proxy({}, { get: (o, k) => (k in o ? o[k] : k in calls ? calls[k] : k === 'canvas' ? canvas() : noop), set: (o, k, v) => { o[k] = v; return true; } });
-  const storage = (m) => ({ getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), clear: () => m.clear() });
-  const g = globalThis;
-  g.window = g;
-  g.document = { createElement: canvas, getElementById: canvas, body: canvas(), hidden: false, addEventListener: noop, removeEventListener: noop };
-  g.addEventListener = noop; g.removeEventListener = noop;
-  g.localStorage = storage(store); g.sessionStorage = storage(new Map());
-  g.location = { search: '', reload: noop, href: '' };
-  g.innerWidth = w; g.innerHeight = h; g.devicePixelRatio = dpr; // (the window's size moves the camera, and some effects on screen draw random numbers)
-  g.matchMedia = () => ({ matches: false, addEventListener: noop });
-  g.requestAnimationFrame = () => 0;
-  g.ImageData = class { constructor(a, b, c) { const d = typeof a === 'object' ? a : null; this.width = d ? b : a; this.height = d ? c : b; this.data = d ?? new Uint8ClampedArray(this.width * this.height * 4); } };
-  g.Worker = class { postMessage() {} terminate() {} addEventListener() {} };
-  try { Object.defineProperty(g, 'navigator', { value: { hardwareConcurrency: 1, userAgent: 'node' }, configurable: true }); } catch {}
-}
 
 // opts: seed (the map), rseed (Math.random; leave out for a fresh match each time), size (272, 362 or 452),
 // rules ('standard', 'autopilot', ...), level ('easy' .. 'brutal'), players (2 to 4), money, side and foe (blue's and red's: 'army' or 'swarm'; in WILD WEST,
