@@ -31,6 +31,8 @@ For anything that touches map generation (terrain, water, roads, villages, dams,
 - Mirrored features are built once and copied exactly to their twins (computing each twin separately drifts by a square through rounding).
 - When a change alters what the generator makes from a seed, raise `SAVE_VERSION` in `src/save.ts`: saves keep only the seed and what play changed, so an old save over a new map lays its roads and changes in the wrong places.
 
+For anything that touches drawing speed, `/tools/draw-check.html?units=3000&steps=80` (at 1512x945) draws one fixed battle frame: `await drawCheck.loop(4000)` times it in the browser's own loop, `drawCheck.hash()` hashes every pixel (take it before and after: a speed-up must not change it; hash only after timing, since reading pixels back makes Chrome draw that canvas in software).
+
 For anything that touches the models (`src/art.ts`, `src/bake.ts`), open `/tools/models.html` on the dev server: every unit (both teams, four angles) and building drawn large. `?part=units|base|civic|life|swarm|west`, `?night=1`, `?scale=N`, `?only=tank,rifle`, and with `part=west`, `&side=nations` for the Plains Nations and `?frames=1` for each moving model's animation frames side by side. Check team colour still reads at `?part=zoom` (game size).
 
 

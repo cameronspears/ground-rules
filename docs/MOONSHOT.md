@@ -108,6 +108,24 @@ What's left, biggest first:
 - **The worker's step at 10,000** is the route-finding backlog and the crush: shared routes for a crowd (round three's second lever).
 - **Packing a step** (5 ms at 3,000) could send units' numbers as 32-bit and skip unchanged ones; reading it on the page is already small.
 
+## Fifth round: the drawing itself
+
+Measured on `tools/draw-check.html`: one fixed battle frame (the real game, dice pinned, 2,300 units fighting at the furthest zoom, 3024x1890), drawn by the browser's own loop with nothing read back, and its every pixel hashed. Day and night frames hash the same before and after: nothing on screen changed.
+
+11. **Trees keep their screen spots** (about 6,800 are in view at the furthest zoom, three times the units), **glints skip the sine** for sparkles that can't be lit this frame, **each unit kind's look is remembered** (asking the lazy-baking proxy for every unit, every frame, cost), the batch **writes a rectangle's record directly** (12,000 smoke puffs a frame), and **the radar's dots go to the graphics card only when one moved**.
+12. **The hills' shadows are worked out in a worker of their own** (`src/hills.ts`, `src/hills.worker.ts`) when the sun moves on a step: before, that was 1.5 ms of every frame for a second at a time, about half of all frames in play. The same code still runs on the page where there are no workers.
+13. **Clouds, glows and headlight beams are ImageBitmaps**, and empty shot and health-bar layers aren't laid over the screen.
+
+| The fixed 2,300-unit frame (best of several runs, the old and new code taking turns) | Before | After |
+|---|---|---|
+| The page's time per frame | 10.7-11.4 ms | 8.5-10.4 ms |
+| Hill shadows, the half of frames they were worked on | +1.5 ms | 0 |
+| Frames a second | 60 (on a calm moment) | 60 |
+
+In the real game (rules in the worker), a fresh 3,000-unit clash ran at 37-58 frames a second while it was 3,000 to 2,000 strong, 46-54 at 1,500-2,000, and a steady 60 below about 1,000, with the rules at full speed throughout. The Mac was shared with other sessions' simulators (load 7-12), so these swing by 10 either way.
+
+Where a live frame's 15 ms goes now: the main batch (trees, units, buildings, smoke, the depth sort, about 7 ms in all), the side panel 2, glows and the colour grade 1.5, health bars 0.6, and a wait of a millisecond or two for the graphics card before the cloud shadows. That wait is the card: at 3024x1890 each frame lays a dozen whole-screen layers (the map, hill shadows, three sprite-batch canvases, clouds, bloom, the warm wash, the vignette, the fog, the browser's grade). **The next lever** is drawing the world in one WebGL canvas instead of a 2D canvas with three WebGL canvases laid over it: one pass chain on the card, no copies between canvases. It's a large change, and blends computed on the card rather than by the canvas could differ by a shade here and there, so it needs an eye on the pictures (and the owner's OK on any visible change).
+
 ## Not reached, and why
 
 - **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.
