@@ -444,6 +444,36 @@ function iconOf(type: string, colour: string) {
   return c;
 }
 
+// Smoke, dust and sparks: a big battle has tens of thousands in the air at once, so they're kept in flat lists (a number
+// each, side by side), not one little object apiece; added one at a time as objects, as everywhere always has (push).
+type Puff = { x: number; y: number; vx: number; vy: number; t: number; life: number; c: string; s: number; g?: number };
+export class Puffs {
+  n = 0; x = new Float64Array(256); y = new Float64Array(256); vx = new Float32Array(256); vy = new Float32Array(256); t = new Float32Array(256); life = new Float32Array(256); g = new Float32Array(256);
+  s = new Uint8Array(256); c = new Uint16Array(256); glow = new Uint8Array(256); // c: which colour (cols); glow: a muzzle flash or spark, which light up round them
+  cols: string[] = []; private colIx = new Map<string, number>();
+  push(...ps: Puff[]) {
+    for (const p of ps) {
+      if (this.n === this.x.length) for (const k of ['x', 'y', 'vx', 'vy', 't', 'life', 'g', 's', 'c', 'glow'] as const) { const a = this[k], b = new (a.constructor as Float64ArrayConstructor)(a.length * 2); b.set(a); (this as Record<string, unknown>)[k] = b; }
+      let ci = this.colIx.get(p.c); if (ci === undefined) { ci = this.cols.length; this.cols.push(p.c); this.colIx.set(p.c, ci); }
+      const i = this.n++;
+      this.x[i] = p.x; this.y[i] = p.y; this.vx[i] = p.vx; this.vy[i] = p.vy; this.t[i] = p.t; this.life[i] = p.life; this.g[i] = p.g ?? 0; this.s[i] = p.s; this.c[i] = ci;
+      this.glow[i] = p.life <= 0.06 || p.c === '#ff9a30' ? 1 : 0;
+    }
+    return this.n;
+  }
+  get length() { return this.n; }
+  // a step of their lives: drifting, falling where they fall, and the spent ones dropped (the rest keep their order)
+  age(dt: number) {
+    const { x, y, vx, vy, t, life, g, s, c, glow } = this; let k = 0;
+    for (let i = 0; i < this.n; i++) {
+      const ti = t[i] + dt; if (ti >= life[i]) continue;
+      if (g[i]) vy[i] += g[i] * dt;
+      x[k] = x[i] + vx[i] * dt; y[k] = y[i] + vy[i] * dt; vx[k] = vx[i]; vy[k] = vy[i]; t[k] = ti; life[k] = life[i]; g[k] = g[i]; s[k] = s[i]; c[k] = c[i]; glow[k] = glow[i]; k++;
+    }
+    this.n = k;
+  }
+}
+
 // A small picture written pixel by pixel: px(w) clears it to w by w and hands back its pixels (one number each, as
 // rgba32 makes them), done() puts them on the picture to draw
 function pixelLayer() {
@@ -645,7 +675,7 @@ export class Game {
   menuHot = 0; menuOver: string | null = null; time = 0; // menuOver: what the pointer is on, for the blip
   loadReport: Record<string, unknown> = {}; // how long loading took, for keeping it fast
   workerFirst: number[] = []; loadFirst = 0; // when each paint worker first answered; how many chunks the title waited for
-  puffs: { x: number; y: number; vx: number; vy: number; t: number; life: number; c: string; s: number; g?: number }[] = [];
+  puffs: Puffs | Puff[] = new Puffs(); // (the simulator and the rules' thread swap in a plain list that keeps nothing: see headless-core, split)
   shakeAt = 0;
   bodies: { x: number; y: number; s: Sprite; t: number; k?: string; h?: number }[] = []; // fallen soldiers (map screen point), lying a while before they fade (k, h: whose look and which way he faced, to draw him again)
   clouds: HTMLCanvasElement | ImageBitmap = makeClouds();
@@ -1918,8 +1948,8 @@ export class Game {
   // (fires smoking as they go). Nothing in the rules reads any of it: with the rules on their own thread (see split.ts) the
   // screen's side runs these itself, for what the rules' thread sends over.
   agePuffs(dt: number) {
-    for (const p of this.puffs) { p.t += dt; if (p.g) p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
-    this.puffs = this.puffs.filter((p) => p.t < p.life);
+    if (this.puffs instanceof Puffs) this.puffs.age(dt);
+    else { for (const p of this.puffs) { p.t += dt; if (p.g) p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; } this.puffs = this.puffs.filter((p) => p.t < p.life); }
     this.shakeAt = Math.max(0, this.shakeAt - dt * 1.5);
     for (const b of this.bodies) b.t += dt; if (this.bodies.length && this.bodies[0].t > BODY_T) this.bodies = this.bodies.filter((b) => b.t < BODY_T);
   }
@@ -2496,12 +2526,15 @@ export class Game {
     W.layShadows(day.alpha);
     for (const it of order) { if (it.draw) it.draw(); else if (it.u) drawUnit(it); else sprite(it.sp!, it.sx!, it.sy!); }
     // dust and smoke: pixel puffs that thin out as they rise (in the batch too: a big battle raises tens of thousands)
-    for (const p of this.puffs) {
-      const f = p.t / p.life, x = Math.round(p.x - vx), y = Math.round(p.y - vy);
-      if (x < -4 || y < -4 || x > this.FW + 4 || y > this.FH + 4) continue;
-      if (((x + y) & 1) && f > 0.5) continue;
-      if (!this.seenAt(p.x, p.y + 10)) continue; // smoke in the fog would give the enemy away
-      W.fillStyle = p.c; W.fillRect(x, y, p.s + (f > 0.4 ? 1 : 0), p.s);
+    if (this.puffs instanceof Puffs) {
+      const P = this.puffs;
+      for (let i = 0; i < P.n; i++) {
+        const f = P.t[i] / P.life[i], x = Math.round(P.x[i] - vx), y = Math.round(P.y[i] - vy);
+        if (x < -4 || y < -4 || x > this.FW + 4 || y > this.FH + 4) continue;
+        if (((x + y) & 1) && f > 0.5) continue;
+        if (!this.seenAt(P.x[i], P.y[i] + 10)) continue; // smoke in the fog would give the enemy away
+        W.fillStyle = P.cols[P.c[i]]; W.fillRect(x, y, P.s[i] + (f > 0.4 ? 1 : 0), P.s[i]);
+      }
     }
     // cloud shadows drifting over everything
     const cw = this.clouds.width, ox = Math.round(this.time * 7 - vx) % cw, oy = Math.round(this.time * 3 - vy) % cw;
@@ -3953,9 +3986,14 @@ export class Game {
       ctx.beginPath(); ctx.moveTo(tr.x0 + (tr.x1 - tr.x0) * b - vx, tr.y0 + (tr.y1 - tr.y0) * b - vy); ctx.lineTo(tr.x0 + (tr.x1 - tr.x0) * f - vx, tr.y0 + (tr.y1 - tr.y0) * f - vy); ctx.stroke();
     }
     this.drawFlares(vx, vy, dark, items);
-    for (const p of this.puffs) if ((p.life <= 0.06 || p.c === '#ff9a30') && this.seenAt(p.x, p.y + 10)) lamp(p.x - vx, p.y - vy, p.life <= 0.06 ? 9 + p.s * 3 : 5, 0.7); // muzzle flashes and sparks
+    this.flashes((x, y, s, short) => lamp(x - vx, y - vy, short ? 9 + s * 3 : 5, 0.7)); // muzzle flashes and sparks
     for (const bl of this.blasts) if (bl.t >= 0 && this.seenAt(bl.x, bl.y)) lamp(bl.x - vx, bl.y - vy, bl.size * 3, 1 - bl.t / 0.55);
     ctx.restore();
+  }
+  // each muzzle flash and spark in the air that you can see (short: a flash, not a spark)
+  flashes(f: (x: number, y: number, s: number, short: boolean) => void) {
+    const P = this.puffs; if (!(P instanceof Puffs)) return;
+    for (let i = 0; i < P.n; i++) if (P.glow[i] && this.seenAt(P.x[i], P.y[i] + 10)) f(P.x[i], P.y[i], P.s[i], P.life[i] <= 0.06);
   }
   // Fire, blasts and muzzle flashes glow by day as well (s: how strongly), with the same warm light they
   // throw at night: what's violent catches the eye first.
@@ -3968,7 +4006,7 @@ export class Game {
       ctx.globalAlpha = Math.min(1, a * s); ctx.drawImage(this.glow, Math.round(x - rad), Math.round(y - rad * 0.75), rad * 2, Math.round(rad * 1.5));
     };
     for (const bl of this.blds) if (bl.rise >= 1 && bl.dying < 0 && bl.max > 0 && bl.hp / bl.max < 0.3 && (this.friendly(bl.team) || bl.seen)) { const [sx, sy] = toScreen((bl.cx + bl.w / 2) * CELL, (bl.cy + bl.h / 2) * CELL); lamp(sx - vx, sy - vy - 10, 10 + bl.w * 4, 0.3 + 0.12 * Math.sin(this.time * 9 + bl.cx)); }
-    for (const p of this.puffs) if ((p.life <= 0.06 || p.c === '#ff9a30') && this.seenAt(p.x, p.y + 10)) lamp(p.x - vx, p.y - vy, p.life <= 0.06 ? 7 + p.s * 2 : 4, 0.5);
+    this.flashes((x, y, s, short) => lamp(x - vx, y - vy, short ? 7 + s * 2 : 4, 0.5));
     for (const bl of this.blasts) if (bl.t >= 0 && this.seenAt(bl.x, bl.y)) lamp(bl.x - vx, bl.y - vy, bl.size * 2.6, 0.9 * (1 - bl.t / 0.55));
     ctx.restore();
   }
