@@ -2718,6 +2718,7 @@ export class Game {
   // SWARM: drones fall with their carrier (a drone truck or the Hive), keep within its tether of it, and fly home and
   // settle into it when there's nothing left to fight; it makes a new one every so often for each lost (NESTS)
   updateDrones(dt: number) {
+    if (!this.factions.includes('swarm')) return; // (only the Swarm has drones)
     const out = new Map<Unit, number>();
     for (const d of this.units) {
       const m = d.mother; if (!m) continue;
@@ -6281,6 +6282,7 @@ export class Game {
   }
 
   // Salvagers work on their own: find scrap, fill up, haul it to the nearest scrapyard, unload.
+  claimed = new Uint32Array(N * N); claimMark = 0;
   salvage(u: Unit, dt: number) {
     const t = this.terrain;
     // close enough to the scrap it was heading for: start digging (two salvagers nudging each
@@ -6322,15 +6324,16 @@ export class Game {
     // nearest scrap no other salvager is heading for, searching outward ring by ring (once a second at most)
     if ((u.scan -= dt) > 0) return;
     u.scan = 1;
-    const cx0 = t.cellOf(u.x), cy0 = t.cellOf(u.y), claimed = new Set<number>(), skip = Math.min(u.avoid, 6) * 3; // after giving up, look a little further afield
+    const cx0 = t.cellOf(u.x), cy0 = t.cellOf(u.y), skip = Math.min(u.avoid, 6) * 3; // after giving up, look a little further afield
     if (u.avoid && Math.random() < 0.02) u.avoid--;
-    for (const o of this.units) if (o !== u && !o.def.air && !o.ride) { claimed.add(t.idx(t.cellOf(o.x), t.cellOf(o.y))); if (o.type === 'harvester' && o.goal) claimed.add(t.idx(t.cellOf(o.goal[0]), t.cellOf(o.goal[1]))); } // scrap another salvager is heading for, or anyone is standing on (a soldier standing on the nearest patch used to stop a salvager beside it for good)
+    const claimed = this.claimed, mark = ++this.claimMark; // (squares marked with this look's number: a table, not a set of thousands)
+    for (const o of this.units) if (o !== u && !o.def.air && !o.ride) { claimed[t.idx(t.cellOf(o.x), t.cellOf(o.y))] = mark; if (o.type === 'harvester' && o.goal) claimed[t.idx(t.cellOf(o.goal[0]), t.cellOf(o.goal[1]))] = mark; } // scrap another salvager is heading for, or anyone is standing on (a soldier standing on the nearest patch used to stop a salvager beside it for good)
     for (let r = 1; r < N; r++) {
       let best = -1, bd = 1e9;
       for (let y = cy0 - r; y <= cy0 + r; y++) for (let x = cx0 - r; x <= cx0 + r; x += y === cy0 - r || y === cy0 + r ? 1 : 2 * r) { // just the ring's edge
         if (!t.inside(x, y)) continue;
         const i = t.idx(x, y);
-        if (t.scrap[i] > 0 && !t.occupied[i] && !claimed.has(i) && !(u.team !== 2 && this.danger[u.team]?.[i])) { const dd = Math.hypot(x - cx0, y - cy0); if (dd < bd) { bd = dd; best = i; } }
+        if (t.scrap[i] > 0 && !t.occupied[i] && claimed[i] !== mark && !(u.team !== 2 && this.danger[u.team]?.[i])) { const dd = Math.hypot(x - cx0, y - cy0); if (dd < bd) { bd = dd; best = i; } }
       }
       if (best >= 0 && r > skip) {
         if (this.pathBudget <= 0 || pathStats.work > PATH_WORK) { u.scan = 0.1; return; } // this frame's route planning is spent: next frame
