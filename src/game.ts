@@ -1368,12 +1368,15 @@ export class Game {
   }
   // The groups a set of units actually stands in: each unit within `link` of another in its group (a division spread over
   // two fronts is two groups). Orders move each group at its own pace, so one far off doesn't slow the rest to a crawl.
+  // (Each unit's neighbours join in list order, as checking every other unit in turn would take them; found through the squares
+  // round it, not by checking every pair: a computer's army of thousands took a tenth of a second.)
   clusters(us: Unit[], link = 10 * CELL): Unit[][] {
-    const left = new Set(us), out: Unit[][] = [];
-    for (const u0 of us) {
-      if (!left.has(u0)) continue;
-      left.delete(u0); const g = [u0];
-      for (let k = 0; k < g.length; k++) for (const o of left) if (Math.hypot(o.x - g[k].x, o.y - g[k].y) < link) { left.delete(o); g.push(o); } // (deleting from a set while walking it is safe)
+    us = [...new Set(us)];
+    const filed = new Filed(us, link), left = new Uint8Array(us.length).fill(1), out: Unit[][] = [];
+    for (let i = 0; i < us.length; i++) {
+      if (!left[i]) continue;
+      left[i] = 0; const g = [us[i]];
+      for (let k = 0; k < g.length; k++) for (const j of filed.near(g[k].x, g[k].y, (j) => left[j] === 1 && Math.hypot(us[j].x - g[k].x, us[j].y - g[k].y) < link)) { left[j] = 0; g.push(us[j]); }
       out.push(g);
     }
     return out.sort((a, b) => b.length - a.length);
@@ -3252,7 +3255,8 @@ export class Game {
     const feet = us.filter((u) => !u.def.vehicle && !u.def.air && u.def.weapon && !u.enter), cars = us.filter((u) => this.seats(u) && !u.def.air);
     if (!feet.length || !cars.length) return null;
     const free = new Map(cars.map((c) => [c, this.seats(c) - c.riders.length])), riders: Unit[] = [];
-    const pairs: [number, Unit, Unit][] = []; for (const u of feet) for (const c of cars) { const d = Math.hypot(c.x - u.x, c.y - u.y); if (d < 10 * CELL) pairs.push([d, u, c]); }
+    const pairs: [number, Unit, Unit][] = [], filed = new Filed(cars, 10 * CELL); // (each soldier's cars within reach, in the list's order, found through the squares round it)
+    for (const u of feet) for (const j of filed.near(u.x, u.y, (j) => Math.hypot(cars[j].x - u.x, cars[j].y - u.y) < 10 * CELL)) pairs.push([Math.hypot(cars[j].x - u.x, cars[j].y - u.y), u, cars[j]]);
     pairs.sort((a, b) => a[0] - b[0]); // nearest seats fill first
     for (const [, u, c] of pairs) if (!u.ride && free.get(c)! > 0) { u.ride = c; u.seat = c.riders.length; c.riders.push(u); free.set(c, free.get(c)! - 1); u.spot = null; u.goal = null; u.path = []; u.queue = []; u.target = null; u.forced = false; riders.push(u); }
     return riders.length ? { riders, walking: feet.length - riders.length } : null;
@@ -6389,6 +6393,18 @@ function makeClouds() {
 }
 
 
+// A list's units filed by square of side L (by their places in the list), to find those within L of a point without checking every one:
+// near gives the places that pass a test among the nine squares round it, in list order (as going down the whole list would)
+class Filed {
+  cells = new Map<number, number[]>();
+  constructor(us: Unit[], private L: number) { us.forEach((u, i) => { const k = this.key(Math.floor(u.x / L), Math.floor(u.y / L)), l = this.cells.get(k); if (l) l.push(i); else this.cells.set(k, [i]); }); }
+  key(cx: number, cy: number) { return (cx + 4096) * 8192 + cy + 4096; }
+  near(x: number, y: number, ok: (i: number) => boolean) {
+    const cx = Math.floor(x / this.L), cy = Math.floor(y / this.L), out: number[] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const i of this.cells.get(this.key(cx + dx, cy + dy)) ?? []) if (ok(i)) out.push(i);
+    return out.sort((a, b) => a - b);
+  }
+}
 function angDiff(a: number, b: number) {
   let d = (b - a) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
