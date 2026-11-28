@@ -396,7 +396,8 @@ class Unit {
   lx = NaN; ly = NaN; fwd = 0; lurch = 0; lurchV = 0; // vehicles (looks only): where it was last frame, its speed ahead, and the hull rocking on its springs (pixels along its heading)
   cloak = 0; firedAt = -99; // cloak: which alliances can't see it right now (a bit each); firedAt: when it last shot
   face: number | null = null; // the way to turn once it arrives (the front of its formation)
-  xp = 0; reload2 = 0; target2: Unit | Bld | null = null; // veterancy: the damage it has dealt; the second gun
+  xp = 0; reload2 = 0; target2: Unit | Bld | null = null;
+  turret: boolean | null = null; // whether its model has a turret that swings on its own (see turreted) // veterancy: the damage it has dealt; the second gun
   get rank() { if (this.mother) return 0; const m = Math.max(this.def.hp, (DEF[this.type]?.cost ?? 0) * 2); return this.xp >= m * 8 ? 3 : this.xp >= m * 3 ? 2 : this.xp >= m ? 1 : 0; } // a rank for dealing its own health (or its price, if that's more) in damage, then three and eight times it (kills went only to the last hit, so 95% of units never ranked)
   fallBack = false; scouting = false; flankT = 0; // falling back: running home, not shooting, harder to hit; flankT: when 'FLANKED' last showed over it
   target: Unit | Bld | null = null; forced = false; amove = false; reload = 0; scanT = Math.random() * 0.3; chase = 0; chaseTo: [number, number, [number, number] | undefined] | null = null; // combat (chaseTo: the target's spot when its chase route was planned, and that route's end)
@@ -1809,7 +1810,7 @@ export class Game {
         } else this.assignSite(u, b);
       }
     }
-    if (!u.path.length && !u.target && this.looks[u.type + u.team]?.turret) {
+    if (!u.path.length && !u.target && this.turreted(u)) {
       // idle tanks look around now and then
       if ((u.scan -= dt) <= 0) { u.scan = 2 + Math.random() * 4; u.scanTo = u.heading + (Math.random() - 0.5) * 2.2; }
       u.tHead += Math.max(-dt * 0.8, Math.min(dt * 0.8, angDiff(u.tHead, u.scanTo)));
@@ -1817,7 +1818,7 @@ export class Game {
     if (!u.path.length && !u.goal && u.face !== null && !u.target) { // arrived: turn to face the front
       const diff = angDiff(u.heading, u.face);
       u.heading += Math.max(-d.turn * dt, Math.min(d.turn * dt, diff));
-      if (this.looks[u.type + u.team]?.turret) u.scanTo = u.heading; else u.tHead = u.heading;
+      if (this.turreted(u)) u.scanTo = u.heading; else u.tHead = u.heading;
       if (Math.abs(diff) < 0.05) u.face = null;
     }
     if (!u.path.length) {
@@ -2469,6 +2470,8 @@ export class Game {
   role(key: string, team: number) { return (this.nations(team) && NATION_ROLE[key]) || (this.swarm(team) && SWARM_ROLE[key]) || ROLE[key] || ''; } // what a piece is for: a side's own strengths are its own
   vs(key: string, team: number) { return (this.swarm(team) && SWARM_VS[key]) || VS[key]; }
   builds(team: number) { return this.swarm(team) ? SBUILDS : BUILDS; } // the build menu, in its order
+  // whether a unit's model has a turret (it swings that to aim, not the hull): asked of its look once, then kept (every unit asks every step)
+  turreted(u: Unit) { return (u.turret ??= !!this.looks[u.type + u.team]?.turret); }
   hostile(a: number, b: number) { return a !== b && a !== 2 && b !== 2 && this.ally[a] !== this.ally[b]; }
   // distance from a point to a unit's edge or a building's footprint
   reach(x: number, y: number, t: Unit | Bld) {
@@ -2623,13 +2626,13 @@ export class Game {
   fight(u: Unit, dt: number) {
     if (u.ride || u.stun > this.time) return; // no shooting from the back of a moving vehicle, or while an EMP holds it
     if (u.def.weapon2) this.fight2(u, dt);
-    if (u.rank && u.hp < u.def.hp) u.hp = Math.min(u.def.hp, u.hp + Math.min(u.def.hp * 0.004, 2) * u.rank * dt); // veterans patch themselves up
+    if (u.hp < u.def.hp && u.rank) u.hp = Math.min(u.def.hp, u.hp + Math.min(u.def.hp * 0.004, 2) * u.rank * dt); // veterans patch themselves up
     if (u.fallBack) { if (!u.goal && !u.path.length) u.fallBack = false; else { u.target = null; return; } } // running home: no stopping to fight
     if (u.scouting) { u.target = null; return; } // out scouting: it looks, it doesn't fight
     const w0 = u.def.weapon ? WEAPONS[u.def.weapon] : null;
     if (!w0) return;
     const w = !u.def.air && this.high(u.x, u.y) ? HIGH[u.def.weapon!] : w0; // on a plateau it sees and shoots further
-    const turret = !!this.looks[u.type + u.team]?.turret, moving = !!u.goal && !u.amove && !u.forced; // moving: on a plain move order
+    const turret = this.turreted(u), moving = !!u.goal && !u.amove && !u.forced; // moving: on a plain move order
     u.reload -= dt;
     if (u.target && !this.alive(u.target)) { // what it was sent at is gone
       u.target = null; u.forced = false;
@@ -2969,7 +2972,7 @@ export class Game {
       this.near(d.x, d.y, 30, (o) => { if (o.team !== 2 && !o.def.air && Math.hypot(o.x - d.x, o.y - d.y) < 26) { by = o; return true; } });
       if (!by) continue;
       const who = (by as Unit).team;
-      d.team = who; d.hp = d.def.hp * 0.6; this.teamsOk = false;
+      d.team = who; d.hp = d.def.hp * 0.6; d.turret = null; this.teamsOk = false;
       if (who === 0) { this.bark = { who: d.def.name, line: 'Abandoned machine claimed. Back in the fight.', t: 3 }; }
     }
     // crates: first come, first paid
