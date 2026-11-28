@@ -98,6 +98,10 @@ The flat-data unit core proposed after round two doesn't pay for itself on this 
 
 Matches no longer replay bit for bit against the old code (they still repeat exactly against themselves: `sim --check` passes, and checks every kept route can still be walked). The same game, by 24 matches each way (maps 777, 4242, 1234, 5555, 25 minutes): armies, fights, towns and land alike at every checkpoint; old 15 blue ahead, 1 even, 8 red; new 9 blue, 3 even, 12 red (one twelve-match set leaned each way; the other matched).
 
+11. **Baked pictures kept in plain memory**: copying one to the batch's sheets read it back off the graphics card first (half a millisecond each), so a big army's pictures appearing at once froze the screen about a second. Now free.
+
+Frame work in the browser after round four (furthest zoom, 3024x1890 frame; processor time a frame, the pane hidden so no real frame count): 3,000 units, the opening clash about 25 ms a frame (worst 41), 20 seconds on about 10; 10,000 units, the opening clash about 90 ms (a rules step there is about 120 ms in the browser against about 30 in Node: tens of thousands of smoke puffs and the clean-up of so many short-lived objects; worth a look next).
+
 ## Not reached, and why
 
 - **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.
