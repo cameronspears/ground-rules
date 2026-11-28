@@ -67,6 +67,25 @@ What changed:
 
 Worst case measured: 10,000 units meeting head-on in one packed mass at the furthest zoom, in the browser on the loaded Mac: about 6 frames a second (a rules step about 100 ms in the browser, about 50 in Node; drawing about 44 ms of processor and 16 of graphics card). Smaller and steadier battles are far better; this is the case still to win.
 
+## Third round: where the time goes now
+
+9. **The dead leave the unit list once a step** (each death rebuilt all ten thousand), and **route search copies routes out directly** (Int32Array.from was a fifth of it). A packed 10,000-unit step: about 50 ms to about 30-38 (Node; the machine was loaded, so ranges).
+
+Real frames in the browser, the owner's view (furthest zoom, 3024x1890 frame), from the game's own loop:
+
+| | Frames a second |
+|---|---|
+| Empty map | 60 |
+| 3,000 units fighting | 30-35 (rules about 10 ms a frame, drawing about 15) |
+| 10,000 units meeting in one packed mass | 6-10 |
+
+What a packed 10,000-unit step spends: about a third re-planning routes (units jostled in the crush plan again across the field, about 22 searches of 2,500 squares a step, which fills the step's route budget every step), about a third moving and steering, the rest keeping personal space, fighting and the step's other passes. Tried and dropped: reading neighbours' size from the flat copy in personal space, and writing the route estimate inline (no difference measured).
+
+The flat-data unit core proposed after round two doesn't pay for itself on this profile: the hottest loops already read flat copies, and what's left is logic and the route budget. The two levers left:
+
+- **Rules on their own thread.** Drawing and rules stop taking turns: at 3,000 units that alone is 60 fps (drawing about 15 ms). Play stays identical: the rules thread runs the simulator's code unchanged. The work is in the plumbing: the screen reads about 120 kinds of game state, and the player's orders must go to the rules thread as messages applied between steps.
+- **Shared routes in a crush** (route repair or flow fields): a jostled unit rejoins its group's route instead of searching the field again. Most of a third of a big step. It changes how units move, slightly, so matches won't replay bit for bit; it would be checked over many simulated matches for the same results.
+
 ## Not reached, and why
 
 - **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.
