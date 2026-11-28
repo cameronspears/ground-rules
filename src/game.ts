@@ -14,7 +14,7 @@ import { BUILDS, DEF, POWER, Production, BuildDef, UPLINK_TIME, EMP_R, EMP_STUN,
 import { AI, Level, Plan, LEVELS } from './ai';
 import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta } from './save';
 import { teamColors, TEAMS, ModelDef, VB } from './models';
-import { findPath, roadRoute, pathStats, clear as clearLine } from './path';
+import { findPath, sharedPath, roadRoute, pathStats, clear as clearLine } from './path';
 import { Territory } from './territory';
 import { audio, pick, useSide, type Pri } from './audio';
 import { text, textWidth } from './font';
@@ -153,7 +153,7 @@ const ROOMY = 80; // squares a unit must be able to reach for its spot to count 
 // the squares a sight of r squares covers, as offsets (dx, dy, dx, dy ...), made once for each r
 const DISCS: number[][] = [];
 function discOf(r: number) { const d: number[] = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) d.push(dx, dy); return d; }
-const PATH_WORK = 60000, REPLAN = 12000; // REPLAN: a quick re-plan on the move searches less than a fresh order
+const PATH_WORK = 60000, REPLAN = 12000, SHARED_FAR = 12; // REPLAN: a quick re-plan on the move searches less than a fresh order; SHARED_FAR: squares off, past which a re-plan reads the shared map
 const hash1 = (n: number) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); }; // a steady random number for a seed
 // One full day every ten minutes, starting mid-morning: the first dusk comes about four minutes in,
 // and a 35-minute match sees three or four nights. Phase 0 is midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset.
@@ -1464,6 +1464,18 @@ export class Game {
   }
   // How a unit gets somewhere: aircraft fly straight, everyone else plans a route on the ground.
   route(u: Unit, x: number, y: number): [number, number][] { return u.def.air ? [[x, y]] : findPath(this.terrain, u.x, u.y, x, y, u.def.crush); }
+  // A new route on the move, to g: from far off, read off the shared map toward g's area (see sharedPath in path.ts: in a
+  // crush thousands are jostled off their routes at once, and each searching the whole way again filled every step);
+  // close by, or if the map can't get there, searched as before. Null: the map hasn't reached this unit yet (next step).
+  replan(u: Unit, g: [number, number], maxNodes?: number): [number, number][] | null {
+    const t = this.terrain;
+    if (Math.max(Math.abs(t.cellOf(g[0]) - t.cellOf(u.x)), Math.abs(t.cellOf(g[1]) - t.cellOf(u.y))) > SHARED_FAR) {
+      const p = sharedPath(t, u.x, u.y, g[0], g[1], u.def.crush, Math.max(0, PATH_WORK - pathStats.work));
+      if (p === 'wait') return null;
+      if (p) return p;
+    }
+    return findPath(t, u.x, u.y, g[0], g[1], u.def.crush, maxNodes);
+  }
   // A big group shares routes: one for the whole group if it's tight, else one per bunch (10-square
   // patches), so a scattered army neither plans hundreds of routes at once nor routes everyone from
   // one middle point (which can lie in water or behind a cliff).
@@ -1478,7 +1490,14 @@ export class Game {
   }
   // One route for the whole group (one for vehicles that can crush trees, one for those that can't).
   sharedRoutes(cx: number, cy: number, tx: number, ty: number): [[number, number][], [number, number][]] {
-    return [findPath(this.terrain, cx, cy, tx, ty, false), findPath(this.terrain, cx, cy, tx, ty, true)];
+    return [this.groupRoute(cx, cy, tx, ty, false), this.groupRoute(cx, cy, tx, ty, true)];
+  }
+  // a group's route: read off the shared map toward the target's area from far off (a computer's army of thousands orders
+  // bunch after bunch), searched as before close by or where the map can't reach
+  groupRoute(cx: number, cy: number, tx: number, ty: number, crush: boolean) {
+    const t = this.terrain;
+    if (Math.max(Math.abs(t.cellOf(tx) - t.cellOf(cx)), Math.abs(t.cellOf(ty) - t.cellOf(cy))) > SHARED_FAR) { const p = sharedPath(t, cx, cy, tx, ty, crush, Infinity); if (p && p !== 'wait') return p; }
+    return findPath(t, cx, cy, tx, ty, crush);
   }
   // Each unit follows the group's route shifted by its place in the group (where that ground is
   // open), ending at its own spot; if it bumps into something it plans its own way round.
@@ -1933,7 +1952,7 @@ export class Game {
         if (u.target && d.weapon && this.reach(u.x, u.y, u.target) <= WEAPONS[d.weapon].range) return; // stopped to fight on the way: not stuck, it carries on once the fight's over (it used to count each pause as a failed try and give up)
         if (this.pathBudget <= 0 || pathStats.work > PATH_WORK) return; // enough route planning this frame: try again next frame
         if (u.stuck < 3) {
-          this.pathBudget--; u.path = findPath(t, u.x, u.y, u.goal[0], u.goal[1], d.crush, u.stuck ? undefined : REPLAN);
+          this.pathBudget--; const p = this.replan(u, u.goal, u.stuck ? undefined : REPLAN); if (!p) return; u.path = p; // (none yet: the shared map works on, next step)
           const end = u.path[u.path.length - 1];
           if (pathStats.reached && (!end || (Math.hypot(end[0] - u.x, end[1] - u.y) < CELL && Math.hypot(end[0] - u.goal[0], end[1] - u.goal[1]) > CELL / 2))) { u.path = []; u.goal = null; u.pace = 0; return; } // the nearest it can get is where it stands (its spot is inside a building or walled off): it's there (it used to re-plan every frame and stand there for good)
           if (!pathStats.reached && end && Math.hypot(end[0] - u.x, end[1] - u.y) < CELL * 1.5) u.path = []; // can't get there, and the nearest it can get is a step away: no headway (it used to take the step, count arriving as progress, and re-plan every frame for good)
@@ -2028,7 +2047,7 @@ export class Game {
     else if (by !== ay && t.step(ax, ay, ax, by, d.crush) && Math.abs(ny - u.y) > 0.05) u.y = ny; // rather than stopping to plan a whole new route
     else if (Math.abs(dx) > 1 && t.step(ax, ay, t.cellOf(u.x + Math.sign(dx) * step), ay, d.crush)) u.x += Math.sign(dx) * step; // still blocked: sidestep a full stride toward the next waypoint
     else if (Math.abs(dy) > 1 && t.step(ax, ay, ax, t.cellOf(u.y + Math.sign(dy) * step), d.crush)) u.y += Math.sign(dy) * step; // (a route straight past a corner, or a unit nudged into a building's edge, otherwise never got going again)
-    else { if (this.pathBudget-- > 0 && pathStats.work < PATH_WORK) { u.path = findPath(t, u.x, u.y, u.goal?.[0] ?? px, u.goal?.[1] ?? py, d.crush, REPLAN); u.stuck++; } return; }
+    else { if (this.pathBudget-- > 0 && pathStats.work < PATH_WORK) { u.path = this.replan(u, u.goal ?? [px, py], REPLAN) ?? []; u.stuck++; } return; }
     if (!u.target) u.tHead = u.heading;
     u.moving = step > 0.01;
     if (u.moving && u.team === 0 && (u.type === 'builder' || u.type === 'harvester') && this.time - u.revT > 9) { u.revT = this.time; audio.fx(audio.own('engine', this.nations(u.team)), u.x, u.y); }

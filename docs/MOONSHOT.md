@@ -84,7 +84,19 @@ What a packed 10,000-unit step spends: about a third re-planning routes (units j
 The flat-data unit core proposed after round two doesn't pay for itself on this profile: the hottest loops already read flat copies, and what's left is logic and the route budget. The two levers left:
 
 - **Rules on their own thread.** Drawing and rules stop taking turns: at 3,000 units that alone is 60 fps (drawing about 15 ms). Play stays identical: the rules thread runs the simulator's code unchanged. The work is in the plumbing: the screen reads about 120 kinds of game state, and the player's orders must go to the rules thread as messages applied between steps.
-- **Shared routes in a crush** (route repair or flow fields): a jostled unit rejoins its group's route instead of searching the field again. Most of a third of a big step. It changes how units move, slightly, so matches won't replay bit for bit; it would be checked over many simulated matches for the same results.
+- **Shared routes in a crush**: done in the fourth round.
+
+## Fourth round: shared routes (the owner agreed to a change in how units move)
+
+10. **Shared routes in a crowd** (`sharedPath` in `src/path.ts`): a unit far from where it's going that needs a new route, and a group order, read it off a distance map worked out once outward from the destination's area (8 by 8 squares), only as far as anyone has needed, and kept until the ground it covers gets harder to cross (felled trees don't count). An area gets a map only once 8 units have asked for it; fewer are searched as before (a map spreads every way, so for a few units it costs more than one search heading straight there).
+
+| | Before | After |
+|---|---|---|
+| Route planning, packed 10,000-unit battle | about 22 ms a step | 1-2 ms |
+| Whole step, same battle (alternated runs) | about 40 ms | about 31 ms |
+| Route planning, a normal 25-minute match | about 10% of it | about 10% |
+
+Matches no longer replay bit for bit against the old code (they still repeat exactly against themselves: `sim --check` passes, and checks every kept route can still be walked). The same game, by 24 matches each way (maps 777, 4242, 1234, 5555, 25 minutes): armies, fights, towns and land alike at every checkpoint; old 15 blue ahead, 1 even, 8 red; new 9 blue, 3 even, 12 red (one twelve-match set leaned each way; the other matched).
 
 ## Not reached, and why
 
