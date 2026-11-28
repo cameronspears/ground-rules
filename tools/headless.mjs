@@ -55,7 +55,7 @@ export async function boot(opts = {}) {
   const out = await build({ root, configFile: false, logLevel: 'error', plugins: [{ name: 'headless-entry', resolveId: (id) => (id === entry ? id : null), load: (id) => (id === entry ? code : null) }], build: { ssr: true, write: false, minify: false, target: 'node22', rollupOptions: { input: entry, output: { format: 'es' } } } });
   const file = `${root}tools/out/headless-${process.pid}-${Date.now()}.mjs`; // (in the project, so it finds three; one per match, as several run at once)
   mkdirSync(`${root}tools/out`, { recursive: true }); writeFileSync(file, (Array.isArray(out) ? out[0] : out).output[0].code);
-  let mods; try { mods = await import(pathToFileURL(file).href); } finally { rmSync(file, { force: true }); }
+  let mods; try { mods = await import(pathToFileURL(file).href); } finally { if (!process.env.KEEP_BUNDLE) rmSync(file, { force: true }); } // (KEEP_BUNDLE=1: left in tools/out, to read a profile against)
   const match = mods.match;
   prepare(mods, opts);
   // Math.random is pinned last, once everything is loaded: loading draws random numbers of its own, which made the same

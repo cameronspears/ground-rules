@@ -1950,17 +1950,18 @@ export class Game {
       const fx = dx / dist, fy = dy / dist, look = d.radius + (u.pace || d.speed) * 0.9 + 16;
       let best: Unit | null = null, bestAhead = 1e9, bestLat = 0;
       const S = CELL * 4, r = look + 14, x0 = Math.max(0, Math.floor((u.x - r) / S)), x1 = Math.min(GB - 1, Math.floor((u.x + r) / S)), y0 = Math.max(0, Math.floor((u.y - r) / S)), y1 = Math.min(GB - 1, Math.floor((u.y + r) / S));
-      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) { // (near written out, over the grid's flat copy: every unit, every step)
+      const GX = this.gx, GY = this.gy, ID = this.gid, AIR = this.gair, R = this.grad, V = this.gveh, uid = u.id, ux = u.x, uy = u.y, ur = d.radius, gv = d.vehicle ? [3, 4] : [1.5, 3]; // (gv: the room between us and someone on foot, or in a vehicle: see gap)
+      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) { // (near written out, over the grid's flat copy: every unit, every step, reading no unit until one's in the way)
         const list = this.grid[by * GB + bx], at = this.gridAt[by * GB + bx];
         for (let j = 0; j < list.length; j++) {
         const q = at + j;
-        if (this.gid[q] === u.id || this.gair[q]) continue;
-        const rx = this.gx[q] - u.x, ry = this.gy[q] - u.y, ahead = rx * fx + ry * fy;
+        if (ID[q] === uid || AIR[q]) continue;
+        const rx = GX[q] - ux, ry = GY[q] - uy, ahead = rx * fx + ry * fy;
         if (ahead <= 0 || ahead > look || ahead >= bestAhead) continue;
+        const lat = rx * -fy + ry * fx, room = ur + R[q] + gv[V[q]];
+        if (Math.abs(lat) > room) continue;
         const o = list[j];
         if (o.ride) continue; // (riders sit on a vehicle: they're not in the way)
-        const lat = rx * -fy + ry * fx, room = d.radius + o.def.radius + this.gap(u, o);
-        if (Math.abs(lat) > room) continue;
         best = o; bestAhead = ahead; bestLat = lat;
         }
       }
@@ -2083,13 +2084,13 @@ export class Game {
     for (const u of this.units) { const i = this.bucket(u.x, u.y), g = this.grid[i]; if (!g.length) this.gridUsed.push(i); g.push(u); this.gridTeams[i] |= 1 << u.team; if (u.def.radius > this.gridR) this.gridR = u.def.radius; }
     this.teamsOk = true;
     const n = this.units.length;
-    if (this.gx.length < n) { const m = Math.max(n, this.gx.length * 2); this.gx = new Float64Array(m); this.gy = new Float64Array(m); this.gid = new Float64Array(m); this.gair = new Uint8Array(m); }
+    if (this.gx.length < n) { const m = Math.max(n, this.gx.length * 2); this.gx = new Float64Array(m); this.gy = new Float64Array(m); this.gid = new Float64Array(m); this.gair = new Uint8Array(m); this.grad = new Float64Array(m); this.gveh = new Uint8Array(m); }
     let k = 0;
     for (const i of this.gridUsed) {
       this.gridAt[i] = k;
       for (const u of this.grid[i]) {
         if (u.id >= this.slot.length) { const m = new Int32Array(Math.max(u.id + 1, this.slot.length * 2)); m.set(this.slot); this.slot = m; }
-        this.gx[k] = u.x; this.gy[k] = u.y; this.gid[k] = u.id; this.gair[k] = u.def.air ? 1 : 0; this.slot[u.id] = k++;
+        this.gx[k] = u.x; this.gy[k] = u.y; this.gid[k] = u.id; this.gair[k] = u.def.air ? 1 : 0; this.grad[k] = u.def.radius; this.gveh[k] = u.def.vehicle ? 1 : 0; this.slot[u.id] = k++;
       }
     }
     for (const i of this.bgridUsed) this.bgrid[i].length = 0; // buildings that can be shot, by bucket of their middle
@@ -2098,10 +2099,10 @@ export class Game {
     this.eyesStale = true;
   }
   gridUsed: number[] = []; bgridUsed: number[] = [];
-  // The grid's flat copy: where each unit in it stands, its id and whether it flies, bucket by bucket in the grid's order (gridAt: where
+  // The grid's flat copy: where each unit in it stands, its id, whether it flies, its size and whether it's a vehicle, bucket by bucket in the grid's order (gridAt: where
   // each bucket starts; slot: where each id is). Most units in reach of a bucket are too far off to matter, and passing over them this
   // way reads no unit at all. Kept up to date wherever a unit moves (see placed; the route-finder's check proves it in the simulator).
-  gx = new Float64Array(0); gy = new Float64Array(0); gid = new Float64Array(0); gair = new Uint8Array(0); gridAt = new Int32Array(GB * GB); slot = new Int32Array(0);
+  gx = new Float64Array(0); gy = new Float64Array(0); gid = new Float64Array(0); gair = new Uint8Array(0); grad = new Float64Array(0); gveh = new Uint8Array(0); gridAt = new Int32Array(GB * GB); slot = new Int32Array(0);
   placed(u: Unit) { const k = u.id < this.slot.length ? this.slot[u.id] : -1; if (k >= 0 && this.gid[k] === u.id) { this.gx[k] = u.x; this.gy[k] = u.y; } } // (one made since the sort isn't in it)
   // which sides have units in each bucket, a bit each, so a look for enemies (or friends) passes over buckets with none;
   // until the next sort, once a unit changes sides (a claimed machine), every bucket might hold anyone
