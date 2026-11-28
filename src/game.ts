@@ -5397,7 +5397,6 @@ export class Game {
     }
     const raid = this.raided.get(0) ?? 0, land = Math.round(Math.max(0, (this.territory.area.get(0) ?? 0) - raid) * this.landRate());
     if (land || raid) this.hudTips.push({ x: mx + 2, y: my + mm - 11, w: mm - 4, h: 10, title: 'LAND', body: 'THE GROUND INSIDE YOUR BORDER (THE BLUE LINE) EARNS MONEY EVERY SECOND. YOUR BORDER GROWS AROUND YOUR FIELD COMMANDS AND EVERY BUILDING LINKED TO THEM: BUILD OUTWARD TO STRETCH IT.' });
-    if (land || raid) text(ctx, 'LAND +$' + land + '/S' + (raid > 20 ? '  RAIDED' : ''), mx + 4, my + mm - 9, raid > 20 && Math.floor(this.time * 2) % 2 ? C.bad : DOT[0], 1, C.ink);
     { // your view: the screen's corners on the ground, so a slightly turned box on the squared-up map
       const W = this.worldW(), Hh = this.worldH(), cs = [[0, 0], [W, 0], [W, Hh], [0, Hh]].map(([a, b]) => { return [mx + 1 + (this.vx + a - VIEW.x0) * sc, my + 1 + ((this.vy + b - VIEW.y0) / SQ) * sc]; });
       ctx.fillStyle = C.cream;
@@ -5421,6 +5420,11 @@ export class Game {
     }
     ctx.restore();
     glass(ctx, mx, my, mm + 2, mm + 2);
+    if (land || raid) { // what your land earns, last and on its own dark strip, so a busy radar never draws over it
+      const say = 'LAND +$' + land + '/S' + (raid > 20 ? '  RAIDED' : '');
+      ctx.fillStyle = 'rgba(10,12,14,0.85)'; ctx.fillRect(mx + 1, my + mm - 11, Math.min(mm, textWidth(say) + 7), 11);
+      text(ctx, say, mx + 4, my + mm - 9, raid > 20 && Math.floor(this.time * 2) % 2 ? C.bad : DOT[0], 1, C.ink);
+    }
     }
     // what's selected
     const iy = my + mm + 8, ih = 46;
