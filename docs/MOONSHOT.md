@@ -142,6 +142,24 @@ In the real game (rules in the worker), a fresh 3,000-unit clash ran at 37-58 fr
 
 Where a live frame's 15 ms goes now: the main batch (trees, units, buildings, smoke, the depth sort, about 7 ms in all), the side panel 2, glows and the colour grade 1.5, health bars 0.6, and a wait of a millisecond or two for the graphics card before the cloud shadows. That wait is the card: at 3024x1890 each frame lays a dozen whole-screen layers (the map, hill shadows, three sprite-batch canvases, clouds, bloom, the warm wash, the vignette, the fog, the browser's grade). **The next lever** is drawing the world in one WebGL canvas instead of a 2D canvas with three WebGL canvases laid over it: one pass chain on the card, no copies between canvases. It's a large change, and blends computed on the card rather than by the canvas could differ by a shade here and there, so it needs an eye on the pictures (and the owner's OK on any visible change).
 
+## Seventh round: the battlefield in one WebGL surface
+
+16. **One WebGL surface for the whole battlefield** (`src/surface.ts`): it paints like the 2D canvas it replaced, so the drawing code is unchanged; soft light, bloom, the vignette and the shadow layer are passes on the card; big or changing pictures (map tiles, borders, fog, hill shadows, flare layers) have textures of their own, copied again when `touch()` says they changed. What's drawn after the fog goes on a clear 2D canvas over it. Pixel for pixel against the old drawing (two zooms; noon, sunset, dawn, night, a hit flash): within 2 colour levels almost everywhere, at most 7 on a few hundred night pixels.
+
+| The owner's view (furthest zoom, 3024x1890), 8,000 units, a frame (processor and card) | Before | After |
+|---|---|---|
+| Noon | 30 ms | 19 ms |
+| Night | 39 ms | 28 ms |
+
+Real frames, everything together (rules in the worker, shared routes, the surface), the owner's view, the pane shown, 27 November 2026:
+
+| Battle | Frames a second | Rules steps a second (20 is full speed) |
+|---|---|---|
+| 2,500 units fighting (down to 1,800) | 60 | 20 |
+| 10,000 units meeting head-on, at 7,500 left | 36-43 | 9-10 |
+| the same, at 4,800 | 39 | 19 |
+| the same, at 4,000 | 53-57 | 20 |
+
 ## Not reached, and why
 
 - **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.
