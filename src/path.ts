@@ -141,10 +141,11 @@ function search(t: Terrain, s: number, goal: number, tcx: number, tcy: number, c
       }
     }
   }
-  const cells: number[] = [];
-  for (let c = best; c !== s && c !== -1; c = from[4 * c + 1]) cells.push(c);
-  cells.reverse();
-  return { cells: Int32Array.from(cells), n, reached: best === goal, ver: t.ver, x0: x0 - 2, y0: y0 - 2, x1: x1 + 2, y1: y1 + 2 };
+  let steps = 0; // the way back from where it got to, counted, then written in order (Int32Array.from on a list was a fifth of the search)
+  for (let c = best; c !== s && c !== -1; c = from[4 * c + 1]) steps++;
+  const cells = new Int32Array(steps);
+  for (let c = best, k = steps; c !== s && c !== -1; c = from[4 * c + 1]) cells[--k] = c;
+  return { cells, n, reached: best === goal, ver: t.ver, x0: x0 - 2, y0: y0 - 2, x1: x1 + 2, y1: y1 + 2 };
 }
 
 // Skip waypoints we can drive straight past.

@@ -490,7 +490,11 @@ export class Game {
   players = storedPlayers();
   terrain = ((t0) => { const t = new Terrain(this.seed, this.players); genMs = Math.round(performance.now() - t0); return t; })(performance.now());
   ground0 = GROUND.map((k) => this.terrain[k].slice()); // the map's tables as made: a save keeps only what play changed
-  units: Unit[] = [];
+  // Every unit on the field. A unit taken off (drop) is only marked: the list is rebuilt without the marked ones the next
+  // time anyone reads it, once for all the step's dead (a big battle loses dozens a step, and each rebuilt all ten thousand)
+  private all: Unit[] = []; private culled = false;
+  get units(): Unit[] { if (this.culled) { this.culled = false; this.all = this.all.filter((o) => !o.gone); } return this.all; }
+  set units(v: Unit[]) { this.all = v; this.culled = false; }
   trees: Tree[][] = Array.from({ length: N }, () => []); // by cell row
   blds: Bld[] = [];
   // Baked pictures. Only what the title screen shows is baked before it; the rest bakes in the
@@ -2590,7 +2594,7 @@ export class Game {
   // ---- combat ----
   isUnit(t: Unit | Bld): t is Unit { return !!t && 'def' in t; } // (no attacker: fire, floods and blasts)
   alive(t: Unit | Bld) { return !!t && !t.gone && (this.isUnit(t) || t.dying < 0); } // (a flag, not a search: this runs for every unit every step)
-  drop(u: Unit) { u.gone = true; this.units = this.units.filter((o) => o !== u); } // off the field for good
+  drop(u: Unit) { u.gone = true; this.culled = true; } // off the field for good (see units)
   dropBld(b: Bld) { b.gone = true; this.blds = this.blds.filter((o) => o !== b); this.eyesStale = true; }
   posOf(t: Unit | Bld): [number, number] { return this.isUnit(t) ? [t.x, t.y] : [(t.cx + t.w / 2) * CELL, (t.cy + t.h / 2) * CELL]; }
   armourOf(t: Unit | Bld): Armour { return this.isUnit(t) ? (t.def.air ? 'air' : t.def.vehicle ? 'veh' : 'inf') : 'bld'; }
