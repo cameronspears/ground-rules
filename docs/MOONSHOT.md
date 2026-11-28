@@ -160,6 +160,12 @@ Real frames, everything together (rules in the worker, shared routes, the surfac
 | the same, at 4,800 | 39 | 19 |
 | the same, at 4,000 | 53-57 | 20 |
 
+## Eighth round: the 10,000-unit clash at full speed
+
+17. **Who sees a spot is looked for from the spot outward** (`seenBy`), and **a gun looks for its target nearest first** (`nearestEnemy`, the same target chosen, ties by the old order): the page benchmark's 10,000-unit clash, a rules step 156 ms to 27 in the first two seconds, 85 to 18 after (Node). The battle now keeps full speed (20 steps a second) in the browser all the way down from about 6,000 units. Fingerprints identical.
+18. **Smoke, dust and sparks in flat lists** (`Puffs`), and two cuts the owner agreed: **at most 15,000 puffs** (the oldest go first) and **at most 40 FLANKED words drawn on screen**. A clash at full speed had 60,000-77,000 puffs and a thousand words at once.
+19. **The map's trees sorted once** and merged in as the frame is drawn (about 8,000 in view at the furthest zoom): a 3,000-unit frame at noon, 19-20 ms to 13-14, every pixel the same.
+
 ## Not reached, and why
 
 - **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.
