@@ -2723,15 +2723,26 @@ export class Game {
     return b && b.max > 0 && this.hostile(b.team, 0) && b.dying < 0 && b.seen ? b : null;
   }
   nearestEnemy(team: number, x: number, y: number, range: number, min = 0, w?: Weapon): Unit | Bld | null {
-    let best: Unit | Bld | null = null, bd = range;
+    let best: Unit | Bld | null = null, bd = range, br = -Infinity;
     const far = range > 150; // long guns: only what that side can actually see, or has on radar (the computer plays by your rules)
     const foes = this.teamsOk ? this.teamsWhere((t) => this.hostile(team, t)) : -1, S = CELL * 4, ru = range + 12, ux0 = Math.max(0, Math.floor((x - ru) / S)), ux1 = Math.min(GB - 1, Math.floor((x + ru) / S)), uy0 = Math.max(0, Math.floor((y - ru) / S)), uy1 = Math.min(GB - 1, Math.floor((y + ru) / S));
-    for (let gy = uy0; gy <= uy1; gy++) for (let gx = ux0; gx <= ux1; gx++) if (this.gridTeams[gy * GB + gx] & foes) for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx]; j < list.length; j++) { // (near written out, over the grid's flat copy: every gun looks round every few frames)
-      if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) - this.gridR >= bd) continue; // (no nearer than the best so far, however big it is: not even read)
-      const u = list[j];
-      if (!this.hostile(team, u.team)) continue;
-      const d = this.reach(x, y, u); if (!(d < bd && d >= min)) continue;
-      if (!this.hid(u, team) && (!w || this.canHit(w, u)) && ((far && this.onRadar(team, u.x, u.y)) || (this.friendly(team) ? this.sees(u.x, u.y) : !far || this.seenBy(team, u.x, u.y)))) { bd = d; best = u; } // (nearer than the best so far before the costly can-they-see-it: the same answer, as none of it changes anything)
+    // Looked for nearest first, bucket rings from the middle out, stopping once no further ring could hold anything nearer (in a
+    // crowd, every gun read every enemy in reach, every step). The same one is chosen as reading them all in rows: the nearest,
+    // and of equals (in a crush many touch, at nought) the first in that order, kept as its rank br.
+    const cols = ux1 - ux0 + 1, cx = Math.min(ux1, Math.max(ux0, Math.floor(x / S))), cy = Math.min(uy1, Math.max(uy0, Math.floor(y / S))), rings = Math.max(cx - ux0, ux1 - cx, cy - uy0, uy1 - cy);
+    const look = (gx: number, gy: number) => {
+      if (gx < ux0 || gx > ux1 || gy < uy0 || gy > uy1 || !(this.gridTeams[gy * GB + gx] & foes)) return;
+      for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx], r0 = ((gy - uy0) * cols + gx - ux0) * 65536; j < list.length; j++) { // (over the grid's flat copy)
+        if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) - this.gridR > bd) continue; // (further than the best so far, however big it is: not even read)
+        const u = list[j];
+        if (!this.hostile(team, u.team)) continue;
+        const d = this.reach(x, y, u), rank = r0 + j; if (!(d >= min) || !(d < bd || (d === bd && rank < br))) continue;
+        if (!this.hid(u, team) && (!w || this.canHit(w, u)) && ((far && this.onRadar(team, u.x, u.y)) || (this.friendly(team) ? this.sees(u.x, u.y) : !far || this.seenBy(team, u.x, u.y)))) { bd = d; best = u; br = rank; } // (nearer than the best so far before the costly can-they-see-it: the same answer, as none of it changes anything)
+      }
+    };
+    for (let k = 0; k <= rings && (k - 1) * S - this.gridR <= bd; k++) { // (ring k is at least k - 1 buckets off)
+      for (let gx = cx - k; gx <= cx + k; gx++) { look(gx, cy - k); if (k) look(gx, cy + k); }
+      for (let gy = cy - k + 1; gy <= cy + k - 1; gy++) { look(cx - k, gy); look(cx + k, gy); }
     }
     if (best || w?.airOnly) return best; // soldiers and vehicles first, buildings after (flak never shoots buildings)
     const r = range + 3 * CELL, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S));
