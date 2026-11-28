@@ -1,3 +1,4 @@
+import type { Paint } from './sprites';
 // The interface, drawn as pixel art straight into the game frame so it belongs to the same world:
 // riveted gunmetal panels, a propaganda-red trim, gold and cream lettering in our own pixel font.
 import { text, textWidth } from './font';
@@ -127,7 +128,7 @@ export function glass(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
   for (let i = 0; i < 10; i++) ctx.fillRect(x + 2 + i, y + 2, 1, 10 - i);
 }
 
-export function bar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, f: number) {
+export function bar(ctx: Paint, x: number, y: number, w: number, f: number) {
   ctx.fillStyle = C.ink; ctx.fillRect(x - 1, y - 1, w + 2, 4);
   const segs = Math.max(1, Math.floor(w / 3));
   const on = Math.ceil(segs * Math.max(0, Math.min(1, f)));

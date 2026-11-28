@@ -60,6 +60,22 @@ const FS2 = `#version 300 es
 precision highp float; uniform sampler2D layer; uniform float alpha; in vec2 uv; out vec4 o;
 void main() { o = texture(layer, uv) * alpha; }`;
 
+// '#rgb', '#rrggbb', 'rgb(r,g,b)' and 'rgba(r,g,b,a)' read straight off (blasts fade through a new colour every frame),
+// premultiplied as the card wants them; anything else is left to the browser (see rgba)
+function quick(c: string): [number, number, number, number] | null {
+  let r: number, g: number, b: number, a = 1;
+  if (c[0] === '#') {
+    const n = parseInt(c.slice(1), 16);
+    if (c.length === 7) { r = n >> 16; g = (n >> 8) & 255; b = n & 255; } else if (c.length === 4) { r = ((n >> 8) & 15) * 17; g = ((n >> 4) & 15) * 17; b = (n & 15) * 17; } else return null;
+  } else {
+    const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/.exec(c);
+    if (!m) return null;
+    r = +m[1]; g = +m[2]; b = +m[3]; if (m[4] !== undefined) a = Math.max(0, Math.min(1, +m[4]));
+  }
+  a = Math.round(a * 255) / 255; // (as the canvas keeps it: a byte)
+  return [(r / 255) * a, (g / 255) * a, (b / 255) * a, a];
+}
+
 export class SpriteBatch implements Paint {
   canvas = document.createElement('canvas');
   gl: WebGL2RenderingContext;
@@ -163,6 +179,7 @@ export class SpriteBatch implements Paint {
 
   private rgba(c: string): [number, number, number, number] {
     let v = this.colours.get(c);
+    if (!v && (v = quick(c))) { if (this.colours.size > 4000) this.colours.clear(); this.colours.set(c, v); }
     if (!v) {
       const g = (this.probe ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!);
       g.clearRect(0, 0, 1, 1); g.fillStyle = c; g.fillRect(0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; // (the browser reads any colour the canvas could)

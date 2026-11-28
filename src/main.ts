@@ -2,6 +2,7 @@ import './style.css';
 import { Game } from './game';
 
 const game = new Game(document.getElementById('app')!);
+game.spread = true; // (a big war's rules step is worked through over the frames before the next is due: see Game.update)
 
 let last = performance.now();
 function frame(now: number) {

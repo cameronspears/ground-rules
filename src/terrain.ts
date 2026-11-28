@@ -1655,10 +1655,12 @@ export class Terrain {
     let ctx = this.dotCtx[k]; if (!ctx || ctx.canvas !== ch) ctx = this.dotCtx[k] = ch.getContext('2d')!; // chunks can be repainted
     ctx.fillStyle = c; ctx.fillRect(sx - cx * CH, sy - OY - cy * CH, 1, 1);
   }
-  stamp(sx: number, sy: number, fn: (ctx: CanvasRenderingContext2D, x: number, y: number) => void) {
+  // reach: how far the mark spreads from (sx, sy), in pixels (only the chunks it overlaps are drawn on; most marks touch one)
+  stamp(sx: number, sy: number, fn: (ctx: CanvasRenderingContext2D, x: number, y: number) => void, reach = CH) {
     const cx = Math.floor(sx / CH), cy = Math.floor((sy - OY) / CH);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (cx + dx < 0 || cx + dx >= this.cw || cy + dy < 0) continue;
+      if (Math.floor((sx + dx * reach) / CH) !== cx + dx && dx || Math.floor((sy - OY + dy * reach) / CH) !== cy + dy && dy) continue; // (a neighbour the mark doesn't reach)
       const k = (cy + dy) * this.cw + cx + dx, c = this.chunks[k], x = sx - (cx + dx) * CH, y = sy - OY - (cy + dy) * CH;
       if (!c) { if (k < this.cw * this.chh) this.later(k, (g) => fn(g, x, y)); continue; } // not painted yet: done when it is
       fn(c.getContext('2d')!, x, y);

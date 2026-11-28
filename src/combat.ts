@@ -1,3 +1,4 @@
+import type { Paint } from './sprites';
 // Weapons, damage and the look of combat: tracer rounds, cannon shells, muzzle flashes and
 // pixel-art explosions. Damage depends on what is hit: rifles shred infantry but barely scratch
 // armour; cannons are the other way round.
@@ -52,7 +53,7 @@ export interface Tracer { x0: number; y0: number; x1: number; y1: number; t: num
 export const ARROW_T = 0.22; // seconds an arrow takes to cross (a bullet's streak, 0.07)
 
 // A pixel-art explosion: white-hot core, then a ragged orange ball that darkens and breaks up.
-export function drawBlast(ctx: CanvasRenderingContext2D, b: Blast, vx: number, vy: number, ring = false) {
+export function drawBlast(ctx: Paint, b: Blast, vx: number, vy: number, ring = false) {
   const x = Math.round(b.x - vx), y = Math.round(b.y - vy), s = b.size, t = b.t;
   if (ring && s >= 10 && t > 0.04 && t < 0.32) { // a big blast's shock ring racing out across the ground
     const f = (t - 0.04) / 0.28, R = s * (0.8 + f * 2.2);
@@ -60,27 +61,40 @@ export function drawBlast(ctx: CanvasRenderingContext2D, b: Blast, vx: number, v
     for (let k = 0, n = Math.round(R * 2.4); k < n; k++) { const a = (k / n) * Math.PI * 2; ctx.fillRect(Math.round(x + Math.cos(a) * R), Math.round(y + 3 + Math.sin(a) * R * 0.5), 1, 1); }
   }
   if (t < 0.08) {
-    ctx.fillStyle = '#fff6d0'; disc(ctx, x, y, Math.round(s * 0.55), 1);
+    disc(ctx, x, y, Math.round(s * 0.55), 1, '#fff6d0');
     return;
   }
   const f = Math.min(1, (t - 0.08) / 0.42), r = Math.round(s * (0.5 + f * 0.6));
   const outer = f < 0.4 ? '#f0902a' : f < 0.7 ? '#c0501e' : '#5a3a2a', inner = f < 0.4 ? '#ffe070' : f < 0.7 ? '#f08a2a' : '#7a4a2a';
-  ctx.fillStyle = outer; disc(ctx, x, y - Math.round(f * 3), r, f > 0.6 ? 0.55 : 0.9);
-  ctx.fillStyle = inner; disc(ctx, x, y - Math.round(f * 4), Math.round(r * 0.55), f > 0.7 ? 0.4 : 1);
+  disc(ctx, x, y - Math.round(f * 3), r, f > 0.6 ? 0.55 : 0.9, outer);
+  disc(ctx, x, y - Math.round(f * 4), Math.round(r * 0.55), f > 0.7 ? 0.4 : 1, inner);
 }
 
 // A filled pixel disc; density < 1 knocks out pixels in a fixed pattern for a broken-up edge.
-function disc(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, density: number) {
-  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
-    const d = dx * dx + dy * dy;
-    if (d > r * r) continue;
-    if (density < 1 && (((dx * 7 + dy * 13) & 7) / 8 > density || (d > (r - 1) * (r - 1) && ((dx + dy) & 1)))) continue;
-    ctx.fillRect(cx + dx, cy + dy, 1, 1);
+// A ragged disc of one colour, its middle at (cx, cy): thinned out by density (below 1) in a fixed pattern. The pattern
+// depends only on its size and density, so each is drawn once into a little picture (a big battle has thousands of blasts at once)
+const discs = new Map<string, HTMLCanvasElement>();
+function disc(ctx: Paint, cx: number, cy: number, r: number, density: number, colour: string) {
+  if (r < 0) return;
+  const key = r + ':' + density + colour;
+  let c = discs.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = c.height = r * 2 + 1;
+    const g = c.getContext('2d')!; g.fillStyle = colour;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const d = dx * dx + dy * dy;
+      if (d > r * r) continue;
+      if (density < 1 && (((dx * 7 + dy * 13) & 7) / 8 > density || (d > (r - 1) * (r - 1) && ((dx + dy) & 1)))) continue;
+      g.fillRect(r + dx, r + dy, 1, 1);
+    }
+    if (discs.size > 2000) discs.clear();
+    discs.set(key, c);
   }
+  ctx.drawImage(c, cx - r, cy - r);
 }
 
 // A shell in flight, with a trail along its arc behind it: rockets leave a long grey smoke trail, shells a short hot streak.
-export function drawShell(ctx: CanvasRenderingContext2D, s: Shell, vx: number, vy: number) { // (WILD WEST: no rockets, so no smoke trails: a buffalo gun's slug streaks like a shell)
+export function drawShell(ctx: Paint, s: Shell, vx: number, vy: number) { // (WILD WEST: no rockets, so no smoke trails: a buffalo gun's slug streaks like a shell)
   const at = (f: number) => [Math.round(s.sx + (s.tx - s.sx) * f - vx), Math.round(s.sy + (s.ty - s.sy) * f - Math.sin(f * Math.PI) * s.arc - vy)];
   const f = s.t / s.life, rocket = (s.w.arc ?? 0.06) < 0.05 && !s.w.stick && !WEST, step = 1.5 / Math.max(1, Math.hypot(s.tx - s.sx, s.ty - s.sy)), n = s.w.stick ? 0 : rocket ? 8 : 4;
   for (let i = n; i >= 1; i--) {
@@ -100,7 +114,7 @@ export function drawShell(ctx: CanvasRenderingContext2D, s: Shell, vx: number, v
   ctx.fillStyle = '#fff0b0'; ctx.fillRect(px, py, 2, 1);
 }
 
-export function drawTracer(ctx: CanvasRenderingContext2D, tr: Tracer, vx: number, vy: number) {
+export function drawTracer(ctx: Paint, tr: Tracer, vx: number, vy: number) {
   if (tr.arrow) { // WILD WEST: an arrow: a dark shaft with a pale fletch, flying across
     const f = Math.min(1, tr.t / ARROW_T), x = tr.x0 + (tr.x1 - tr.x0) * f, y = tr.y0 + (tr.y1 - tr.y0) * f - Math.sin(f * Math.PI) * 3, d = Math.hypot(tr.x1 - tr.x0, tr.y1 - tr.y0) || 1, ux = (tr.x1 - tr.x0) / d, uy = (tr.y1 - tr.y0) / d;
     ctx.fillStyle = '#4a3420'; for (let i = 0; i < 3; i++) ctx.fillRect(Math.round(x - ux * i - vx), Math.round(y - uy * i - vy), 1, 1);

@@ -395,7 +395,7 @@ class Unit {
   ride: Unit | null = null; seat = 0; riders: Unit[] = []; wave: { members: Unit[]; first: number } | null = null; mopUp: [number, number] | null = null; gather: { members: Unit[]; first: number; go: [number, number]; released: boolean } | null = null; // infantry riding on a vehicle for a long march (and the vehicle's passengers)
   buildSite: Bld | null = null; hold = false; rest = 0; // builders: the construction site they're working on; hold: sent somewhere by you, so it rests there a while (until rest) before taking the next job // waypoints still to visit; group pace (0 = own speed)
   flashAt = -99; stepN = 0; dodgeT = 0; // when a blast last hit it (it flashes white); the Colossus's footstep count; (WILD WEST) until when it's stepping out of a twister's way
-  px = NaN; py = NaN; // where it was a step ago (drawn sliding from there: see render)
+  px = NaN; py = NaN; qx = NaN; qy = NaN; // where it stood when the last two steps finished (drawn sliding from one to the other: see render)
   lx = NaN; ly = NaN; fwd = 0; lurch = 0; lurchV = 0; // vehicles (looks only): where it was last frame, its speed ahead, and the hull rocking on its springs (pixels along its heading)
   cloak = 0; firedAt = -99; // cloak: which alliances can't see it right now (a bit each); firedAt: when it last shot
   face: number | null = null; // the way to turn once it arrives (the front of its formation)
@@ -635,7 +635,7 @@ export class Game {
   bodies: { x: number; y: number; s: Sprite; t: number }[] = []; // fallen soldiers (map screen point), lying a while before they fade
   clouds = makeClouds();
   dotLayer = pixelLayer();
-  batch: SpriteBatch | null = null; iconBatch: SpriteBatch | null = null; // (made at the first frame drawn: the simulator draws none)
+  batch: SpriteBatch | null = null; iconBatch: SpriteBatch | null = null; fxBatch: SpriteBatch | null = null; barBatch: SpriteBatch | null = null; // (made at the first frame drawn: the simulator draws none)
 
   constructor(host: HTMLElement) {
     host.append(this.canvas, this.hud);
@@ -1053,7 +1053,7 @@ export class Game {
     for (const o of t.oil) if (o.found) t.oilPool(o.cx, o.cy, o.big);
     if (this.reshaped.size) this.repaintSquares([...this.reshaped.keys()], () => { for (const f of this.fallen) this.timbers(f); });
     if (t.drained.size) { const was = this.ground0[0]; this.paintLayer('drain', t.chunksOver((i) => t.type[i] !== was[i])); }
-    this.landT = 0; this.nextAuto = this.stats.time + AUTOSAVE; this.state = 'play';
+    this.landT = 0; this.nextAuto = this.stats.time + AUTOSAVE; this.state = 'play'; this.ticking = null; this.shownAt = 0;
     this.banner = { title: 'GAME LOADED', sub: `MINUTE ${Math.floor(this.stats.time / 60)}`, t: 3, c: C.cream };
   }
   async saveGame(slot: Slot) {
@@ -1758,23 +1758,41 @@ export class Game {
     this.goalY = Math.max(CAM.y0 - 24, Math.min(CAM.y0 + CAM.h - this.FH + 8, this.goalY));
     this.vx += (this.goalX - this.vx) * (1 - Math.exp(-dt * 14));
     this.vy += (this.goalY - this.vy) * (1 - Math.exp(-dt * 14));
-    // The battle's rules run in fixed steps, 20 a second whatever the screen's rate (as the simulator plays them); the
-    // screen draws in between, each unit slid from where it was a step ago towards where it is (see render)
-    this.owed = Math.min(this.owed + dt, STEP * 2); // (a slow frame catches up a step at most: past that the game slows instead)
-    while (this.owed >= STEP && this.state === 'play') {
-      this.owed -= STEP;
-      for (const u of this.units) { u.px = u.x; u.py = u.y; }
-      if ((this.time % 2) < STEP) { // what you've seen of the enemy lately (a defence line's mix follows it)
-        let air = 0, armour = 0;
-        for (const u of this.units) if (this.hostile(0, u.team) && u.team !== MARAUDER && this.spot(u)) { if (u.def.air) air++; else if (u.type === 'tank' || u.type === 'colossus') armour++; }
-        this.sighted.air = Math.max(this.sighted.air * 0.99, air); this.sighted.armour = Math.max(this.sighted.armour * 0.99, armour);
-      }
-      for (let k = 0; k < (this.R.pace ?? 1) && this.state === 'play'; k++) this.step(STEP); // (BLITZ runs the battle several steps at a time)
+    // The battle's rules run in fixed steps, 20 a second whatever the screen's rate (as the simulator plays them). The screen
+    // draws between the last two finished steps (see render), so a step may be worked through over several frames: in the
+    // browser (spread) each frame does a slice of it and draws, and a big war's step no longer holds up one frame for all of it.
+    this.owed = Math.min(this.owed + dt, STEP * 2); this.since = Math.min(this.since + dt, STEP * 2); // (a slow frame catches up a step at most: past that the game slows instead)
+    const t0 = performance.now();
+    for (;;) {
+      if (!this.ticking) { if (this.owed < STEP) break; this.owed -= STEP; this.ticking = this.tick(); this.tickMs = 0; }
+      const s0 = performance.now();
+      // a slice: enough of the step to finish it in the frames before the next is due (or all of it, if it's late or not spread)
+      const slice = !this.spread || this.owed >= STEP ? Infinity : Math.max(3, (this.stepMs * dt) / STEP);
+      let done = false;
+      while (!(done = !!this.ticking.next().done) && performance.now() - t0 < slice);
+      this.tickMs += performance.now() - s0;
+      if (!done) break;
+      this.ticking = null; this.stepMs = this.stepMs * 0.8 + this.tickMs * 0.2; // (how long a step takes lately: the next one's slices)
+      this.since = Math.max(0, this.since - STEP); this.shownAt = this.time;
+      for (const u of this.units) { u.px = u.qx === u.qx ? u.qx : u.x; u.py = u.qy === u.qy ? u.qy : u.y; u.qx = u.x; u.qy = u.y; } // (drawn sliding from the step before to this one)
     }
   }
+  owed = 0; since = 0; // seconds of play the rules have yet to start a step for; seconds since the last step finished (how far the screen is between the last two)
+  spread = false; // work through a step over several frames (the browser's loop turns it on; the simulator and tools step whole)
+  ticking: Generator<void, void, unknown> | null = null; tickMs = 0; stepMs = 0; shownAt = 0; shotsAt = 0; // the step under way; how long this one and steps lately took (ms); the clock at the last step finished, and when shots in flight were last moved
+  // One tick of the rules: a step (BLITZ runs several), and now and then a look at what you've seen of the enemy
+  *tick() {
+    if ((this.time % 2) < STEP) { // what you've seen of the enemy lately (a defence line's mix follows it)
+      let air = 0, armour = 0;
+      for (const u of this.units) if (this.hostile(0, u.team) && u.team !== MARAUDER && this.spot(u)) { if (u.def.air) air++; else if (u.type === 'tank' || u.type === 'colossus') armour++; }
+      this.sighted.air = Math.max(this.sighted.air * 0.99, air); this.sighted.armour = Math.max(this.sighted.armour * 0.99, armour);
+    }
+    for (let k = 0; k < (this.R.pace ?? 1) && this.state === 'play'; k++) yield* this.stepParts(STEP);
+  }
 
-  // One step of the battle itself.
-  step(dt: number) {
+  // One step of the battle itself, all at once (the simulator and tools), or in parts (see update): the same work in the same order
+  step(dt: number) { const g = this.stepParts(dt); while (!g.next().done); }
+  *stepParts(dt: number) {
     this.time += dt;
     if ((this.landT -= dt) <= 0) { this.landT = 1; this.updateLand(); this.justInTime(); }
     if ((this.cloakT -= dt) <= 0) { this.cloakT = 0.25; this.updateCloak(); }
@@ -1785,14 +1803,19 @@ export class Game {
     this.updateFire(dt);
     this.buildGrid(); this.pathBudget = 30; pathStats.work = 0;
     this.updateRadar(dt);
-    for (const u of this.units) { this.move(u, dt); this.placed(u); }
+    let n = 0;
+    for (const u of this.units) { this.move(u, dt); this.placed(u); if (++n % 64 === 0) yield; } // (a pause every so many: see update)
+    yield;
     this.separate();
+    yield;
     this.checkPlaces();
     this.updateTrees(dt);
     this.updateLife(dt);
     this.updateSites(dt);
     this.updateEconomy(dt);
-    this.updateCombat(dt);
+    yield;
+    yield* this.combatParts(dt); this.shotsAt = this.time;
+    yield;
     this.updateDrones(dt);
     this.updateStrikes(dt);
     if (!this.lesson || this.lesson.step >= this.lessonSteps.length - 1) for (const ai of this.ais) if (!this.out.has(ai.me)) ai.update(dt); // (it waits while you learn)
@@ -2160,21 +2183,24 @@ export class Game {
   // What a frame asks about every unit again and again (who's selected; have you a builder?) is worked out once for it:
   // with tens of thousands of units, the side panel asking dozens of times was a quarter of the frame
   frame: { selected: Unit[]; builder: boolean; shown: [Unit, number, number][] } | null = null; // (only while a frame is drawn; shown: the units the battlefield drew, at their screen points)
-  // Drawn a moment behind the rules, between their last two steps, so movement is smooth at any frame rate: each unit
-  // slid from where it was a step ago towards where it is, the clock and shots in flight set back to match. Put back after.
-  owed = 0; // seconds of play the rules have yet to step (less than a step)
+  // Drawn a moment behind the rules, between their last two finished steps, so movement is smooth at any frame rate and a
+  // step part-done (see update) never shows: each unit slid from where it stood one step to the next, the clock and shots
+  // in flight set back to match. All put back exactly after (the rules read them).
+  drawLag = 0; // how far behind the rules' clock the screen is (kept while paused, so what moves on its own carries on)
   render() {
     this.frame = { selected: this.units.filter((u) => u.selected), builder: this.builders(0).length > 0, shown: [] };
-    const f = this.state === 'play' || this.state === 'paused' ? this.owed / STEP : 1, lag = (1 - f) * STEP, us = this.units, keep = new Float64Array(us.length * 2);
+    const f = Math.min(1, this.since / STEP);
+    if (this.state === 'play') this.drawLag = this.shownAt ? this.time - (this.shownAt - (1 - f) * STEP) : 0; // (before the first step, nothing to slide)
+    const sliding = this.state === 'play' || this.state === 'paused', us = this.units, keep = new Float64Array(us.length * 2);
     for (let i = 0; i < us.length; i++) {
       const u = us[i]; keep[i * 2] = u.x; keep[i * 2 + 1] = u.y;
-      if (u.px === u.px && Math.abs(u.x - u.px) + Math.abs(u.y - u.py) < 2 * CELL) { u.x = u.px + (u.x - u.px) * f; u.y = u.py + (u.y - u.py) * f; } // (a jump, such as climbing out of a building, isn't slid)
+      if (sliding && u.px === u.px && u.qx === u.qx && Math.abs(u.qx - u.px) + Math.abs(u.qy - u.py) < 2 * CELL) { u.x = u.px + (u.qx - u.px) * f; u.y = u.py + (u.qy - u.py) * f; } // (a jump, such as climbing out of a building, isn't slid; one made since the last step stands where it is)
     }
-    const shots: { t: number }[] = [...this.shells, ...this.tracers, ...this.blasts], times = shots.map((s) => s.t);
-    for (const s of shots) if (s.t > 0) s.t = Math.max(0, s.t - lag); // (a bomb waiting its turn in a stick has t below 0)
-    const now = this.time; this.time -= lag;
+    const now = this.time, at = now - this.drawLag, shots: { t: number }[] = [...this.shells, ...this.tracers, ...this.blasts], times = shots.map((s) => s.t), back = Math.max(0, this.shotsAt - at);
+    for (const s of shots) if (s.t > 0) s.t = Math.max(0, s.t - back); // (a bomb waiting its turn in a stick has t below 0)
+    this.time = at;
     try { this.drawFrame(); } finally {
-      this.time = now; shots.forEach((s, i) => (s.t = times[i])); // (put back exactly: the rules read them)
+      this.time = now; shots.forEach((s, i) => (s.t = times[i]));
       for (let i = 0; i < us.length; i++) { us[i].x = keep[i * 2]; us[i].y = keep[i * 2 + 1]; }
       this.frame = null;
     }
@@ -2393,24 +2419,26 @@ export class Game {
       if (it.shadow) it.shadow(); else if (it.u) { if (!it.u.ride) shadow(it.body!, it.sx!, it.gy!); } else shadow(it.sp!, it.sx!, it.sy!);
     }
     for (const it of order) { if (it.draw) it.draw(); else if (it.u) drawUnit(it); else sprite(it.sp!, it.sx!, it.sy!); }
-    ctx.drawImage(W.end(day.alpha), 0, 0);
-    // dust and smoke: pixel puffs that thin out as they rise
+    // dust and smoke: pixel puffs that thin out as they rise (in the batch too: a big battle raises tens of thousands)
     for (const p of this.puffs) {
       const f = p.t / p.life, x = Math.round(p.x - vx), y = Math.round(p.y - vy);
       if (x < -4 || y < -4 || x > this.FW + 4 || y > this.FH + 4) continue;
       if (((x + y) & 1) && f > 0.5) continue;
       if (!this.seenAt(p.x, p.y + 10)) continue; // smoke in the fog would give the enemy away
-      ctx.fillStyle = p.c; ctx.fillRect(x, y, p.s + (f > 0.4 ? 1 : 0), p.s);
+      W.fillStyle = p.c; W.fillRect(x, y, p.s + (f > 0.4 ? 1 : 0), p.s);
     }
+    ctx.drawImage(W.end(day.alpha), 0, 0);
     // cloud shadows drifting over everything
     const cw = this.clouds.width, ox = Math.round(this.time * 7 - vx) % cw, oy = Math.round(this.time * 3 - vy) % cw;
     for (let y = (oy > 0 ? oy - cw : oy); y < this.FH; y += cw) for (let x = (ox > 0 ? ox - cw : ox); x < this.FW; x += cw) ctx.drawImage(this.clouds, x, y);
     this.drawBirds(vx, vy);
     if (WEST) this.drawVultures(vx, vy);
     if (this.state !== 'title') this.drawDaylight(vx, vy, items); // the time of day: one tint over the world, then lights glowing through the dark
-    for (const tr of this.tracers) if (this.seenAt(tr.x1, tr.y1)) drawTracer(ctx, tr, vx, vy);
-    for (const s of this.shells) if (s.t >= 0 && this.seenAt(s.tx, s.ty)) drawShell(ctx, s, vx, vy); // (bombs in a stick wait their turn)
-    for (const b of this.blasts) if (this.seenAt(b.x, b.y)) drawBlast(ctx, b, vx, vy, LOOK.ring);
+    const X = (this.fxBatch ??= new SpriteBatch()); X.begin(this.FW, this.FH); // shots and blasts: a big battle has thousands at once, each dozens of pixels
+    for (const tr of this.tracers) if (this.seenAt(tr.x1, tr.y1)) drawTracer(X, tr, vx, vy);
+    for (const s of this.shells) if (s.t >= 0 && this.seenAt(s.tx, s.ty)) drawShell(X, s, vx, vy); // (bombs in a stick wait their turn)
+    for (const b of this.blasts) if (this.seenAt(b.x, b.y)) drawBlast(X, b, vx, vy, LOOK.ring);
+    ctx.drawImage(X.end(0), 0, 0);
     if (this.state !== 'title') { this.drawGlows(vx, vy, LOOK.glow * (1 - this.darkness())); grade(ctx, this.FW, this.FH, this.worldW(), this.darkness(), exposure(BRIGHTS[this.brightness][1])); } // (by night, drawDaylight already lit these)
     this.drawDamage(vx, vy);
     if (this.state !== 'title') { this.drawFog(vx, vy); this.drawBlips(vx, vy); }
@@ -2685,8 +2713,10 @@ export class Game {
     return false;
   }
 
-  updateCombat(dt: number) {
-    for (const u of [...this.units]) this.fight(u, dt);
+  updateCombat(dt: number) { const g = this.combatParts(dt); while (!g.next().done); }
+  *combatParts(dt: number) {
+    let n = 0;
+    for (const u of [...this.units]) { this.fight(u, dt); if (++n % 64 === 0) yield; }
     // defences and garrisons
     for (const b of this.blds) {
       if (b.dying >= 0 || b.rise < 1 || (b.stun ?? 0) > this.time) continue; // (EMP: its guns are dead for a while)
@@ -3179,15 +3209,23 @@ export class Game {
     this.shakeAt = Math.max(this.shakeAt, amt * Math.max(0, 1 - d / reach));
   }
   // A blackened crater pressed into the ground.
+  // A blast's scorch on the ground: one of a few ragged marks for its size, drawn once each (a big battle has thousands of blasts)
+  scorches = new Map<string, HTMLCanvasElement>();
   scorch(sx: number, sy: number, r: number) {
-    this.terrain.stamp(Math.round(sx), Math.round(sy), (ctx, x, y) => {
+    const key = r + ':' + Math.floor(fx() * 6), w = Math.ceil(r * 1.3);
+    let c = this.scorches.get(key);
+    if (!c) {
+      c = document.createElement('canvas'); c.width = w * 2 + 1; c.height = r * 2 + 1;
+      const g = c.getContext('2d')!;
       for (let dy = -r; dy <= r; dy++) for (let dx = -r * 1.3; dx <= r * 1.3; dx++) {
         const d = Math.hypot(dx / 1.3, dy) / r + (fx() - 0.5) * 0.3;
         if (d > 1) continue;
-        ctx.fillStyle = d < 0.45 ? 'rgba(20,16,12,0.55)' : d > 0.8 && fx() < 0.3 ? 'rgba(120,100,70,0.35)' : 'rgba(30,24,18,0.3)';
-        ctx.fillRect(Math.round(x + dx), Math.round(y + dy), 1, 1);
+        g.fillStyle = d < 0.45 ? 'rgba(20,16,12,0.55)' : d > 0.8 && fx() < 0.3 ? 'rgba(120,100,70,0.35)' : 'rgba(30,24,18,0.3)';
+        g.fillRect(Math.round(w + dx), Math.round(r + dy), 1, 1);
       }
-    });
+      this.scorches.set(key, c);
+    }
+    this.terrain.stamp(Math.round(sx), Math.round(sy), (ctx, x, y) => ctx.drawImage(c, Math.round(x) - w, Math.round(y) - r), w + 1);
   }
 
   // Blasts topple nearby trees, falling away from the explosion.
@@ -3216,8 +3254,8 @@ export class Game {
   }
 
   // Damaged buildings smoke, badly damaged ones burn; health shows on anything hurt.
-  drawDamage(vx: number, vy: number) {
-    const ctx = this.ctx;
+  drawDamage(vx: number, vy: number) { // (through a batch of its own: in a big battle thousands are hurt at once)
+    const ctx = (this.barBatch ??= new SpriteBatch()); ctx.begin(this.FW, this.FH);
     for (const b of this.blds) {
       if (b.max <= 0 || b.dying >= 0) continue;
       const f = b.hp / b.max, [sx, sy] = toScreen((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL), x = Math.round(sx - vx), y = Math.round(sy - vy);
@@ -3232,6 +3270,7 @@ export class Game {
       if (x < -20 || x > this.FW + 20 || y < -20 || y > this.FH + 20) continue;
       bar(ctx, x - r + 1, y - (u.def.vehicle ? r + 10 : 15), r * 2 - 1, u.hp / u.def.hp);
     }
+    this.ctx.drawImage(ctx.end(0), 0, 0);
   }
 
   // ---- fog of war ----
