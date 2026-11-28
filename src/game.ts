@@ -414,6 +414,11 @@ type Look = { body: Sprite[]; turret?: Sprite[]; def: ModelDef; frames?: Sprite[
 // The picture for a moment of a loop counted in radians (a unit's bob, an animal's step): one frame per share of a full turn
 const frameAt = (frames: Sprite[][], phase: number) => frames[Math.floor((phase * frames.length) / (Math.PI * 2)) % frames.length];
 
+// Each unit's symbol at the furthest zoom, as rectangles (x, y, w, h, ...) about its middle: soldiers a dot, scouts a small
+// diamond, tanks and quads a diamond, the Colossus a huge one, artillery a triangle, aircraft an arrow, workers a square
+const ICON_SHAPES = { dot: [-1, -1, 2, 2], square: [-2, -2, 4, 4], smallDiamond: [-1, -2, 2, 4, -2, -1, 4, 2], diamond: [-1, -3, 2, 6, -2, -2, 4, 4, -3, -1, 6, 2], huge: [-2, -6, 4, 12, -4, -4, 8, 8, -6, -2, 12, 4], triangle: [-1, -3, 2, 2, -2, -1, 4, 2, -3, 1, 6, 2], arrow: [-1, -3, 2, 2, -3, -1, 6, 2, -3, 1, 2, 2, 1, 1, 2, 2] };
+const ICONS: Record<string, number[]> = { rifle: ICON_SHAPES.dot, rocket: ICON_SHAPES.dot, grenadier: ICON_SHAPES.dot, scout: ICON_SHAPES.smallDiamond, tank: ICON_SHAPES.diamond, quad: ICON_SHAPES.diamond, colossus: ICON_SHAPES.huge, bomber: ICON_SHAPES.arrow, artillery: ICON_SHAPES.triangle, harvester: ICON_SHAPES.square, builder: ICON_SHAPES.square, gunship: ICON_SHAPES.arrow };
+
 // A small picture written pixel by pixel: px(w) clears it to w by w and hands back its pixels (one number each, as
 // rgba32 makes them), done() puts them on the picture to draw
 function pixelLayer() {
@@ -5256,21 +5261,13 @@ export class Game {
       ctx.fillStyle = cols[b.team]; ctx.fillRect(sx - r, sy - r, r * 2, 1); ctx.fillRect(sx - r, sy + r, r * 2 + 1, 1); ctx.fillRect(sx - r, sy - r, 1, r * 2); ctx.fillRect(sx + r, sy - r, 1, r * 2);
       if (DEFENCE[b.type]) ctx.fillRect(sx - 1, sy - 1, 3, 3);
     }
-    const SHAPE: Record<string, string> = { rifle: 'dot', rocket: 'dot', grenadier: 'dot', scout: 'smallDiamond', tank: 'diamond', quad: 'diamond', colossus: 'huge', bomber: 'arrow', artillery: 'triangle', harvester: 'square', builder: 'square', gunship: 'arrow' };
     for (const u of this.units) {
       if (u.team === 2) continue;
       const [sx, sy] = at(...this.scr(u));
       if (sx < -6 || sy < -6 || sx > this.FW + 6 || sy > this.FH + 6 || !this.spot(u)) continue; // (off screen first: it's the cheaper question)
-      const c = u.selected ? '#ffffff' : cols[u.team], shape = SHAPE[u.type] ?? 'dot';
-      const fill = (pts: number[][]) => { ctx.fillStyle = C.ink; for (const [x, y, w, h] of pts) ctx.fillRect(sx + x - 1, sy + y - 1, w + 2, h + 2); ctx.fillStyle = c; for (const [x, y, w, h] of pts) ctx.fillRect(sx + x, sy + y, w, h); };
-      if (shape === 'dot') fill([[-1, -1, 2, 2]]);
-      else if (shape === 'square') fill([[-2, -2, 4, 4]]);
-      else if (shape === 'smallDiamond') fill([[-1, -2, 2, 4], [-2, -1, 4, 2]]);
-      else if (shape === 'diamond') fill([[-1, -3, 2, 6], [-2, -2, 4, 4], [-3, -1, 6, 2]]);
-      else if (shape === 'bigDiamond') fill([[-1, -4, 2, 8], [-2, -3, 4, 6], [-3, -2, 6, 4], [-4, -1, 8, 2]]);
-      else if (shape === 'huge') fill([[-2, -6, 4, 12], [-4, -4, 8, 8], [-6, -2, 12, 4]]);
-      else if (shape === 'triangle') fill([[-1, -3, 2, 2], [-2, -1, 4, 2], [-3, 1, 6, 2]]);
-      else if (shape === 'arrow') fill([[-1, -3, 2, 2], [-3, -1, 6, 2], [-3, 1, 2, 2], [1, 1, 2, 2]]);
+      const pts = ICONS[u.type] ?? ICONS.rifle; // the symbol's rectangles, a dark edge round them first
+      ctx.fillStyle = C.ink; for (let k = 0; k < pts.length; k += 4) ctx.fillRect(sx + pts[k] - 1, sy + pts[k + 1] - 1, pts[k + 2] + 2, pts[k + 3] + 2);
+      ctx.fillStyle = u.selected ? '#ffffff' : cols[u.team]; for (let k = 0; k < pts.length; k += 4) ctx.fillRect(sx + pts[k], sy + pts[k + 1], pts[k + 2], pts[k + 3]);
       if (u.type === 'rocket' || u.type === 'quad') { ctx.fillStyle = C.ink; ctx.fillRect(sx, sy, 1, 1); } // anti-armour / anti-air: a dark pip
       if (u.type === 'harvester' || u.type === 'builder') { ctx.fillStyle = C.gold; ctx.fillRect(sx - 1, sy - 1, 2, 2); }
     }

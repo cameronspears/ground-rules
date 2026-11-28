@@ -114,7 +114,7 @@ export class SpriteBatch implements Paint {
   // empties the sheets: every picture is copied again when next drawn
   private reset() {
     this.gen++; this.shelves = []; this.nextY = []; this.full = false;
-    if (!this.tex) this.grow(2);
+    if (!this.tex) this.grow(1); // (one sheet to start: more as pictures arrive)
     else for (let l = 0; l < this.layers; l++) this.nextY[l] = 0;
     // one white pixel, for solid rectangles (kept at the top left of the first sheet)
     const c = document.createElement('canvas'); c.width = c.height = 1; const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, 1, 1);
@@ -179,17 +179,16 @@ export class SpriteBatch implements Paint {
     this.w = w; this.h = h; this.ns = 0; this.ni = 0; this.globalAlpha = 1;
   }
 
-  // the list to add to, grown as needed; returns where the next picture's numbers go
-  private slotIn(shadow: boolean) {
-    let a = shadow ? this.shadows : this.items, n = shadow ? this.ns : this.ni;
-    if ((n + 1) * F > a.length) { const b = new Float32Array(a.length * 2); b.set(a); a = b; if (shadow) this.shadows = b; else this.items = b; }
-    if (shadow) this.ns++; else this.ni++;
-    return [a, n * F] as const;
+  // where the next picture's numbers go in its list (shadows or everything else), the list grown as needed
+  private next(shadow: boolean) {
+    const n = shadow ? this.ns++ : this.ni++, a = shadow ? this.shadows : this.items;
+    if ((n + 1) * F > a.length) { const b = new Float32Array(a.length * 2); b.set(a); if (shadow) this.shadows = b; else this.items = b; }
+    return n * F;
   }
 
   // a picture at whole pixel (x, y), its top left; t > 0 blends towards picture b (the next light of the day)
-  private put(shadow: boolean, s: Slot, x: number, y: number, b: Slot | null, t: number, white = false) {
-    const [a, o] = this.slotIn(shadow), al = this.globalAlpha;
+  private put(s: Slot, x: number, y: number, b: Slot | null, t: number, white = false) {
+    const o = this.next(false), a = this.items, al = this.globalAlpha;
     a[o] = x; a[o + 1] = y; a[o + 2] = s.w; a[o + 3] = s.h;
     a[o + 4] = 1; a[o + 5] = 0; a[o + 6] = 0; a[o + 7] = 1;
     a[o + 8] = x; a[o + 9] = y; a[o + 10] = 0; a[o + 11] = 0;
@@ -199,38 +198,40 @@ export class SpriteBatch implements Paint {
   }
 
   drawImage(img: Img, x: number, y: number) {
-    const s = this.place(img); if (s) this.put(false, s, Math.round(x), Math.round(y), null, 0);
+    const s = this.place(img); if (s) this.put(s, Math.round(x), Math.round(y), null, 0);
   }
   // a picture in the light of the hour: imgs[a] blended towards imgs[b] by t, in 32 steps like the canvas did
   lit(imgs: Img[], a: number, b: number, t: number, x: number, y: number) {
     const lv = Math.round(t * 32);
     if (lv <= 0 || lv >= 32) { this.drawImage(imgs[lv <= 0 ? a : b], x, y); return; }
     const A = this.place(imgs[a]), B = this.place(imgs[b]);
-    if (A && B) this.put(false, A, Math.round(x), Math.round(y), B, lv / 32);
+    if (A && B) this.put(A, Math.round(x), Math.round(y), B, lv / 32);
   }
   // a picture as a white silhouette (hit by a blast)
   whiteOf(img: Img, x: number, y: number) {
-    const s = this.place(img); if (s) this.put(false, s, Math.round(x), Math.round(y), null, 0, true);
+    const s = this.place(img); if (s) this.put(s, Math.round(x), Math.round(y), null, 0, true);
   }
+  private style: unknown = null; private styleRGBA: [number, number, number, number] = [0, 0, 0, 0]; // (the last colour asked for: most come in runs)
   fillRect(x: number, y: number, w: number, h: number) {
     if (w <= 0 || h <= 0) return;
-    const [r, g, b, al] = this.rgba(this.fillStyle as string), k = this.globalAlpha, [a, o] = this.slotIn(false), s = this.white;
+    if (this.fillStyle !== this.style) { this.style = this.fillStyle; this.styleRGBA = this.rgba(this.fillStyle as string); }
+    const c = this.styleRGBA, k = this.globalAlpha, o = this.next(false), a = this.items;
     a[o] = x; a[o + 1] = y; a[o + 2] = w; a[o + 3] = h;
-    a.fill(0, o + 4, o + 20); a[o + 15] = -1; a[o + 12] = s.layer;
-    a[o + 20] = r * k; a[o + 21] = g * k; a[o + 22] = b * k; a[o + 23] = al * k;
+    a.fill(0, o + 4, o + 20); a[o + 15] = -1; a[o + 12] = this.white.layer;
+    a[o + 20] = c[0] * k; a[o + 21] = c[1] * k; a[o + 22] = c[2] * k; a[o + 23] = c[3] * k;
   }
   // a shadow picture, re-aimed by m (screen pixels per baked pixel) about its anchor (ax, ay), standing at (x, y)
   shadow(img: Img, ax: number, ay: number, m: number[], x: number, y: number) {
     const s = this.place(img); if (!s) return;
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; // the box it covers once turned, as the canvas version cut it
-    for (const [px, py] of [[-ax, -ay], [s.w - ax, -ay], [-ax, s.h - ay], [s.w - ax, s.h - ay]]) {
-      const qx = m[0] * px + m[2] * py, qy = m[1] * px + m[3] * py; x0 = Math.min(x0, qx); y0 = Math.min(y0, qy); x1 = Math.max(x1, qx); y1 = Math.max(y1, qy);
-    }
-    x0 = Math.floor(x0); y0 = Math.floor(y0);
-    const X = Math.round(x + x0), Y = Math.round(y + y0), det = m[0] * m[3] - m[2] * m[1];
-    const [a, o] = this.slotIn(true);
+    // the box it covers once turned, as the canvas version cut it: the turned corners' extremes
+    const m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3], l = -ax, r = s.w - ax, t = -ay, b = s.h - ay;
+    const xa = m0 * l, xb = m0 * r, xc = m2 * t, xd = m2 * b, ya = m1 * l, yb = m1 * r, yc = m3 * t, yd = m3 * b;
+    const x0 = Math.floor(Math.min(xa, xb) + Math.min(xc, xd)), x1 = Math.max(xa, xb) + Math.max(xc, xd);
+    const y0 = Math.floor(Math.min(ya, yb) + Math.min(yc, yd)), y1 = Math.max(ya, yb) + Math.max(yc, yd);
+    const X = Math.round(x + x0), Y = Math.round(y + y0), det = m0 * m3 - m2 * m1;
+    const o = this.next(true), a = this.shadows;
     a[o] = X; a[o + 1] = Y; a[o + 2] = Math.max(1, Math.ceil(x1) - x0); a[o + 3] = Math.max(1, Math.ceil(y1) - y0);
-    a[o + 4] = m[3] / det; a[o + 5] = -m[1] / det; a[o + 6] = -m[2] / det; a[o + 7] = m[0] / det;
+    a[o + 4] = m3 / det; a[o + 5] = -m1 / det; a[o + 6] = -m2 / det; a[o + 7] = m0 / det;
     a[o + 8] = X - x0; a[o + 9] = Y - y0; a[o + 10] = ax; a[o + 11] = ay;
     a[o + 12] = s.layer; a[o + 13] = s.x; a[o + 14] = s.y; a[o + 15] = 0;
     a[o + 16] = 0; a[o + 17] = 0; a[o + 18] = 0; a[o + 19] = s.w * 4096 + s.h;
