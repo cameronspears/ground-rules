@@ -3134,15 +3134,18 @@ export class Game {
   sees(x: number, y: number) { const t = this.terrain, cx = t.cellOf(x), cy = t.cellOf(y); return t.inside(cx, cy) && this.vis[t.idx(cx, cy)] === 2; }
   bldSight(b: Bld) { return b.rise < 1 ? Math.min(2, this.sightOf(b.type)) : this.sightOf(b.type, b.garrison); } // a site under construction sees only its own ground: a radar sees nothing until it stands
   sightOf(type: string, garrison = 0) { const s = type === 'bunker' ? (garrison ? 6 : 0) : SIGHT[type] ?? 5; return Math.min(24, Math.round(s * SIGHT_SCALE)); } // a little wider than the table, for everyone; nothing sees past 24
+  fogAt = new Uint32Array(N * N); fogWide = new Uint8Array(N * N); fogMark = 0;
   updateFog() {
     const v = this.vis, t = this.terrain, lit = this.lit, inside = insideMask();
     if (this.litOf === v) for (const i of lit) v[i] = 1; // what was in sight is now only seen before (just the squares lit last time: going over the whole map four times a second was a tenth of a match)
     else for (let i = 0; i < v.length; i++) if (v[i] === 2) v[i] = 1;
     lit.length = 0; this.litOf = v;
     let explored = false; // new ground uncovered? only then do the fog pictures need redrawing
-    const done = new Set<number>(); // (a crowd standing on one square with the same sight lights the same circle: once is enough)
+    // a crowd standing on one square lights the same circles: each square's widest so far this time (with this look's number) is enough
+    const mark = ++this.fogMark, at = this.fogAt, wide = this.fogWide;
     const reveal = (x: number, y: number, r: number) => {
       const cx = t.cellOf(x), cy = t.cellOf(y);
+      if (cx >= 0 && cy >= 0 && cx < N && cy < N) { const c = cy * N + cx; if (at[c] === mark && wide[c] >= r) return; at[c] = mark; wide[c] = r; }
       const disc = (DISCS[r] ??= discOf(r));
       for (let k = 0; k < disc.length; k += 2) {
         const x = cx + disc[k], y = cy + disc[k + 1];
