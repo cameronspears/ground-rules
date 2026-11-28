@@ -1681,6 +1681,9 @@ export class Terrain {
     const was = this.type[this.idx(cx, cy)];
     if (was !== T.SCRAP && was !== T.GRASS && was !== T.DIRT) return; // salvage picked off a road or field leaves it as it was
     this.type[this.idx(cx, cy)] = T.DIRT; // (scrap to dirt: no change to where units can go, so nothing to tell route-finding)
+    this.scrapGone(cx, cy);
+  }
+  scrapGone(cx: number, cy: number) { // the ground where scrap was, painted as bare soil (only ever drawn)
     const SOILS = ['#6e5a40', '#76624a', '#665238', '#5e4c34'];
     for (let gy = cy * CELL - 2; gy < (cy + 1) * CELL + 2; gy++) for (let gx = cx * CELL - 2; gx < (cx + 1) * CELL + 2; gx++) {
       const edge = gx < cx * CELL || gy < cy * CELL || gx >= (cx + 1) * CELL || gy >= (cy + 1) * CELL;

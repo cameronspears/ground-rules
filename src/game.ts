@@ -636,7 +636,7 @@ export class Game {
   workerFirst: number[] = []; loadFirst = 0; // when each paint worker first answered; how many chunks the title waited for
   puffs: { x: number; y: number; vx: number; vy: number; t: number; life: number; c: string; s: number; g?: number }[] = [];
   shakeAt = 0;
-  bodies: { x: number; y: number; s: Sprite; t: number }[] = []; // fallen soldiers (map screen point), lying a while before they fade
+  bodies: { x: number; y: number; s: Sprite; t: number; k?: string; h?: number }[] = []; // fallen soldiers (map screen point), lying a while before they fade (k, h: whose look and which way he faced, to draw him again)
   clouds = makeClouds();
   dotLayer = pixelLayer();
   batch: SpriteBatch | null = null; iconBatch: SpriteBatch | null = null; fxBatch: SpriteBatch | null = null; barBatch: SpriteBatch | null = null; // (made at the first frame drawn: the simulator draws none)
@@ -809,7 +809,7 @@ export class Game {
     }
     this.fallen.push({ cx: b.cx, cy: b.cy, w: b.w, h: b.h, cells });
     for (const [i, ty] of cells) this.reshaped.set(i, ty);
-    this.repaintSquares(cells.map(([i]) => i), () => this.timbers(b));
+    this.repaintSquares(cells.map(([i]) => i), [{ cx: b.cx, cy: b.cy, w: b.w, h: b.h }]);
     this.landT = 0;
     this.warn('A bridge has fallen into the river!', this.posOf(b));
   }
@@ -832,14 +832,14 @@ export class Game {
     if (this.sees(...this.posOf(b))) this.bark = { who: 'Builder', line: 'The bridge is back up.', t: 3 };
   }
   // repaint a few squares (and their banks) as they are now, in the background
-  repaintSquares(cells: number[], after?: () => void) {
+  repaintSquares(cells: number[], timbers: { cx: number; cy: number; w: number; h: number }[] = []) { // timbers: broken bridges to put back their stumps on, once painted
     const t = this.terrain, mask = new Set<number>();
     for (const i of cells) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const x = (i % N) + dx, y = Math.floor(i / N) + dy; if (t.inside(x, y)) mask.add(t.idx(x, y)); }
     const changed = [...this.reshaped], chunks = t.chunksOver((i) => mask.has(i)), ver = ++this.repaintVer;
     for (const i of chunks) this.chunkVer[i] = ver; // only the newest repaint of a piece counts (an older one may arrive later)
     try {
       const worker = new Worker(new URL('./paint.worker.ts', import.meta.url), { type: 'module', name: PAINTER() });
-      worker.onmessage = (e) => { if (this.chunkVer[e.data.i] === ver) t.putLayer(e.data.i, e.data.d); if (e.data.i === chunks[chunks.length - 1]) { worker.terminate(); after?.(); } }; // baked in, like a drained lake
+      worker.onmessage = (e) => { if (this.chunkVer[e.data.i] === ver) t.putLayer(e.data.i, e.data.d); if (e.data.i === chunks[chunks.length - 1]) { worker.terminate(); for (const f of timbers) this.timbers(f); } }; // baked in, like a drained lake
       worker.postMessage({ seed: t.seed, players: t.players, chunks, mode: 'patch', drained: [...t.drained], cells: changed, mask: [...mask] });
     } catch { /* no workers: it still happens, just isn't drawn */ }
   }
@@ -1055,7 +1055,7 @@ export class Game {
     t.trees.forEach(([x, y], i) => { if (present[i] || t.type[t.idx(t.cellOf(x), t.cellOf(y))] === T.WATER) return; const s2 = this.treeLooks[this.treeLook(i, x, y)].fall[i % 4][2], st = this.stumpLook, [sx, sy] = toScreen(x, y); t.stamp(Math.round(sx), Math.round(sy), (ctx, px, py) => { ctx.drawImage(s2.img, Math.round(px - s2.ax), Math.round(py - s2.ay)); ctx.drawImage(st.img, Math.round(px - st.ax), Math.round(py - st.ay)); }); });
     this.paintFlood(this.dams.filter((d) => d.burst).flatMap((d) => d.zone.filter((i) => t.type[i] === T.WATER && this.ground0[0][i] !== T.WATER)));
     for (const o of t.oil) if (o.found) t.oilPool(o.cx, o.cy, o.big);
-    if (this.reshaped.size) this.repaintSquares([...this.reshaped.keys()], () => { for (const f of this.fallen) this.timbers(f); });
+    if (this.reshaped.size) this.repaintSquares([...this.reshaped.keys()], this.fallen);
     if (t.drained.size) { const was = this.ground0[0]; this.paintLayer('drain', t.chunksOver((i) => t.type[i] !== was[i])); }
     this.landT = 0; this.nextAuto = this.stats.time + AUTOSAVE; this.state = 'play'; this.ticking = null; this.shownAt = 0;
     this.banner = { title: 'GAME LOADED', sub: `MINUTE ${Math.floor(this.stats.time / 60)}`, t: 3, c: C.cream };
@@ -1177,7 +1177,7 @@ export class Game {
           else this.markers.push({ x: gx, y: gy, t: 0 });
         } else if (this.selBld && !this.selected().length) { // a selected building: set where its new units gather
           const [gx, gy] = this.groundAt(M.x + this.vx, M.y + this.vy);
-          this.selBld.rally = [gx, gy]; this.markers.push({ x: gx, y: gy, t: 0 }); audio.click();
+          this.setRally(this.selBld, gx, gy); this.markers.push({ x: gx, y: gy, t: 0 }); audio.click();
         } else if (this.intent(M.x + this.vx, M.y + this.vy).kind === 'move') { M.rdown = true; M.rsx = M.x + this.vx; M.rsy = M.y + this.vy; } // a move waits for the release: it may be a drag
         else this.command(M.x + this.vx, M.y + this.vy);
       }
@@ -1235,6 +1235,7 @@ export class Game {
     addEventListener('gesturestart', (e) => e.preventDefault()); // Safari's own pinch-to-zoom
   }
 
+  setRally(b: Bld, gx: number, gy: number) { b.rally = [gx, gy]; }
   menu(id: string) {
     audio.start(); if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
     if (id === 'learn') { this.level = 'easy'; this.rules = 'standard'; this.lesson = { step: 0, t: this.time }; this.menu('deploy'); return; } // a guided first game against an easy enemy that waits
@@ -1836,11 +1837,8 @@ export class Game {
       this.puffs.push({ x: gx + (fx() - 0.5) * (steam ? 8 : 3), y: gy - vent[2], vx: 2 + fx() * 2, vy: -5 - fx() * 3, t: 0, life: 2 + fx(), c: steam ? (fx() < 0.5 ? '#e8e6e0' : '#c8c6c0') : '#5a5650', s: steam ? 2 : 1 + (fx() < 0.5 ? 1 : 0) });
       }
     }
-    for (const p of this.puffs) { p.t += dt; if (p.g) p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
-    this.puffs = this.puffs.filter((p) => p.t < p.life);
+    this.agePuffs(dt);
     this.bark.t -= dt;
-    this.shakeAt = Math.max(0, this.shakeAt - dt * 1.5);
-    for (const b of this.bodies) b.t += dt; if (this.bodies.length && this.bodies[0].t > BODY_T) this.bodies = this.bodies.filter((b) => b.t < BODY_T);
     if (dt > 0) for (const u of this.units) { // a vehicle's hull rocks on its springs as it pulls away and brakes: back as it sets off, forward as it stops (looks only)
       if (!u.def.vehicle || u.def.air) continue;
       if (u.lx !== u.lx) { u.lx = u.x; u.ly = u.y; }
@@ -1877,6 +1875,29 @@ export class Game {
     this.pings = this.pings.filter((p) => p.t < 8); // eight quiet seconds and it's over
     this.markers = this.markers.filter((m) => m.t < 0.6);
     this.checkPlaces();
+  }
+  // Decoration's own clock, a step at a time: smoke, sparks and fallen soldiers fade, tracers, flares, blasts and fires burn out
+  // (fires smoking as they go). Nothing in the rules reads any of it: with the rules on their own thread (see split.ts) the
+  // screen's side runs these itself, for what the rules' thread sends over.
+  agePuffs(dt: number) {
+    for (const p of this.puffs) { p.t += dt; if (p.g) p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
+    this.puffs = this.puffs.filter((p) => p.t < p.life);
+    this.shakeAt = Math.max(0, this.shakeAt - dt * 1.5);
+    for (const b of this.bodies) b.t += dt; if (this.bodies.length && this.bodies[0].t > BODY_T) this.bodies = this.bodies.filter((b) => b.t < BODY_T);
+  }
+  ageShots(dt: number) {
+    for (const tr of this.tracers) tr.t += dt;
+    this.tracers = this.tracers.filter((x) => x.t < (x.arrow ? ARROW_T + 0.02 : 0.09));
+    for (const f of this.flares) f.t += dt; this.flares = this.flares.filter((f) => f.t < f.life);
+    for (const b of this.blasts) b.t += dt;
+    this.blasts = this.blasts.filter((x) => x.t < 0.55);
+    // fires on wrecks and ruins: smoke and the odd flame
+    for (const f of this.fires) {
+      f.t -= dt;
+      if (fx() < dt * 8) this.puffs.push({ x: f.x + (fx() - 0.5) * f.s, y: f.y - 2, vx: 1 + fx() * 2, vy: -6 - fx() * 4, t: 0, life: 1.6 + fx(), c: fx() < 0.6 ? '#2a2826' : '#4a4642', s: 2 });
+      if (fx() < dt * 10) this.puffs.push({ x: f.x + (fx() - 0.5) * f.s * 0.6, y: f.y - 1, vx: 0, vy: -8, t: 0, life: 0.3, c: fx() < 0.5 ? '#ffb040' : '#e05a20', s: 1 });
+    }
+    this.fires = this.fires.filter((f) => f.t > 0);
   }
   // the simulator's check (with the route-finder's): the grid's flat copy was kept up to date with every unit's place
   checkPlaces() { if ((globalThis as { pathVerify?: boolean }).pathVerify) for (const u of this.units) { const k = u.id < this.slot.length ? this.slot[u.id] : -1; if (k >= 0 && this.gid[k] === u.id && (this.gx[k] !== u.x || this.gy[k] !== u.y)) throw new Error(`stale grid place: unit ${u.id}`); } }
@@ -2744,18 +2765,7 @@ export class Game {
     for (const sh of this.shells) sh.t += dt;
     for (const sh of this.shells.filter((x) => x.t >= x.life)) this.explode(sh.gx, sh.gy, sh.w, sh.team, sh.src, sh.alt, sh.arrow);
     this.shells = this.shells.filter((x) => x.t < x.life);
-    for (const tr of this.tracers) tr.t += dt;
-    this.tracers = this.tracers.filter((x) => x.t < (x.arrow ? ARROW_T + 0.02 : 0.09));
-    for (const f of this.flares) f.t += dt; this.flares = this.flares.filter((f) => f.t < f.life);
-    for (const b of this.blasts) b.t += dt;
-    this.blasts = this.blasts.filter((x) => x.t < 0.55);
-    // fires on wrecks and ruins: smoke and the odd flame
-    for (const f of this.fires) {
-      f.t -= dt;
-      if (fx() < dt * 8) this.puffs.push({ x: f.x + (fx() - 0.5) * f.s, y: f.y - 2, vx: 1 + fx() * 2, vy: -6 - fx() * 4, t: 0, life: 1.6 + fx(), c: fx() < 0.6 ? '#2a2826' : '#4a4642', s: 2 });
-      if (fx() < dt * 10) this.puffs.push({ x: f.x + (fx() - 0.5) * f.s * 0.6, y: f.y - 1, vx: 0, vy: -8, t: 0, life: 0.3, c: fx() < 0.5 ? '#ffb040' : '#e05a20', s: 1 });
-    }
-    this.fires = this.fires.filter((f) => f.t > 0);
+    this.ageShots(dt);
     // a captured repair yard patches up its side's units parked close by
     for (const b of this.blds) {
       if (b.type !== 'repairYard' || b.rise < 1 || b.dying >= 0 || b.team === 2) continue;
@@ -3006,7 +3016,7 @@ export class Game {
     const [sx, sy] = this.scr(u);
     if (!u.def.vehicle) { // he falls where he stood, in a puff of dust, and lies there a while
       for (let i = 0; i < 3; i++) this.puffs.push({ x: sx, y: sy - 2, vx: (fx() - 0.5) * 10, vy: -4 - fx() * 4, t: 0, life: 0.8, c: '#8a8070', s: 1 });
-      if (!u.ride) { this.bodies.push({ x: sx, y: sy, s: this.fallenOf(facing(this.looks[u.type + u.team].body, u.heading + YAW)), t: 0 }); if (this.bodies.length > 200) this.bodies.shift(); }
+      if (!u.ride) { this.bodies.push({ x: sx, y: sy, s: this.fallenOf(facing(this.looks[u.type + u.team].body, u.heading + YAW)), t: 0, k: u.type + u.team, h: u.heading }); if (this.bodies.length > 200) this.bodies.shift(); }
       return;
     }
     this.blasts.push({ x: sx, y: sy - 4, t: 0, size: 14 });
@@ -3014,14 +3024,18 @@ export class Game {
     audio.explosion(u.x, u.y, 2.2);
     this.quake(Math.min(1, u.def.radius / 22 + 0.15), sx, sy);
     for (let i = 0; i < 14; i++) this.puffs.push({ x: sx, y: sy - 4, vx: (fx() - 0.5) * 70, vy: -30 - fx() * 40, t: 0, life: 0.8 + fx() * 0.5, c: ['#3a3a3e', '#5a5e64', '#2a2a2a', '#7a5a3a'][i % 4], s: 1, g: 90 });
-    // the burnt-out hull stays behind, pressed into the ground
-    const look = this.looks[u.type + u.team], spr = facing(look.body, u.heading + YAW);
+    this.wreck(u.type + u.team, u.heading, sx, sy);
+    this.fires.push({ x: sx, y: sy - 4, t: 9, s: 8 });
+  }
+
+  // the burnt-out hull stays behind, pressed into the ground (key: the unit's look; only ever drawn)
+  wreck(key: string, heading: number, sx: number, sy: number) {
+    const look = this.looks[key], spr = facing(look.body, heading + YAW);
     const c = document.createElement('canvas'); c.width = spr.img.width; c.height = spr.img.height;
     const cx2 = c.getContext('2d')!; cx2.drawImage(spr.img, 0, 0);
     cx2.globalCompositeOperation = 'source-atop'; cx2.fillStyle = 'rgba(28,22,18,0.78)'; cx2.fillRect(0, 0, c.width, c.height);
     this.scorch(sx, sy, 9);
     this.terrain.stamp(Math.round(sx), Math.round(sy), (ctx, x, y) => ctx.drawImage(c, Math.round(x - spr.ax), Math.round(y - spr.ay)));
-    this.fires.push({ x: sx, y: sy - 4, t: 9, s: 8 });
   }
 
   // The building is gone: scorched rubble where it stood, and the ground is free again.
@@ -3176,13 +3190,7 @@ export class Game {
     for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
     if (this.terrain.type[this.terrain.idx(b.cx, b.cy)] === T.WATER) return; // under a flood: the rubble sinks out of sight
-    const DEB = ['#2a2622', '#3a3430', '#5a5048', '#6a6258', '#1a1816', '#7a5a3a'];
-    for (let gy = b.cy * CELL; gy < (b.cy + b.h) * CELL; gy++) for (let gx = b.cx * CELL; gx < (b.cx + b.w) * CELL; gx++) {
-      if (fx() < 0.25) continue;
-      const [sx, sy] = toScreen(gx, gy), lift = this.terrain.lift(gx, gy);
-      const c = DEB[(fx() * DEB.length) | 0];
-      this.terrain.stamp(Math.round(sx), Math.round(sy - lift), (ctx, x, y) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); });
-    }
+    this.rubble(b.cx, b.cy, b.w, b.h);
     for (let i = 0; i < b.w * b.h; i++) { const [sx, sy] = toScreen((b.cx + fx() * b.w) * CELL, (b.cy + fx() * b.h) * CELL); this.fires.push({ x: sx, y: sy, t: 10 + fx() * 8, s: 10 }); }
     const [sx, sy] = toScreen((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL);
     this.blasts.push({ x: sx, y: sy - 8, t: 0, size: 10 + b.w * 5 });
@@ -3190,6 +3198,15 @@ export class Game {
     this.quake(0.6, sx, sy);
   }
 
+  rubble(cx: number, cy: number, w: number, h: number) { // scorched rubble pressed into the ground (only ever drawn)
+    const DEB = ['#2a2622', '#3a3430', '#5a5048', '#6a6258', '#1a1816', '#7a5a3a'];
+    for (let gy = cy * CELL; gy < (cy + h) * CELL; gy++) for (let gx = cx * CELL; gx < (cx + w) * CELL; gx++) {
+      if (fx() < 0.25) continue;
+      const [sx, sy] = toScreen(gx, gy), lift = this.terrain.lift(gx, gy);
+      const c = DEB[(fx() * DEB.length) | 0];
+      this.terrain.stamp(Math.round(sx), Math.round(sy - lift), (ctx, x, y) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); });
+    }
+  }
   // A soldier's sprite tipped over onto the ground and darkened: how he lies where he fell (made once per facing).
   lying = new WeakMap<Sprite, Sprite>();
   fallenOf(s: Sprite) {
@@ -3307,6 +3324,11 @@ export class Game {
     for (const b of this.blds) if (this.friendly(b.team) && b.dying < 0) { const r = this.bldSight(b); if (r) reveal((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, Math.round(r)); }
     if (this.R.see) { if (v.includes(0)) explored = true; v.fill(2); this.litOf = null; Object.assign(this.seen, { x0: 0, y0: 0, x1: N - 1, y1: N - 1 }); } // (SANDBOX: no fog)
     for (const b of this.blds) if (!b.seen) for (let y = b.cy; y < b.cy + b.h && !b.seen; y++) for (let x = b.cx; x < b.cx + b.w; x++) if (v[t.idx(x, y)] === 2) { b.seen = true; break; }
+    this.fogPictures(explored);
+  }
+  // what the fog's look needs after a fresh look round (explored: new ground uncovered). Only ever drawn.
+  fogPictures(explored: boolean) {
+    const t = this.terrain;
     if (explored) { // an enemy's border shows once you've seen the ground it runs over: redraw the cached borders if more of one is now seen
       let n = 0; for (const [team, seg] of this.territory.lines) if (!this.friendly(team)) for (let k = 0; k < seg.length; k += 6) if (this.vis[t.idx(t.cellOf((seg[k] + seg[k + 2]) / 2), t.cellOf((seg[k + 1] + seg[k + 3]) / 2))]) n++;
       if (n !== this.borderSeen) { this.borderSeen = n; this.borderVer++; }
@@ -4324,12 +4346,13 @@ export class Game {
       if (!this.fits('fieldCommand', cx, cy)) continue;
       this.addBld('fieldCommand', u.team, cx, cy, 3, 3, DEF.fieldCommand.name);
       const b = this.blds[this.blds.length - 1]; b.rise = 0; b.camp = 'pitching'; b.hp = Math.max(1, b.max * (u.hp / u.def.hp));
-      if (u.selected && u.team === 0) { this.select([], false); this.selBld = b; }
+      if (u.selected && u.team === 0) this.handOver(b);
       this.drop(u);
       return true;
     }
     return false;
   }
+  handOver(to: Unit | Bld) { if (this.isUnit(to)) { this.selBld = null; this.select([to], false); } else { this.select([], false); this.selBld = to; } } // what you had selected became this (a camp packed up or pitched)
   campStep(b: Bld, dt: number) {
     if (b.camp === 'pitching') { b.rise = Math.min(1, b.rise + dt / PACK_T); if (b.rise >= 1) { b.camp = undefined; this.landT = 0; if (b.team === 0) this.bark = { who: 'Council Camp', line: 'The camp stands.', t: 2.5, pri: 1 }; } return; }
     b.rise = Math.max(0, b.rise - dt / PACK_T);
@@ -4338,7 +4361,7 @@ export class Game {
     this.dropBld(b);
     for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1); // (remembered routes through it are out of date)
-    if (this.selBld === b) { this.selBld = null; this.select([u], false); }
+    if (this.selBld === b) this.handOver(u);
     if (b.team === 0) this.bark = { who: 'Council Camp', line: 'The camp is packed. Lead us.', t: 2.5, pri: 1 };
   }
   // Builders at a site spend credits and raise the building; up to three can work together.
@@ -4695,7 +4718,7 @@ export class Game {
   updateLand() {
     const t = this.terrain, land = this.territory, before = this.state === 'play' ? land.owner.slice() : null;
     land.compute(t, this.sides.filter((s) => !this.out.has(s)), this.blds.filter((b) => b.rise >= 1), (team) => t.bases[this.baseOf(team)], (b) => (b.type === 'fieldCommand' ? 14 : CAPTURE[b.type] && !CAPTURE[b.type].garrison ? SITE_REACH : 0)); // only finished buildings hold land (a site claimed it, and paid out, before a brick was laid). Field Commands are the big hearts; a held site is a small one, so taking prizes far out grows the empire
-    { let h = 0; for (const [team, seg] of land.lines) { h = (h * 31 + team) | 0; for (let k = 0; k < seg.length; k++) h = (h * 31 + Math.round(seg[k] * 8)) | 0; } if (h !== this.borderHash) { this.borderHash = h; this.borderVer++; } } // (the cached border tiles are redrawn only if the borders really moved)
+    this.bordersMoved();
     if (this.state === 'play') this.checkOccupation();
     if (before) { // ground you've just gained glows for a moment, with what it earns
       const won: number[] = []; for (let i = 0; i < before.length; i++) if (land.owner[i] === 0 && before[i] !== 0) won.push(i);
@@ -4718,6 +4741,7 @@ export class Game {
     for (const u of this.units) if (u.team !== 2 && u.hp > 0 && u.hp < u.def.hp && this.time - u.hitAt > 6 && (land.owner[t.idx(t.cellOf(u.x), t.cellOf(u.y))] === u.team || (this.nations(u.team) && land.owner[t.idx(t.cellOf(u.x), t.cellOf(u.y))] < 0))) u.hp = Math.min(u.def.hp, u.hp + u.def.hp * (land.owner[t.idx(t.cellOf(u.x), t.cellOf(u.y))] === u.team ? 0.02 : 0.005)); // (WILD WEST: the Nations live off the land: open country heals them too, at a quarter of home's pace)
     this.drawLandMini();
   }
+  bordersMoved() { let h = 0; for (const [team, seg] of this.territory.lines) { h = (h * 31 + team) | 0; for (let k = 0; k < seg.length; k++) h = (h * 31 + Math.round(seg[k] * 8)) | 0; } if (h !== this.borderHash) { this.borderHash = h; this.borderVer++; } } // (the cached border tiles are redrawn only if the borders really moved)
   drawLandMini() { // territory on the radar (only ever drawn)
     const t = this.terrain, land = this.territory;
     const M = MINI.s, lm = this.landMini;
