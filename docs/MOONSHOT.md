@@ -86,6 +86,28 @@ The flat-data unit core proposed after round two doesn't pay for itself on this 
 - **Rules on their own thread.** Drawing and rules stop taking turns: at 3,000 units that alone is 60 fps (drawing about 15 ms). Play stays identical: the rules thread runs the simulator's code unchanged. The work is in the plumbing: the screen reads about 120 kinds of game state, and the player's orders must go to the rules thread as messages applied between steps.
 - **Shared routes in a crush** (route repair or flow fields): a jostled unit rejoins its group's route instead of searching the field again. Most of a third of a big step. It changes how units move, slightly, so matches won't replay bit for bit; it would be checked over many simulated matches for the same results.
 
+## Fourth round: the rules on their own thread
+
+10. **The battle's rules run in a Web Worker** (`src/rules.worker.ts`, `src/split.ts`). The worker runs the real game exactly as the simulator does (`tools/headless-core.js`: no pictures, no painting), so play there is the simulator's play: pinned matches and the horde keep their fingerprints, `sim.mjs --check` passes. The page keeps a Game only to draw and to listen. After each step the worker sends what the screen reads: every unit's numbers in one typed array and who it points at in another, its route and waypoints when they change, each building and each other Game field when it changed, and only-drawn things as news (new smoke, blasts, shells, sounds, marks pressed into the ground, trees starting to fall, changed squares, the fog and borders when worked out again). Every player action goes across as a message applied between steps, and also runs on the page at once so the click answers straight away; the next step overwrites whatever the page's copy made of it. `?oneThread` in the address runs everything on one thread as before (so do the simulator and tools). `tools/split-probe.js` checks the page's copy against the worker's: identical after 8 minutes of AUTOPILOT, 4 of Standard against the Swarm, Wild West on both sides and BLITZ, through saving and loading, the camp's pack and pitch, and the tutorial's first nine steps.
+
+Measured 27 November 2026 at the furthest zoom, 1512x945 view (3024x1890 frame). The Mac was busy with other sessions' simulators the whole time (load average about 12), so absolute numbers are low; the two ways were measured back to back on the same battle:
+
+| 3,000 units fighting | One thread | Rules in the worker |
+|---|---|---|
+| Frames a second | 17 | 36 |
+| Rules steps a second (20 is full speed) | 14.4 (slowed: the frame couldn't fit a step) | 19.6 |
+| The page's share of a step | the whole step (about 20 ms) | about 4.5 ms to read it, once every three frames |
+| The worker's step, and packing it up | | 14-40 ms, 5 ms |
+
+At 10,000 units (the packed head-on crowd), the page keeps drawing at 9-19 frames a second while the worker works through steps of 750 ms falling to 100 ms (the route-finding backlog of ten thousand fresh orders, and the crush): the screen no longer waits for them, but the battle runs at 2-6 steps a second until the crowd thins (20 again by about 3,000). The page reads a 10,000-unit step in about 8-10 ms.
+
+Not reached: **60 frames a second at 3,000 measured.** On this loaded machine drawing alone took 30-40 ms a frame in both ways, so 36 is what it gives; the page's work beyond drawing is now about 1.5 ms a frame on average (reading a step every third frame; smoke, people and animals aged the frame after). With drawing at the 15 ms measured on a quieter run in round three, that comes to about 16.5 ms: right at 60, with some frames over. Measure again on a quiet machine with the pane shown (`tools/horde-bench.js`: `setup(3000)` then `fps()`, which also reports the worker's step rate and the page's reading time).
+
+What's left, biggest first:
+- **Drawing** is now nearly all of the page's frame. The levers are the ones from round two (fewer, bigger batches; less per unit at the furthest zoom).
+- **The worker's step at 10,000** is the route-finding backlog and the crush: shared routes for a crowd (round three's second lever).
+- **Packing a step** (5 ms at 3,000) could send units' numbers as 32-bit and skip unchanged ones; reading it on the page is already small.
+
 ## Not reached, and why
 
 - **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.

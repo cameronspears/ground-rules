@@ -16,6 +16,7 @@ When a change adds, removes or retunes a unit or building, update the lanes tabl
 - `src/combat.ts`: weapons, damage and building health.
 - `src/terrain.ts`: map generation and painting; `src/territory.ts`: road networks and borders.
 - `src/art.ts`: voxel models for every unit and building.
+- `src/split.ts` and `src/rules.worker.ts`: in the browser the battle's rules run in a Web Worker and the page only draws and listens (see the top of `split.ts`). A new Game field crosses on its own; one only the page uses goes in its `PAGE` list. `?oneThread` runs it all on the page; `tools/split-probe.js` checks the page's copy against the worker's.
 
 ## Checking a change
 
