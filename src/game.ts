@@ -18,6 +18,7 @@ import { findPath, roadRoute, pathStats, clear as clearLine } from './path';
 import { Territory } from './territory';
 import { audio, pick, useSide, type Pri } from './audio';
 import { text, textWidth } from './font';
+import { SpriteBatch, type Paint } from './sprites';
 import { setWords, ownWords } from './west/words';
 import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
@@ -413,6 +414,46 @@ type Look = { body: Sprite[]; turret?: Sprite[]; def: ModelDef; frames?: Sprite[
 // The picture for a moment of a loop counted in radians (a unit's bob, an animal's step): one frame per share of a full turn
 const frameAt = (frames: Sprite[][], phase: number) => frames[Math.floor((phase * frames.length) / (Math.PI * 2)) % frames.length];
 
+// A small picture written pixel by pixel: px(w) clears it to w by w and hands back its pixels (one number each, as
+// rgba32 makes them), done() puts them on the picture to draw
+function pixelLayer() {
+  const c = document.createElement('canvas'); let img: ImageData | null = null, px = new Uint32Array(0);
+  return {
+    px(w: number) { if (c.width !== w) { c.width = c.height = w; img = null; } if (!img) { img = c.getContext('2d')!.createImageData(w, w); px = new Uint32Array(img.data.buffer); } px.fill(0); return px; },
+    done() { c.getContext('2d')!.putImageData(img!, 0, 0); return c; },
+  };
+}
+const RGBA32 = new Map<string, number>();
+function rgba32(hex: string) { // '#rrggbb' as one pixel's number (the bytes go red, green, blue, alpha in memory)
+  let v = RGBA32.get(hex);
+  if (v === undefined) { const n = parseInt(hex.slice(1), 16); v = ((255 << 24) | ((n & 255) << 16) | (n & 0xff00) | (n >> 16)) >>> 0; RGBA32.set(hex, v); }
+  return v;
+}
+
+// Things to draw, nearest last: sorted by depth (y), ties kept in the order given, exactly as sorting the things
+// themselves would, and many times faster (a big war has tens of thousands of things to draw). Each depth, rounded
+// to a millionth of a pixel, is packed with the thing's place in the list into one number and those are sorted as
+// plain numbers; then the few runs that rounded alike are put in their exact order.
+const DEPTH_IX = 2 ** 18, DEPTH_FRAC = 2 ** 20, DEPTH_LOW = -2048, DEPTH_HIGH = 30000; // (2^18 things at most; depths beyond the range sort exactly, just slower)
+let depthKeys = new Float64Array(0);
+function byDepth<T extends { y: number }>(items: T[]): T[] {
+  const n = items.length, dy = (t: T) => (t.y === t.y ? t.y : Infinity); // (no depth: last)
+  if (n >= DEPTH_IX) return [...items].sort((a, b) => dy(a) - dy(b));
+  if (depthKeys.length < n) depthKeys = new Float64Array(n * 2);
+  const k = depthKeys.subarray(0, n);
+  for (let i = 0; i < n; i++) k[i] = Math.round((Math.min(DEPTH_HIGH, Math.max(DEPTH_LOW, dy(items[i]))) - DEPTH_LOW) * DEPTH_FRAC) * DEPTH_IX + i;
+  k.sort();
+  const out = new Array<T>(n);
+  for (let i = 0; i < n; i++) out[i] = items[k[i] % DEPTH_IX];
+  for (let a = 0; a < n; ) { // runs that rounded to the same depth: in exact order (insertion sort keeps equals in list order)
+    const q = Math.floor(k[a] / DEPTH_IX); let b = a + 1;
+    while (b < n && Math.floor(k[b] / DEPTH_IX) === q) b++;
+    for (let i = a + 1; i < b; i++) { const t = out[i], y = dy(t); let j = i - 1; while (j >= a && dy(out[j]) > y) { out[j + 1] = out[j]; j--; } out[j + 1] = t; }
+    a = b;
+  }
+  return out;
+}
+
 export class Game {
   canvas = document.createElement('canvas');
   ctx = this.canvas.getContext('2d')!;
@@ -568,8 +609,8 @@ export class Game {
   shakeAt = 0;
   bodies: { x: number; y: number; s: Sprite; t: number }[] = []; // fallen soldiers (map screen point), lying a while before they fade
   clouds = makeClouds();
-  shadowLayer = document.createElement('canvas');
-  sctx = this.shadowLayer.getContext('2d')!;
+  dotLayer = pixelLayer();
+  batch: SpriteBatch | null = null; iconBatch: SpriteBatch | null = null; // (made at the first frame drawn: the simulator draws none)
 
   constructor(host: HTMLElement) {
     host.append(this.canvas, this.hud);
@@ -1213,7 +1254,7 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ orders
-  selected() { return this.units.filter((u) => u.selected); }
+  selected() { return this.frame ? [...this.frame.selected] : this.units.filter((u) => u.selected); }
   select(list: Unit[], add: boolean) {
     list = list.filter((u) => !u.mother); // (drones go where their truck sends them)
     if (!add) for (const u of this.units) u.selected = false;
@@ -2033,7 +2074,14 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ drawing
+  // What a frame asks about every unit again and again (who's selected; have you a builder?) is worked out once for it:
+  // with tens of thousands of units, the side panel asking dozens of times was a quarter of the frame
+  frame: { selected: Unit[]; builder: boolean } | null = null; // (only while a frame is drawn)
   render() {
+    this.frame = { selected: this.units.filter((u) => u.selected), builder: this.builders(0).length > 0 };
+    try { this.drawFrame(); } finally { this.frame = null; }
+  }
+  drawFrame() {
     const q = this.shakeAt, shx = q > 0 ? Math.round((fx() - 0.5) * q * 10) : 0, shy = q > 0 ? Math.round((fx() - 0.5) * q * 7) : 0; // blasts shake the view (see quake)
     const ctx = this.ctx, vx = Math.round(this.vx) + shx, vy = Math.round(this.vy) + shy, M = this.mouse;
     ctx.fillStyle = C.ink; ctx.fillRect(0, 0, this.FW, this.FH);
@@ -2057,19 +2105,16 @@ export class Game {
     const damShown = [this.hoverBld, this.selBld].find((b) => b?.type === 'dam' && b.dying < 0);
     if (damShown) { const d = this.dams.find((x) => x.b === damShown && !x.burst); if (d) { const blink = 0.45 + Math.sin(this.time * 4) * 0.2; ctx.fillStyle = `rgba(110,190,255,${blink})`; for (const i of d.zone) { const [sx, sy] = toScreen(((i % N) + 0.5) * CELL, (Math.floor(i / N) + 0.5) * CELL); if (sx - vx > -12 && sx - vx < this.FW + 12 && sy - vy > -12 && sy - vy < this.FH + 12) ctx.fillRect(Math.round(sx - vx) - 5, Math.round(sy - vy) - 3, 10, 6); } } } // the valley it would flood
     const items: { y: number; draw: () => void; shadow: () => void; sp?: Sprite; sx?: number; sy?: number }[] = []; // (sp at sx, sy: what casts a shadow under a flare)
-    const sctx = this.sctx;
+    // everything standing and its shadow goes to the graphics card in one batch (see sprites.ts): W paints like ctx
+    const W = (this.batch ??= new SpriteBatch()); W.begin(this.FW, this.FH);
     // the light of the hour: art that was baked under the day's suns blends the two nearest, and every
     // shadow is re-aimed from where it was baked to where the sun is now
     const [li0, li1, lt] = day.mix, side = day.a < 0.5 ? 0 : 1, mBaked = this.aim(BAKED, day), mLit = this.aim(LIT_FALL[side], day);
     const sprite = (s: Sprite, x: number, y: number) => {
       const X = Math.round(x - s.ax), Y = Math.round(y - s.ay);
-      if (!s.lit) { ctx.drawImage(s.img, X, Y); return; }
-      ctx.drawImage(this.blended(s, s.lit.imgs, li0, li1, lt), X, Y);
+      if (!s.lit) W.drawImage(s.img, X, Y); else W.lit(s.lit.imgs, li0, li1, lt, X, Y);
     };
-    const shadow = (s: Sprite, x: number, y: number) => {
-      const e = this.aimed(s.lit ? s.lit.shadows[side] : s.shadow, s.sx, s.sy, s.lit ? mLit : mBaked, day.step);
-      sctx.drawImage(e.c, Math.round(x + e.ox), Math.round(y + e.oy));
-    };
+    const shadow = (s: Sprite, x: number, y: number) => W.shadow(s.lit ? s.lit.shadows[side] : s.shadow, s.sx, s.sy, s.lit ? mLit : mBaked, x, y);
     // the view covers a turned rectangle of ground: walk the ground rows it touches
     let gy0 = 1e9, gy1 = -1e9;
     for (const [cx, cy] of [[vx - 40, vy - 40], [vx + this.FW + 40, vy - 40], [vx - 40, vy + this.FH + 60], [vx + this.FW + 40, vy + this.FH + 60]]) { const g = toGround(cx, cy)[1]; gy0 = Math.min(gy0, g); gy1 = Math.max(gy1, g); }
@@ -2081,7 +2126,7 @@ export class Game {
       const s = tr.fall < 0 ? look.stand : look.fall[tr.dir][Math.min(2, Math.floor(tr.fall / 0.17))];
       items.push({ y: y + vy, draw: () => sprite(s, x, y), shadow: () => shadow(s, x, y), sp: s, sx: x, sy: y });
     }
-    for (const m of this.mountains) { const x = m.x - vx, y = m.y - vy; if (x > this.FW || y > this.FH || x + m.img.width < 0 || y + m.img.height < 0) continue; items.push({ y: m.sortY, shadow: () => {}, draw: () => { ctx.drawImage(this.blended(m, m.imgs, li0, li1, lt), x, y); } }); } // (a mountain's three lights blend like a building's)
+    for (const m of this.mountains) { const x = m.x - vx, y = m.y - vy; if (x > this.FW || y > this.FH || x + m.img.width < 0 || y + m.img.height < 0) continue; items.push({ y: m.sortY, shadow: () => {}, draw: () => { W.lit(m.imgs, li0, li1, lt, x, y); } }); } // (a mountain's three lights blend like a building's)
     for (const b of this.blds) {
       if (b.type === 'bridge') continue; // the deck is painted on the map
       if (!this.friendly(b.team) && b.team !== 2 && !b.seen) continue; // never spotted: not on your map yet
@@ -2092,16 +2137,16 @@ export class Game {
       items.push({ y: front - 4, sp: b.rise >= 1 ? s : undefined, sx: x, sy: y, shadow: () => { if (b.rise >= 1) shadow(s, x, y); }, draw: () => {
         if (b.rise < 1) { // under construction: built for real, from the slab up (see constructionStage)
           sprite(this.constructionStage(b, Math.min(4, Math.floor(b.rise * 5))), x, y);
-          if ((b.burn ?? 0) > this.time) for (let k = 0; k < 3 + b.w * 2; k++) { const f = Math.floor(this.time * 10 + k * 3 + b.cx) % 4, fx2 = Math.round(x + ((k * 17) % (b.w * 18)) - b.w * 9), fy2 = Math.round(y - s.top * 0.4 - ((k * 11) % 10)); ctx.fillStyle = f < 2 ? '#ffd24a' : '#f07828'; ctx.fillRect(fx2, fy2 - (f & 1), 1, 2 + (f & 1)); } // (WILD WEST: fire arrows have set it alight)
-        if (b === this.selBld) this.outline(b, vx, vy);
+          if ((b.burn ?? 0) > this.time) for (let k = 0; k < 3 + b.w * 2; k++) { const f = Math.floor(this.time * 10 + k * 3 + b.cx) % 4, fx2 = Math.round(x + ((k * 17) % (b.w * 18)) - b.w * 9), fy2 = Math.round(y - s.top * 0.4 - ((k * 11) % 10)); W.fillStyle = f < 2 ? '#ffd24a' : '#f07828'; W.fillRect(fx2, fy2 - (f & 1), 1, 2 + (f & 1)); } // (WILD WEST: fire arrows have set it alight)
+        if (b === this.selBld) this.outline(b, vx, vy, W);
           const no = this.waitNo.get(b);
           if (no) { // waiting its turn: a surveyor's stake in the site, its flag showing its place in the build queue
             const l = String(no), w = textWidth(l) + 5, sx2 = Math.round(x), sy2 = Math.round(y), top = sy2 - 20;
-            ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(sx2 + 1, sy2, 3, 1); // its foot's shadow
-            ctx.fillStyle = C.ink; ctx.fillRect(sx2 - 1, top, 3, 21); ctx.fillStyle = '#c8b890'; ctx.fillRect(sx2, top + 1, 1, 19); // the stake
-            ctx.fillStyle = C.ink; ctx.fillRect(sx2 + 1, top - 1, w + 2, 10); ctx.fillStyle = C.gold; ctx.fillRect(sx2 + 2, top, w, 8); // the flag
-            ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(sx2 + 2, top, w, 1);
-            text(ctx, l, sx2 + 4, top + 2, C.ink);
+            W.fillStyle = 'rgba(0,0,0,0.35)'; W.fillRect(sx2 + 1, sy2, 3, 1); // its foot's shadow
+            W.fillStyle = C.ink; W.fillRect(sx2 - 1, top, 3, 21); W.fillStyle = '#c8b890'; W.fillRect(sx2, top + 1, 1, 19); // the stake
+            W.fillStyle = C.ink; W.fillRect(sx2 + 1, top - 1, w + 2, 10); W.fillStyle = C.gold; W.fillRect(sx2 + 2, top, w, 8); // the flag
+            W.fillStyle = 'rgba(255,255,255,0.35)'; W.fillRect(sx2 + 2, top, w, 1);
+            text(W, l, sx2 + 4, top + 2, C.ink);
           }
           return;
         }
@@ -2109,27 +2154,28 @@ export class Game {
         sprite(s, x + jx, y);
         const tl = this.looks[this.lookKey(b)].turret;
         if (tl) { const d = this.looks[this.lookKey(b)].def, at = d.turretAt!, ox = at[0] - d.bodyPivot[0], oz = at[2] - d.bodyPivot[2]; sprite(facing(tl, b.tHead + YAW), x + jx + YC * ox - YS * oz, y + (YS * ox + YC * oz) * SQ - at[1]); }
-        if (b === this.selBld) this.outline(b, vx, vy);
-        if (CAPTURE[b.type]) this.drawFlag(b, vx, vy);
-        if (b.team === 0 && b.type !== 'wall' && b.rise >= 1 && !this.territory.linked.has(b)) this.drawCut(Math.round(x), Math.round(y - s.top) - 3);
+        if (b === this.selBld) this.outline(b, vx, vy, W);
+        if (CAPTURE[b.type]) this.drawFlag(b, vx, vy, W);
+        if (b.team === 0 && b.type !== 'wall' && b.rise >= 1 && !this.territory.linked.has(b)) this.drawCut(Math.round(x), Math.round(y - s.top) - 3, W);
         if (b.type === 'derrick' && !WEST) { // gas flare flickering on its stack (WILD WEST: a gold mine has none)
           const dx = -16, dz = 16, fx = Math.round(x + YC * dx - YS * dz), fy = Math.round(y + (YS * dx + YC * dz) * SQ - 23), f = Math.floor(this.time * 12);
-          ctx.fillStyle = '#ffd24a'; ctx.fillRect(fx, fy - 1 - (f % 2), 1, 2);
-          ctx.fillStyle = '#f07828'; ctx.fillRect(fx - (f % 3 === 0 ? 1 : 0), fy - 3 - (f % 2), 1, 2); ctx.fillRect(fx + (f % 3 === 1 ? 1 : 0), fy - 2, 1, 1);
+          W.fillStyle = '#ffd24a'; W.fillRect(fx, fy - 1 - (f % 2), 1, 2);
+          W.fillStyle = '#f07828'; W.fillRect(fx - (f % 3 === 0 ? 1 : 0), fy - 3 - (f % 2), 1, 2); W.fillRect(fx + (f % 3 === 1 ? 1 : 0), fy - 2, 1, 1);
         }
         // warning beacon on top of the signal tower blinks
         if (b.type === 'fieldCommand' && !WEST && Math.sin(this.time * 3.5 + b.team) > 0.2) { // (WILD WEST: a fort has no signal tower)
           const dx = 21, dz = -18, lx = x + YC * dx - YS * dz, ly = y + (YS * dx + YC * dz) * SQ - 52;
-          ctx.fillStyle = '#ff5a3a'; ctx.fillRect(Math.round(lx), Math.round(ly), 1, 1);
-          ctx.fillStyle = 'rgba(255,90,58,0.35)'; ctx.fillRect(Math.round(lx) - 1, Math.round(ly), 3, 1); ctx.fillRect(Math.round(lx), Math.round(ly) - 1, 1, 3);
+          W.fillStyle = '#ff5a3a'; W.fillRect(Math.round(lx), Math.round(ly), 1, 1);
+          W.fillStyle = 'rgba(255,90,58,0.35)'; W.fillRect(Math.round(lx) - 1, Math.round(ly), 3, 1); W.fillRect(Math.round(lx), Math.round(ly) - 1, 1, 3);
         }
       } });
     }
+    this.sortBuildings();
     for (const u of this.units) {
+      const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy - (!u.def.vehicle && u.moving ? Math.round(Math.abs(Math.sin(u.bob))) : 0) - (u.ride ? 8 : 0) - (WEST && u.def.air ? Math.round(Math.sin(this.time * 1.3 + u.id) * 1.5) : 0); // (riders sit up on the hull; WILD WEST: balloons and airships ride the air, rising and sinking a little)
+      if (x < -30 || x > this.FW + 30 || y < -30 || y > this.FH + 30) continue; // (off screen first: a big war has most of its units elsewhere)
       if (!this.spot(u)) continue; // hidden in the fog, or concealed
       const look = this.looks[u.type === 'gunship' && u.def.weapon === 'drones' && u.nest < NESTS.gunship.brood && u.brood >= 0 ? 'droneTruck' + u.nest + u.team : u.type + u.team]; // (a drone truck shows the drones it has home)
-      const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy - (!u.def.vehicle && u.moving ? Math.round(Math.abs(Math.sin(u.bob))) : 0) - (u.ride ? 8 : 0) - (WEST && u.def.air ? Math.round(Math.sin(this.time * 1.3 + u.id) * 1.5) : 0); // (riders sit up on the hull; WILD WEST: balloons and airships ride the air, rising and sinking a little)
-      if (x < -30 || x > this.FW + 30 || y < -30 || y > this.FH + 30) continue;
       const body = facing(look.frames && u.moving ? frameAt(look.frames, u.type === 'colossus' ? (u.bob * Math.PI * 2) / TITAN_STRIDE : u.bob) : look.body, u.heading + YAW); // headings are on the ground; the map is turned on screen (WILD WEST: legs and wheels go round as it moves)
       const air = !!u.def.air, gy = air ? toScreen(u.x, u.y)[1] - vy : y; // aircraft cast their shadow on the ground far below
       items.push({
@@ -2141,25 +2187,25 @@ export class Game {
           const ha = u.heading + YAW, lu = Math.max(-3, Math.min(3, u.lurch)), lx = Math.cos(ha) * lu, ly = Math.sin(ha) * lu * 0.6 + Math.abs(lu) * 0.4; // rocking on its springs (see update): the hull pitches forward or back, dipping a little
           const bx = x + Math.round(kx + lx), by = y + Math.round(ky + ly), flash = this.time - u.flashAt < 0.07;
           sprite(body, bx, by);
-          if (flash) ctx.drawImage(this.whiteOf(body), Math.round(bx - body.ax), Math.round(by - body.ay)); // hit by a blast: a white flash
-          if (u.burn > this.time) { const f = Math.floor(this.time * 12 + u.id) % 3; ctx.fillStyle = '#ffd24a'; ctx.fillRect(bx - 2 + f, by - 8 - (f & 1), 1, 2); ctx.fillStyle = '#f07828'; ctx.fillRect(bx + 1 - f, by - 6, 1, 2); ctx.fillRect(bx, by - 10 + (f & 1), 1, 1); } // (WILD WEST: on fire)
+          if (flash) W.whiteOf(body.img, Math.round(bx - body.ax), Math.round(by - body.ay)); // hit by a blast: a white flash
+          if (u.burn > this.time) { const f = Math.floor(this.time * 12 + u.id) % 3; W.fillStyle = '#ffd24a'; W.fillRect(bx - 2 + f, by - 8 - (f & 1), 1, 2); W.fillStyle = '#f07828'; W.fillRect(bx + 1 - f, by - 6, 1, 2); W.fillRect(bx, by - 10 + (f & 1), 1, 1); } // (WILD WEST: on fire)
           if (u.type === 'gunship' && !WEST) { // rotor: a spinning blur of dark pixels (WILD WEST: a balloon has none)
             const a = this.time * 30 + u.id, c = Math.cos(a), sn = Math.sin(a);
-            ctx.fillStyle = 'rgba(20,20,20,0.55)';
-            for (let r = -11; r <= 11; r += 1) { ctx.fillRect(Math.round(x + c * r), Math.round(y - 9 + sn * r * 0.5), 1, 1); ctx.fillRect(Math.round(x - sn * r), Math.round(y - 9 + c * r * 0.5), 1, 1); }
+            W.fillStyle = 'rgba(20,20,20,0.55)';
+            for (let r = -11; r <= 11; r += 1) { W.fillRect(Math.round(x + c * r), Math.round(y - 9 + sn * r * 0.5), 1, 1); W.fillRect(Math.round(x - sn * r), Math.round(y - 9 + c * r * 0.5), 1, 1); }
           }
           if (u.type === 'harvester' && u.moving && !WEST) { // (WILD WEST: a mule cart has no beacon)
             // amber beacon bar on the cab flashes while it drives
             const a = u.heading + YAW, lx = x + Math.cos(a) * 9, ly = y + Math.sin(a) * 9 - 12;
-            ctx.fillStyle = Math.floor(this.time * 6) % 2 ? '#ffc040' : '#a06818';
-            ctx.fillRect(Math.round(lx) - 1, Math.round(ly), 2, 1);
+            W.fillStyle = Math.floor(this.time * 6) % 2 ? '#ffc040' : '#a06818';
+            W.fillRect(Math.round(lx) - 1, Math.round(ly), 2, 1);
           }
           if (look.turret) {
             const d = look.def, at = d.turretAt!, ox = at[0] - d.bodyPivot[0], oz = at[2] - d.bodyPivot[2];
             const c = Math.cos(u.heading + YAW), s = Math.sin(u.heading + YAW), ts = facing(look.turret, u.tHead + YAW);
             const tx = bx + Math.round(kx * 1.5 + lx * 0.5) + ox * c - oz * s, ty = by + Math.round(ky * 1.5 + ly * 0.5) + ox * s + oz * c - (at[1] - d.bodyPivot[1]); // (the turret sits up top: it swings a bit further than the hull)
             sprite(ts, tx, ty);
-            if (flash) ctx.drawImage(this.whiteOf(ts), Math.round(tx - ts.ax), Math.round(ty - ts.ay));
+            if (flash) W.whiteOf(ts.img, Math.round(tx - ts.ax), Math.round(ty - ts.ay));
           }
         },
       });
@@ -2202,7 +2248,7 @@ export class Game {
     }
     if (this.twister && this.twisterS() >= 0) { // WILD WEST: the funnel, a twisting column of dust, narrow at the ground and spreading up into the sky, with debris whirling round it
       const [gx, gy] = this.twisterAt(this.twisterS()), [px, py] = this.scr({ x: gx, y: gy }), x = px - vx, y = py - vy, T0 = this.time;
-      if (x > -80 && x < this.FW + 80 && y > -20 && y < this.FH + 120) items.push({ y: py + 6, shadow: () => {}, draw: () => drawTwister(ctx, x, y, T0) });
+      if (x > -80 && x < this.FW + 80 && y > -20 && y < this.FH + 120) items.push({ y: py + 6, shadow: () => {}, draw: () => drawTwister(W, x, y, T0) });
     }
     if (WEST) { // WILD WEST: the railroad: sleepers and two iron rails across the land, on timber trestles over water
       const r = this.railroad(), t = this.terrain, px = -r.dy, py = r.dx;
@@ -2239,15 +2285,10 @@ export class Game {
       const f = BODY_T - b.t; if (f < 2) ctx.globalAlpha = f / 2;
       ctx.drawImage(b.s.img, x, y); ctx.globalAlpha = 1;
     }
-    items.sort((a, b) => a.y - b.y);
-    // all shadows go on one layer first, then down once, so overlapping shadows never stack up darker
-    if (this.shadowLayer.width !== this.FW || this.shadowLayer.height !== this.FH) { this.shadowLayer.width = this.FW; this.shadowLayer.height = this.FH; }
-    sctx.clearRect(0, 0, this.FW, this.FH);
-    if (day.alpha > 0) {
-      for (const it of items) it.shadow();
-      ctx.globalAlpha = day.alpha; ctx.drawImage(this.shadowLayer, 0, 0); ctx.globalAlpha = 1;
-    }
-    for (const it of items) it.draw();
+    const order = byDepth(items);
+    if (day.alpha > 0) for (const it of order) it.shadow(); // (all shadows go on one layer, laid down once: overlapping shadows never stack up darker)
+    for (const it of order) it.draw();
+    ctx.drawImage(W.end(day.alpha), 0, 0);
     // dust and smoke: pixel puffs that thin out as they rise
     for (const p of this.puffs) {
       const f = p.t / p.life, x = Math.round(p.x - vx), y = Math.round(p.y - vy);
@@ -2399,7 +2440,7 @@ export class Game {
     this.hctx.clearRect(0, 0, this.HW, this.HH);
     this.withHud(() => {
       if (this.state === 'title') this.drawTitle();
-      else { if (this.k === 1) this.drawIcons(vx, vy); this.drawPings(vx, vy); this.drawSidebar(); this.drawCaption(); if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawBanners(); this.drawRadio(); this.drawLesson(); } }
+      else { if (this.k === 1) { const I = (this.iconBatch ??= new SpriteBatch()); I.begin(this.HW, this.HH); this.drawIcons(vx, vy, I); this.hctx.drawImage(I.end(0), 0, 0); } /* (a big war's thousands of symbols go to the graphics card too) */ this.drawPings(vx, vy); this.drawSidebar(); this.drawCaption(); if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawBanners(); this.drawRadio(); this.drawLesson(); } }
       if (this.state === 'paused') this.drawPause();
       if (this.state === 'won' || this.state === 'lost') this.drawEnd();
       if (M.in && (hoverName || verb) && this.state === 'play' && M.x < this.FW - SB) {
@@ -2996,13 +3037,6 @@ export class Game {
     this.quake(0.6, sx, sy);
   }
 
-  // A sprite's outline filled white (a unit flashing as a blast hits it), made once per sprite.
-  white = new WeakMap<Sprite, HTMLCanvasElement>();
-  whiteOf(s: Sprite) {
-    let c = this.white.get(s);
-    if (!c) { c = document.createElement('canvas'); c.width = s.img.width; c.height = s.img.height; const x = c.getContext('2d')!; x.drawImage(s.img, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); this.white.set(s, c); }
-    return c;
-  }
   // A soldier's sprite tipped over onto the ground and darkened: how he lies where he fell (made once per facing).
   lying = new WeakMap<Sprite, Sprite>();
   fallenOf(s: Sprite) {
@@ -3304,11 +3338,19 @@ export class Game {
   // behind a wall it stands in front of: it goes just after that building. But never after one it stands behind (only
   // one it overlaps on screen): in the gap between two buildings, being in front of one's side carried vehicles over the
   // other's front, drawn on top of it.
+  // buildings by 8-square block, made afresh each frame drawn: a unit's depth looks only at the buildings near it (with hundreds standing, every unit looking at every building was most of the drawing)
+  depthBlocks: Bld[][] = [];
+  sortBuildings() {
+    const B = Math.ceil(N / 8), g = this.depthBlocks;
+    if (g.length !== B * B) { g.length = 0; for (let i = 0; i < B * B; i++) g.push([]); } else for (const l of g) l.length = 0;
+    for (const b of this.blds) if (b.type !== 'bridge') g[Math.min(B - 1, Math.max(0, b.cy >> 3)) * B + Math.min(B - 1, Math.max(0, b.cx >> 3))].push(b);
+  }
   drawDepth(u: Unit) {
-    const gx = u.x / CELL, gy = u.y / CELL, [sx, sy] = toScreen(u.x, u.y);
+    const gx = u.x / CELL, gy = u.y / CELL, [sx, sy] = toScreen(u.x, u.y), B = Math.ceil(N / 8);
     let lo = sy, hi = Infinity;
-    for (const b of this.blds) {
-      if (b.type === 'bridge' || Math.abs(b.cx - gx) >= 8 || Math.abs(b.cy - gy) >= 8) continue;
+    const x0 = Math.max(0, Math.floor((gx - 8) / 8)), x1 = Math.min(B - 1, Math.floor((gx + 8) / 8)), y0 = Math.max(0, Math.floor((gy - 8) / 8)), y1 = Math.min(B - 1, Math.floor((gy + 8) / 8));
+    for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) for (const b of this.depthBlocks[by * B + bx]) {
+      if (Math.abs(b.cx - gx) >= 8 || Math.abs(b.cy - gy) >= 8) continue;
       const front = toScreen((b.cx + b.w) * CELL, (b.cy + b.h) * CELL)[1];
       if (gx >= b.cx + b.w || gy >= b.cy + b.h) lo = Math.max(lo, front - 3); // in front of it
       else if (Math.abs(sx - toScreen((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL)[0]) < (b.w + b.h) * CELL * YC / 2 + 16) hi = Math.min(hi, front - 5); // behind it, and overlapping it on screen
@@ -3501,37 +3543,6 @@ export class Game {
     const alpha = 0.38 * Math.min(1, up / 0.18) * Math.min(1, (len - 0.1) / 0.3); // fading out as the sun climbs overhead
     return { a, mix, step, ux: Math.cos(dir) * len, uy: Math.sin(dir) * len, alpha: Math.max(0, alpha) };
   }
-  // A building's or tree's picture in the light of the hour: the two nearest suns' bakes blended. Every
-  // copy of a picture blends alike at any moment, so each is made once and kept until the blend moves on
-  // a step (32 steps across a sunrise or sunset), instead of drawing both bakes for every one, every frame.
-  blendCache = new Map<object, { k: string; c: HTMLCanvasElement }>();
-  blended(s: object, imgs: HTMLCanvasElement[], a: number, b: number, t: number): HTMLCanvasElement {
-    const lit = { imgs }, lv = Math.round(t * 32);
-    if (lv <= 0) return lit.imgs[a];
-    if (lv >= 32) return lit.imgs[b];
-    const k = a * 100 + b * 10 + ':' + lv; let e = this.blendCache.get(s);
-    if (e && e.k === k) return e.c;
-    const c = e?.c ?? document.createElement('canvas'); c.width = lit.imgs[a].width; c.height = lit.imgs[a].height;
-    const g = c.getContext('2d')!; g.clearRect(0, 0, c.width, c.height); g.drawImage(lit.imgs[a], 0, 0); g.globalAlpha = lv / 32; g.drawImage(lit.imgs[b], 0, 0); g.globalAlpha = 1;
-    this.blendCache.set(s, (e = { k, c }));
-    return c;
-  }
-  // Re-aimed shadows, kept until the sun takes its next step (and dropped once they're off screen for a while).
-  aimCache = new Map<HTMLCanvasElement, { step: number; c: HTMLCanvasElement; ox: number; oy: number }>(); aimStep = -1;
-  aimed(src: HTMLCanvasElement, ax: number, ay: number, m: number[], step: number) {
-    if (step !== this.aimStep) { this.aimStep = step; for (const [k, e] of this.aimCache) if (Math.abs(e.step - step) > 3) this.aimCache.delete(k); }
-    let e = this.aimCache.get(src);
-    if (e && e.step === step) return e;
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    for (const [px, py] of [[-ax, -ay], [src.width - ax, -ay], [-ax, src.height - ay], [src.width - ax, src.height - ay]]) {
-      const qx = m[0] * px + m[2] * py, qy = m[1] * px + m[3] * py; x0 = Math.min(x0, qx); y0 = Math.min(y0, qy); x1 = Math.max(x1, qx); y1 = Math.max(y1, qy);
-    }
-    x0 = Math.floor(x0); y0 = Math.floor(y0);
-    const c = e?.c ?? document.createElement('canvas'); c.width = Math.max(1, Math.ceil(x1) - x0); c.height = Math.max(1, Math.ceil(y1) - y0);
-    const g = c.getContext('2d')!; g.imageSmoothingEnabled = false; g.setTransform(m[0], m[1], m[2], m[3], -x0, -y0); g.drawImage(src, -ax, -ay);
-    e = { step, c, ox: x0, oy: y0 }; this.aimCache.set(src, e);
-    return e;
-  }
   // The transform that turns a shadow baked falling `from` (screen pixels per pixel of height) into one
   // falling where the sun now sends it. Ground offsets across the baked direction stay put.
   aim(from: number[], day: { ux: number; uy: number }): [number, number, number, number] {
@@ -3657,9 +3668,9 @@ export class Game {
     };
     const dot = (x: number, y: number, col: string) => { ctx.fillStyle = col; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); };
     for (const u of this.units) {
-      if (!u.def.vehicle || !this.spot(u)) continue;
+      if (!u.def.vehicle) continue;
       const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy, a = u.heading + YAW, r = u.def.radius, c = Math.cos(a), s = Math.sin(a);
-      if (x < -60 || y < -60 || x > this.FW + 60 || y > this.FH + 60) continue;
+      if (x < -60 || y < -60 || x > this.FW + 60 || y > this.FH + 60 || !this.spot(u)) continue;
       if (WEST) { if (!u.target) lamp(x + c * r * 0.5, y - (u.def.air ? 9 : 5) + s * r * 0.5, 6, 0.55 + 0.1 * Math.sin(this.time * 7 + u.id)); continue; } // WILD WEST: a lantern swinging up front, not headlights (doused in a fight)
       if (u.def.air) { // navigation lights: red on the left wingtip, green on the right, a white blink on the tail
         ctx.globalAlpha = Math.min(1, dark * 1.2);
@@ -4213,8 +4224,8 @@ export class Game {
   }
 
   // Corner brackets around a selected building's footprint, on the turned grid.
-  outline(b: Bld, vx: number, vy: number) {
-    const ctx = this.ctx, lift = this.terrain.lift((b.cx + 0.5) * CELL, (b.cy + 0.5) * CELL);
+  outline(b: Bld, vx: number, vy: number, ctx: Paint = this.ctx) {
+    const lift = this.terrain.lift((b.cx + 0.5) * CELL, (b.cy + 0.5) * CELL);
     ctx.fillStyle = C.cream;
     for (const [gx, gy] of [[b.cx, b.cy], [b.cx + b.w, b.cy], [b.cx, b.cy + b.h], [b.cx + b.w, b.cy + b.h]]) {
       const [sx, sy] = toScreen(gx * CELL, gy * CELL), x = Math.round(sx - vx), y = Math.round(sy - lift - vy);
@@ -4301,8 +4312,8 @@ export class Game {
   }
 
   // A flag on a pole at the site's corner, in the owner's colour, rippling in the wind.
-  drawFlag(b: Bld, vx: number, vy: number) {
-    const ctx = this.ctx, [fx, fy] = this.scr({ x: b.cx * CELL + 3, y: b.cy * CELL + 3 });
+  drawFlag(b: Bld, vx: number, vy: number, ctx: Paint = this.ctx) {
+    const [fx, fy] = this.scr({ x: b.cx * CELL + 3, y: b.cy * CELL + 3 });
     const x = Math.round(fx - vx), y = Math.round(fy - vy);
     ctx.fillStyle = '#2a2a2e'; ctx.fillRect(x, y - 22, 1, 22);
     ctx.fillStyle = '#c8c8c0'; ctx.fillRect(x, y - 23, 1, 1);
@@ -4504,8 +4515,8 @@ export class Game {
 
   // Open water sparkles: a few pixels catch the sun and twinkle.
   // A little broken chain over a building of yours too far from the rest to link to your network.
-  drawCut(x: number, y: number) {
-    const ctx = this.ctx, on = Math.floor(this.time * 2) % 2 === 0;
+  drawCut(x: number, y: number, ctx: Paint = this.ctx) {
+    const on = Math.floor(this.time * 2) % 2 === 0;
     ctx.fillStyle = C.ink; ctx.fillRect(x - 6, y - 3, 13, 6);
     ctx.fillStyle = on ? '#ffb040' : '#d08020';
     for (const ox of [-5, 2]) { ctx.fillRect(x + ox, y - 2, 4, 1); ctx.fillRect(x + ox, y + 1, 4, 1); ctx.fillRect(x + ox, y - 1, 1, 2); ctx.fillRect(x + ox + 3, y - 1, 1, 2); }
@@ -5018,8 +5029,17 @@ export class Game {
     for (const o of this.terrain.oil) if (o.found && !o.tapped) dot((o.cx + 0.5) * CELL, (o.cy + 0.5) * CELL, C.gold, 2);
     for (const c of this.crates) if (this.sees(c.x, c.y)) dot(c.x, c.y, '#ffe080', 2);
     for (const b of this.blds) if (b.team !== 2 && (this.friendly(b.team) || b.seen)) dot((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, DOT[b.team], 3);
-    for (const u of this.units) if (this.spot(u) && !u.selected) { dot(u.x, u.y, C.ink, 4, -1); dot(u.x, u.y, u.team === 0 ? '#9ad0ff' : DOT[u.team], 2); } // each on a dark backing, so it reads on any ground
-    for (const u of this.units) if (u.selected) { dot(u.x, u.y, C.ink, 5, -1); dot(u.x, u.y, '#ffffff', 3); } // what you've selected, bright and on top: always findable
+    { // the units: thousands of dots, so written into one picture's pixels and laid down once (as squares one by one they were a fifth of a big war's frame)
+      const P = 4, w = mm + P * 2, L = this.dotLayer, px = L.px(w);
+      const dot2 = (gx: number, gy: number, c: number, s: number, off = 0) => {
+        const [a, b] = flat(gx, gy), x0 = Math.floor(a * sc) + off + P, y0 = Math.floor(b * sc) + off + P;
+        for (let y = Math.max(0, y0); y < Math.min(w, y0 + s); y++) for (let x = Math.max(0, x0); x < Math.min(w, x0 + s); x++) px[y * w + x] = c;
+      };
+      const ink = rgba32(C.ink), mine = rgba32('#9ad0ff'), cols = DOT.map(rgba32), white = rgba32('#ffffff');
+      for (const u of this.units) if (this.spot(u) && !u.selected) { dot2(u.x, u.y, ink, 4, -1); dot2(u.x, u.y, u.team === 0 ? mine : cols[u.team], 2); } // each on a dark backing, so it reads on any ground
+      for (const u of this.units) if (u.selected) { dot2(u.x, u.y, ink, 5, -1); dot2(u.x, u.y, white, 3); } // what you've selected, bright and on top: always findable
+      ctx.drawImage(L.done(), mx + 1 - P, my + 1 - P);
+    }
     ctx.save(); ctx.beginPath(); ctx.rect(mx + 1, my + 1, mm, mm); ctx.clip();
     for (const [ox, oy] of this.oilSpots()) { const [a, b] = flat(ox, oy), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc); ctx.fillStyle = C.gold; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = '#111012'; ctx.fillRect(px - 1, py - 1, 3, 3); } // oil not yet built on
     if (this.goalAt && this.hints) { const [a, b] = flat(this.goalAt[0], this.goalAt[1]), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 2 + ((this.time * 5) % 4); ctx.fillStyle = C.gold; for (let k = 0; k < 12; k++) ctx.fillRect(Math.round(px + Math.cos(k / 12 * 6.283) * r), Math.round(py + Math.sin(k / 12 * 6.283) * r), 1, 1); ctx.fillRect(px - 1, py - 1, 2, 2); } // the checklist's next place, pulsing gold
@@ -5225,8 +5245,8 @@ export class Game {
   // Zoomed all the way out, units become crisp symbols drawn at interface size (as in big strategy
   // games): dots for infantry, diamonds for vehicles, triangles for guns, arrows for aircraft,
   // squares for workers; buildings get an outline in their side's colour.
-  drawIcons(vx: number, vy: number) {
-    const ctx = this.ctx, f = this.k / this.kH, cols = DOT;
+  drawIcons(vx: number, vy: number, ctx: Paint) {
+    const f = this.k / this.kH, cols = DOT;
     const at = (wx: number, wy: number): [number, number] => [Math.round((wx - vx) * f), Math.round((wy - vy) * f)];
     for (const b of this.blds) {
       if (b.team === 2 || b.max <= 0 || (!this.friendly(b.team) && !b.seen)) continue;
@@ -5238,9 +5258,9 @@ export class Game {
     }
     const SHAPE: Record<string, string> = { rifle: 'dot', rocket: 'dot', grenadier: 'dot', scout: 'smallDiamond', tank: 'diamond', quad: 'diamond', colossus: 'huge', bomber: 'arrow', artillery: 'triangle', harvester: 'square', builder: 'square', gunship: 'arrow' };
     for (const u of this.units) {
-      if (u.team === 2 || !this.spot(u)) continue;
+      if (u.team === 2) continue;
       const [sx, sy] = at(...this.scr(u));
-      if (sx < -6 || sy < -6 || sx > this.FW + 6 || sy > this.FH + 6) continue;
+      if (sx < -6 || sy < -6 || sx > this.FW + 6 || sy > this.FH + 6 || !this.spot(u)) continue; // (off screen first: it's the cheaper question)
       const c = u.selected ? '#ffffff' : cols[u.team], shape = SHAPE[u.type] ?? 'dot';
       const fill = (pts: number[][]) => { ctx.fillStyle = C.ink; for (const [x, y, w, h] of pts) ctx.fillRect(sx + x - 1, sy + y - 1, w + 2, h + 2); ctx.fillStyle = c; for (const [x, y, w, h] of pts) ctx.fillRect(sx + x, sy + y, w, h); };
       if (shape === 'dot') fill([[-1, -1, 2, 2]]);
@@ -5532,7 +5552,7 @@ export class Game {
   builders(team: number) { return this.units.filter((u) => u.team === team && u.type === 'builder'); }
   available(d: BuildDef) {
     if (this.barred(d.key, 0)) return false;
-    if (d.kind === 'structure' && !this.builders(0).length) return false;
+    if (d.kind === 'structure' && !(this.frame ? this.frame.builder : this.builders(0).length)) return false;
     if (d.key === 'derrick') return this.terrain.oil.some((o) => o.found && !o.tapped);
     return (!!this.R.unlock || this.needsOf(d.key, 0).every((n) => this.owns(n))) && (d.kind === 'structure' || this.owns(d.from!)); // (SANDBOX: no unlocking)
   }
@@ -6358,7 +6378,7 @@ const nextFrame = () => new Promise<void>((r) => { waiting.push(r); chan.port2.p
 
 // WILD WEST: a twister's funnel at (x, y) on screen at time T0: a solid dark column, a rope at the ground spreading up into a
 // storm cloud, leaning and snaking, pale streaks spiralling up it, a skirt of dust churning at its foot and debris whirling round
-export function drawTwister(ctx: CanvasRenderingContext2D, x: number, y: number, T0: number) {
+export function drawTwister(ctx: Paint, x: number, y: number, T0: number) {
   const H = 104, sway = (h: number) => Math.sin(T0 * 1.1 + h * 0.045) * h * 0.14 + Math.sin(T0 * 2.3) * 2; // the column leans and snakes
   const dust = (n: number, rx: number, ry: number, oy: number, spin: number, cols: string[]) => { for (let k = 0; k < n; k++) { const a = k * 2.399 + T0 * spin, r = rx * (0.45 + ((k * 7) % 11) / 20); ctx.fillStyle = cols[k % cols.length]; ctx.fillRect(Math.round(x + Math.cos(a) * r), Math.round(y + oy + Math.sin(a) * r * ry), 3, 2); } };
   dust(110, 32, 0.45, -3, 2.5, ['rgba(150,118,84,0.75)', 'rgba(122,96,70,0.8)', 'rgba(178,148,110,0.6)']); // the dust skirt behind

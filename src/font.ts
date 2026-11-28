@@ -1,3 +1,4 @@
+import type { Paint } from './sprites';
 import { say } from './west/words';
 
 // Ground Rules' own pixel font: chunky 5x7 capitals, drawn here by hand (original, no licence).
@@ -32,7 +33,7 @@ export function textWidth(s: string, scale = 1) { s = say(s); return s.length ? 
 // colour, size and shadow) is drawn dot by dot once into a small picture and copied after that: the
 // interface redraws all its text every frame, and dot by dot that was a good part of each frame.
 const cache = new Map<string, HTMLCanvasElement>();
-export function text(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, scale = 1, shadow?: string) {
+export function text(ctx: Paint, s: string, x: number, y: number, color: string, scale = 1, shadow?: string) {
   if (!s) return;
   s = say(s); // (WILD WEST: its own names for things)
   const key = s + '\u0000' + color + '\u0000' + scale + '\u0000' + (shadow ?? '');
