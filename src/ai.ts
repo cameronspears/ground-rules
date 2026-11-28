@@ -72,9 +72,14 @@ export class AI {
     this.cfg = LEVELS[level];
     this.foe = this.pickFoe();
     this.nextWave = this.cfg.first; this.think = (me % 6) * this.cfg.think / 18; // each side thinks at its own moment
-    const options = PLANS[level];
-    this.plan = plan && PLAN_WANTS[plan] ? plan : options[(Math.random() * options.length) | 0]; // (a stored choice from an older version may no longer exist)
+    if (g.nations(me)) this.nextHub *= this.landPace; // (WILD WEST: the Plains Nations' first new camp comes as much sooner as the Settlers dig with more prospectors)
+    const options = g.nations(me) ? PLANS[level].filter((p) => p !== 'air') : PLANS[level]; // (WILD WEST: the Plains Nations have no airships to build a plan on)
+    this.plan = plan && PLAN_WANTS[plan] && !(plan === 'air' && g.nations(me)) ? plan : options[(Math.random() * options.length) | 0]; // (a stored choice from an older version may no longer exist)
   }
+  // WILD WEST: how quickly it spreads the Plains Nations' camps, against normal. Land is their money as gold is the Settlers', and a
+  // sharper computer digs the Settlers' gold with more prospectors (salvagers): it claims the Nations' land as much faster to match
+  // (hard: two camps in the time normal takes for three... the other way round).
+  get landPace() { return 2 / this.cfg.salvagers; }
   get planName() { return PLAN_NAMES[this.plan]; }
   // AUTOPILOT: the player's calls. Building up calls an attack under way back home.
   setStance(s: 'hold' | 'own' | 'attack') {
@@ -227,7 +232,7 @@ export class AI {
     // pay for one (no more than one every so often: its level sets how often, hubEvery)
     const hubs = this.count('fieldCommand'), hubDue = this.t >= this.nextHub && hubs >= 1 && hubs < Math.round(PLAY / 16) && !sites.some((b) => b.type === 'fieldCommand');
     if (hubDue && p.credits > this.D.fieldCommand.cost + 500) {
-      this.nextHub = this.t + this.cfg.hubEvery * 0.3;
+      this.nextHub = this.t + this.cfg.hubEvery * 0.3 * (g.nations(this.me) ? this.landPace : 1);
       const spot = this.frontier();
       if (spot && g.autoPlace('fieldCommand', this.me, spot[0], spot[1], true)) g.startSite(g.blds[g.blds.length - 1]);
     }
@@ -284,7 +289,7 @@ export class AI {
   // lay sandbags of its own, so its lines rarely appeared.)
   private planTowns() {
     const g = this.g, p = g.prods[this.me], [ex, ey] = g.terrain.bases[g.baseOf(this.foe)], t = g.terrain;
-    if (!this.cfg.towers || !this.count('barracks') || this.t < 180) return;
+    if (!this.cfg.towers || !this.count('barracks') || this.t < 180 || g.barred('line', this.me)) return; // (WILD WEST: the Plains Nations lay no lines: it used to lay them towers and barricades they can't build)
     for (const h of g.blds) {
       if (h.team !== this.me || h.type !== 'fieldCommand' || h.rise < 1 || h.dying >= 0 || this.planned.get(h)) continue;
       const face = Math.atan2(ey - h.cy, ex - h.cx), path: [number, number][] = [];
@@ -408,7 +413,7 @@ export class AI {
   private wants(): [string, number][] {
     const i = this.intel, min = this.t / 60, out: [string, number][] = [];
     if (i.strike) out.push(['radar', 1], ['flakTower', 3]);
-    if (i.air > 0.5) out.push(['flakTower', Math.min(8, Math.max(1 + Math.ceil(i.air / 2), this.count('scrapyard') + 1))]); // any aircraft seen: flak goes up, one by each scrapyard
+    if (i.air > 0.5) out.push(['flakTower', Math.min(8, Math.max(1 + Math.ceil(i.air / 2), (this.g.nations(this.me) ? Math.ceil(this.count('fieldCommand') / 2) : this.count('scrapyard')) + 1))]); // any aircraft seen: flak goes up, one by each scrapyard (the Plains Nations dig no gold: one for every two camps. Counting the scrapyards they can't build as plenty, it put up eight)
     for (const [k, n, at] of PLAN_WANTS[this.plan]) if (min >= at) out.push([k, n]);
     for (const [k, n, at] of ESCALATE) if (min >= at && (k !== 'empCannon' || this.cfg.tactics)) out.push([k, n]); // (and in nextStructure, ahead of more factories and towers)
     if (min > 32) out.push(['provingGround', 2]); // and escalates again
@@ -539,7 +544,7 @@ export class AI {
     const army = g.units.filter((u) => u.team === this.me && u.def.weapon && !u.enter);
     // A unit with nothing left to do is nobody's raider: a demolition squad whose dam or bridge is down, a wave
     // that ended. (Left marked, it was never given another order: heavy units stood idle for fifteen minutes.)
-    const busy = new Set([...(this.wave?.units ?? []), ...(this.clearing?.units ?? [])]);
+    const busy = new Set([...(this.wave?.units ?? []), ...(this.clearing?.units ?? []), ...(this.raid?.units ?? [])]);
     for (const u of this.raiders) if (u.gone || (!busy.has(u) && !u.goal && !u.path.length && !u.target)) this.raiders.delete(u);
     const idle = army.filter((u) => !u.goal && !u.path.length && !u.forced && !this.raiders.has(u));
     // defend with the units at home; an attack under way keeps going
@@ -564,6 +569,7 @@ export class AI {
     this.orbitalStrike();
     this.empStrike();
     this.airRaid(idle);
+    this.riderRaid(idle);
     // capture squads: the best site anywhere on the map, worth against distance and danger
     if (this.cfg.capture) {
       const spare = idle.filter((u) => u.type === 'rifle' || u.type === 'grenadier');
@@ -740,6 +746,35 @@ export class AI {
     if (target) g.orderUnits(ships, target[0] * CELL, target[1] * CELL, true, true);
   }
 
+  // WILD WEST: the Plains Nations raid as the Settlers' airships do, on horseback: a band of lancers rides for the economy they've
+  // seen least guarded (power, gold camps and prospectors, oil), burns what it can and rides home when it's hurt. Power hurts
+  // most: a Settlers' base short of it slows in everything. Their answer is the same as to any raid: towers and troops at home.
+  raid: { units: any[]; hp0: number } | null = null; nextRide = 150; // (from the first wave's time: the prospectors are the Settlers' engine early on)
+  private riderRaid(idle: any[]) {
+    const g = this.g; if (!g.nations(this.me)) return;
+    if (this.raid) {
+      const r = this.raid; r.units = r.units.filter((u) => !u.gone);
+      const hp = r.units.reduce((s, u) => s + u.hp, 0), done = r.units.every((u) => !u.goal && !u.path.length && !u.target);
+      if (!r.units.length || hp < r.hp0 * 0.5 || done) { // hurt, or nothing left there to burn: home
+        const [hx, hy] = this.home(); if (r.units.length && !done) { if (!g.fallBack(r.units)) g.orderUnits(r.units, hx * CELL, hy * CELL, false); }
+        for (const u of r.units) this.raiders.delete(u);
+        this.raid = null; this.nextRide = this.t + 60;
+      }
+      return;
+    }
+    if (this.t < this.nextRide || this.wave?.state === 'gather') return;
+    this.nextRide = this.t + 20;
+    const band = idle.filter((u) => u.type === 'tank' && !this.guards.has(u) && u.hp > u.def.hp * 0.8).slice(0, 10);
+    if (band.length < 5) return;
+    const prey: [number, number, number][] = [...[...this.known].filter((b) => this.rival(b.team) && b.dying < 0 && ['generator', 'reactor', 'scrapyard', 'derrick'].includes(b.type)).map((b) => [b.cx + 1, b.cy + 1, g.costOf(b.type, b.team) * (b.type === 'derrick' ? 1 : 2)] as [number, number, number]),
+      ...g.units.filter((u) => this.rival(u.team) && u.type === 'harvester' && g.seenBy(this.me, u.x, u.y)).map((u) => [u.x / CELL, u.y / CELL, 2500] as [number, number, number])]; // (prospectors first: they're the gold)
+    const [hx, hy] = this.home();
+    const best = prey.map(([x, y, v]) => ({ x, y, s: v / 1000 - this.danger(x, y) * 1.2 - Math.hypot(x - hx, y - hy) * 0.01 })).filter((p) => this.danger(p.x, p.y) < band.length * 0.4).sort((a, b) => b.s - a.s)[0];
+    if (!best || best.s <= 0) return;
+    for (const u of band) { this.raiders.add(u); this.guards.delete(u); }
+    g.orderUnits(band, best.x * CELL, best.y * CELL, true, true);
+    this.raid = { units: band, hp0: band.reduce((s, u) => s + u.hp, 0) };
+  }
   // A charged uplink fires at the richest target it can see that isn't under a flak tower's interceptor:
   // a cluster of buildings, or an army massed in the open.
   private orbitalStrike() {
@@ -752,9 +787,33 @@ export class AI {
   private empStrike() {
     if (this.g.general === this) return; // (AUTOPILOT: the pulse is yours to aim)
     const g = this.g, emp = this.chargedEmp(); if (!emp) return;
+    if (g.nations(this.me)) { this.stampede(emp); return; }
     if (this.wave?.state === 'attack') { g.launch(emp, this.wave.target[0], this.wave.target[1]); return; }
     const [hx, hy] = this.home(), near = g.units.filter((u) => this.rival(u.team) && (u.def.vehicle || u.def.air) && Math.hypot(u.x / CELL - hx, u.y / CELL - hy) < 25 && g.seenBy(this.me, u.x, u.y));
     if (near.length >= 6) g.launch(emp, near.reduce((a, u) => a + u.x, 0) / near.length, near.reduce((a, u) => a + u.y, 0) / near.length);
+  }
+  // WILD WEST: the Plains Nations' stampede tramples everyone on its line, theirs too, and breaks on the first barricade, tower or
+  // camp in its way. So it isn't fired at its own wave's target (it ran down its own warriors): it tries a line through each
+  // enemy force and building it can see, and drives the herd down the one that runs over the most of theirs for the least of
+  // its own, if that's worth a stampede. (Only what its side has seen: hidden troops and unseen walls aren't counted.)
+  nextHerd = 0;
+  private stampede(emp: Bld) {
+    const g = this.g; if (this.t < this.nextHerd) return;
+    this.nextHerd = this.t + 3;
+    const seen = g.units.filter((u) => !u.def.air && u.hp > 0 && (u.team === this.me || (this.rival(u.team) && g.seenBy(this.me, u.x, u.y) && !g.hid(u, this.me)))), counts = new Set(seen);
+    const aims: [number, number][] = [...seen.filter((u, k) => u.team !== this.me && k % 4 === 0).map((u) => [u.x, u.y] as [number, number]), ...[...this.known].filter((b) => b.dying < 0).map((b) => g.posOf(b))].slice(0, 60);
+    let best: [number, number] | null = null, bs = 2500;
+    for (const [tx, ty] of aims) {
+      const { pts, R } = g.stampedeLine(emp, tx, ty, (b) => this.known.has(b) || b.team === MARAUDER), hit = new Set<any>(), struck = new Set<any>();
+      for (const [x, y] of pts) {
+        g.near(x, y, R + 3 * CELL, (u: any) => { if (!u.def.air && counts.has(u) && Math.hypot(u.x - x, u.y - y) - u.def.radius < (u.team === this.me ? R + 3 * CELL : R)) hit.add(u); }); // (its own a little way off too: they move while the herd runs)
+        g.bldsNear(x, y, 4 * CELL, (b) => { if (this.known.has(b) && g.reach(x, y, b) < R * 0.7) struck.add(b); });
+      }
+      let v = 0; for (const u of hit) v += g.costOf(u.type, u.team) * (u.team === this.me ? -2 : 1);
+      for (const b of struck) v += g.costOf(b.type, b.team) * 0.4;
+      if (v > bs) { bs = v; best = [tx, ty]; }
+    }
+    if (best) g.launch(emp, best[0], best[1]);
   }
   chargedEmp() { return this.g.blds.find((b) => b.team === this.me && b.type === 'empCannon' && b.rise >= 1 && b.dying < 0 && (b.timer ?? 0) >= EMP_TIME) ?? null; }
   chargedUplink() { return this.g.blds.find((b) => b.team === this.me && b.type === 'uplink' && b.rise >= 1 && b.dying < 0 && (b.timer ?? 0) >= UPLINK_TIME) ?? null; }
