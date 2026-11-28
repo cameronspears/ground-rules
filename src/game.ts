@@ -10,7 +10,7 @@ import { BARKS as WEST_BARKS, LINES as WEST_LINES } from './west/radio';
 import { NATION_BARKS, NATION_LINES } from './west/nations-radio';
 const model = (key: string, make: () => ModelDef, nation = false) => (nation && NATIONS[key]) || (WEST && WILD[key]) || make; // WILD WEST: the frontier look of a model, where it has one (the Plains Nations' own, for a side that plays them)
 import { PRICE, Side, SIDES, SIDE_NOTE, SWARM_ROLE, SWARM_VS, SWARM_SHORT, SWARM_SEATS, swarmUnit, swarmBuild, DRONE, NESTS } from './swarm';
-import { BUILDS, DEF, POWER, Production, BuildDef, UPLINK_TIME, EMP_R, EMP_STUN, CHARGE, INTERCEPT_RANGE, INTERCEPT_RELOAD, SCRAP_LOAD, HARVEST_RATE, UNLOAD_RATE, LAND_RATE, MARAUDER } from './build';
+import { BUILDS, DEF, POWER, Production, BuildDef, Job, UPLINK_TIME, EMP_R, EMP_STUN, CHARGE, INTERCEPT_RANGE, INTERCEPT_RELOAD, SCRAP_LOAD, HARVEST_RATE, UNLOAD_RATE, LAND_RATE, MARAUDER } from './build';
 import { AI, Level, Plan, LEVELS } from './ai';
 import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta } from './save';
 import { teamColors, TEAMS, ModelDef, VB } from './models';
@@ -5799,7 +5799,7 @@ export class Game {
       const ready = CHARGE[b.type] && (b.timer ?? 0) >= CHARGE[b.type], special = CHARGE[b.type] && b.team === 0 ? (ready ? 'READY: RIGHT-CLICK A TARGET' : `${b.type === 'empCannon' ? 'PULSE' : 'STRIKE'} ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}% CHARGED`)
         : b.type === 'flakTower' && this.onRadar(b.team, ...this.posOf(b)) ? (b.ammo ? 'INTERCEPTOR READY' : 'INTERCEPTOR RELOADING') : '';
       if (special && b.rise >= 1) { text(ctx, special, x, y + 25, ready ? C.bad : C.ok); return; }
-      const info = q ? (q.length ? `${q[0].def.name.toUpperCase()} ${Math.floor(this.prod.progress(q[0]) * 100)}%  +${q.length - 1}` : 'CHOOSE UNITS BELOW') : b.type === 'scrapyard' ? 'SALVAGERS UNLOAD HERE' : '';
+      const mine = q && this.lineQueue(b.type), head = mine?.[0], info = mine ? (head ? `${head.def.name.toUpperCase()} ${head === q[0] ? Math.floor(this.prod.progress(head) * 100) + '%' : 'WAITING'}  +${mine.length - 1}` : 'CHOOSE UNITS BELOW') : b.type === 'scrapyard' ? 'SALVAGERS UNLOAD HERE' : '';
       text(ctx, info, x, y + 25, C.cream);
       if (q) text(ctx, 'RIGHT-CLICK MAP: RALLY POINT', x, y + 34, C.muted);
       return;
@@ -5825,8 +5825,8 @@ export class Game {
     inset(ctx, sx, sy, w, h, hot && ok ? '#2a3824' : '#18201a');
     ctx.save(); ctx.beginPath(); ctx.rect(sx + 1, sy + 1, w - 2, h - 2); ctx.clip();
     this.drawIcon(d, sx + 1, sy + 4, w - 2, h - 12);
-    const job = d.kind === 'structure' ? null : p.queues[d.from!]?.find((j) => j.def === d);
-    const f = d.kind === 'structure' ? 0 : p.queues[d.from!][0]?.def === d ? p.progress(p.queues[d.from!][0]) : 0;
+    const line = d.kind === 'structure' ? [] : this.lineQueue(d.from!), job = line.find((j) => j.def === d);
+    const f = job && job === p.queues[d.from!][0] ? p.progress(job) : 0; // (only the head of the line is being worked on)
     if (job) { ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(sx + 1, sy + 1, w - 2, Math.round((h - 2) * (1 - f))); }
     if (!ok) { ctx.fillStyle = 'rgba(10,10,12,0.6)'; ctx.fillRect(sx + 1, sy + 1, w - 2, h - 2); }
     ctx.restore();
@@ -5836,7 +5836,7 @@ export class Game {
     const price = d.key === 'line' ? 'DRAG' : d.cost >= 10000 ? `$${Math.round(this.priceOf(d) / 1000)}K` : '$' + this.priceOf(d); // the price up top, on a dark tab so it reads over any picture
     ctx.fillStyle = 'rgba(8,8,10,0.75)'; ctx.fillRect(sx + 1, sy + 1, textWidth(price) + 3, 9);
     text(ctx, price, sx + 2, sy + 2, ok ? C.gold : C.muted);
-    const count = d.kind === 'unit' ? p.queues[d.from!].filter((j) => j.def === d).length : 0;
+    const count = line.filter((j) => j.def === d).length;
     if (count) text(ctx, String(count), sx + w - 7, sy + 2, C.gold, 1, C.ink);
     if (!ok && textWidth(price) + 14 <= w) { // a little padlock (where it clears the price: the dimmed card says it anyway)
       const lx = sx + w - 8, ly = sy + 3;
@@ -5912,9 +5912,14 @@ export class Game {
       else this.bark = { who: d.name, line: this.tipFor(d), t: 3 };
       return;
     }
-    if (btn === 2) { p.dequeue(d.from!, d); return; }
-    if (this.available(d) && p.queues[d.from!].length < 6) p.queues[d.from!].push({ def: d, spent: 0, at: this.selBld?.team === 0 && this.selBld.type === d.from ? this.selBld : undefined }); // ordered from a selected factory: it comes out of that one
+    const at = this.ownLine(d.from!) ? this.selBld! : undefined;
+    if (btn === 2) { p.dequeue(d.from!, d, at); return; }
+    if (this.available(d) && this.lineQueue(d.from!).length < 6) p.queues[d.from!].push({ def: d, spent: 0, at: this.selBld?.team === 0 && this.selBld.type === d.from ? this.selBld : undefined }); // ordered from a selected factory: it comes out of that one
   }
+  // A selected factory with others of its kind shows (and adds to, and takes from) only what was ordered from it. Each kind
+  // is still one line that all its factories work on together, head of the queue first; this is only what each one shows.
+  ownLine(from: string) { const b = this.selBld; return !!b && b.team === 0 && b.type === from && this.blds.some((o) => o !== b && o.team === 0 && o.type === from && o.dying < 0); }
+  lineQueue(from: string): Job[] { const q = this.prod.queues[from] ?? []; return this.ownLine(from) ? q.filter((j) => j.at === this.selBld) : q; }
 
   // ---- economy: production, power, placing structures, salvaging ----
   updateEconomy(dt: number) {
