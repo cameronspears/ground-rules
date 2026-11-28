@@ -1,3 +1,4 @@
+import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
 import { N, CELL, Terrain } from './terrain';
 
 // Territory: your buildings are your empire.
@@ -13,9 +14,9 @@ const LINK = 6; // how far apart two buildings may stand and still link (the gap
 const BLD_R = 6; // ground a linked building claims around it
 
 // the gap between two buildings, in squares (0 when they touch)
-const nearHeart = (b: Holder, [x, y, r]: Heart) => Math.hypot(Math.max(0, b.cx - x, x - (b.cx + b.w)), Math.max(0, b.cy - y, y - (b.cy + b.h))) <= r + 2; // within a heart's reach
+const nearHeart = (b: Holder, [x, y, r]: Heart) => dm.hypot(Math.max(0, b.cx - x, x - (b.cx + b.w)), Math.max(0, b.cy - y, y - (b.cy + b.h))) <= r + 2; // within a heart's reach
 type Heart = [number, number, number]; // centre and reach, in squares
-const gap = (a: Holder, b: Holder) => Math.hypot(Math.max(0, a.cx - (b.cx + b.w), b.cx - (a.cx + a.w)), Math.max(0, a.cy - (b.cy + b.h), b.cy - (a.cy + a.h)));
+const gap = (a: Holder, b: Holder) => dm.hypot(Math.max(0, a.cx - (b.cx + b.w), b.cx - (a.cx + a.w)), Math.max(0, a.cy - (b.cy + b.h), b.cy - (a.cy + a.h)));
 
 export class Territory {
   owner = new Int8Array(N * N).fill(-1); // who owns each square (-1: no one)
@@ -31,7 +32,7 @@ export class Territory {
     const claim = (x0: number, y0: number, r: number, base = r + 1) => { // stronger nearer the source
       for (let y = Math.max(0, Math.floor(y0 - r)); y <= Math.min(N - 1, Math.ceil(y0 + r)); y++)
         for (let x = Math.max(0, Math.floor(x0 - r)); x <= Math.min(N - 1, Math.ceil(x0 + r)); x++) {
-          const d = Math.hypot(x + 0.5 - x0, y + 0.5 - y0); if (d > r) continue;
+          const d = dm.hypot(x + 0.5 - x0, y + 0.5 - y0); if (d > r) continue;
           const v = Math.min(255, Math.round(base - d)), i = y * N + x; if (v > str[i]) str[i] = v;
         }
     };
@@ -42,7 +43,7 @@ export class Territory {
       // the hearts, and everything within their reach
       const hubs: Heart[] = mine.filter((b) => reach(b) > 0).map((b) => [b.cx + b.w / 2, b.cy + b.h / 2, reach(b)]);
       const [hx, hy] = home(team);
-      if (mine.some((b) => Math.hypot(b.cx + b.w / 2 - hx, b.cy + b.h / 2 - hy) < CORE)) hubs.push([hx + 0.5, hy + 0.5, CORE]);
+      if (mine.some((b) => dm.hypot(b.cx + b.w / 2 - hx, b.cy + b.h / 2 - hy) < CORE)) hubs.push([hx + 0.5, hy + 0.5, CORE]);
       for (const [x0, y0, r] of hubs) claim(x0, y0, r, r + 4);
       this.hearts.set(team, hubs);
       const queue = mine.filter((b) => hubs.some((h) => nearHeart(b, h)));
@@ -85,7 +86,7 @@ export class Territory {
       }
       const out: number[] = [];
       for (let k = 0; k < seg.length; k += 4) { // which way is inside?
-        const ax = seg[k], ay = seg[k + 1], bx = seg[k + 2], by = seg[k + 3], L = Math.hypot(bx - ax, by - ay) || 1;
+        const ax = seg[k], ay = seg[k + 1], bx = seg[k + 2], by = seg[k + 3], L = dm.hypot(bx - ax, by - ay) || 1;
         let nx = -(by - ay) / L, ny = (bx - ax) / L;
         if (!own(Math.floor((ax + bx) / 2 / C + nx * 0.5), Math.floor((ay + by) / 2 / C + ny * 0.5))) { nx = -nx; ny = -ny; }
         out.push(ax, ay, bx, by, nx, ny);

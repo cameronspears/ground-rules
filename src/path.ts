@@ -1,4 +1,5 @@
 // Route-finding on the map's cells. Tanks may plough through forest (at a cost); infantry go around.
+import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
 import { Terrain, N, CELL, insideMask } from './terrain';
 
 // what the search knows of each square, side by side in one record of four (one trip to memory a square, not four):
@@ -21,7 +22,7 @@ export function findPath(t: Terrain, sx: number, sy: number, tx: number, ty: num
     for (let r = 1; r <= 8 && bd === 1e9; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
       const x = tcx + dx, y = tcy + dy; if (x < 0 || y < 0 || x >= N || y >= N || !t.open(x, y, crush)) continue;
-      const d = Math.hypot(dx, dy); if (d < bd) { bd = d; bx = x; by = y; }
+      const d = dm.hypot(dx, dy); if (d < bd) { bd = d; bx = x; by = y; }
     }
     if (bd < 1e9) { tcx = bx; tcy = by; tx = (bx + 0.5) * CELL; ty = (by + 0.5) * CELL; }
   }
@@ -255,8 +256,8 @@ function smooth(t: Terrain, sx: number, sy: number, p: [number, number][], crush
 }
 
 export function clear(t: Terrain, ax: number, ay: number, bx: number, by: number, crush: boolean, r = 0): boolean {
-  if (r) { const d = Math.hypot(bx - ax, by - ay) || 1, ox = (-(by - ay) / d) * r, oy = ((bx - ax) / d) * r; if (!clear(t, ax + ox, ay + oy, bx + ox, by + oy, crush) || !clear(t, ax - ox, ay - oy, bx - ox, by - oy, crush)) return false; } // (the way is checked down both sides as well as the middle)
-  const steps = Math.ceil(Math.hypot(bx - ax, by - ay) / (CELL / 3));
+  if (r) { const d = dm.hypot(bx - ax, by - ay) || 1, ox = (-(by - ay) / d) * r, oy = ((bx - ax) / d) * r; if (!clear(t, ax + ox, ay + oy, bx + ox, by + oy, crush) || !clear(t, ax - ox, ay - oy, bx - ox, by - oy, crush)) return false; } // (the way is checked down both sides as well as the middle)
+  const steps = Math.ceil(dm.hypot(bx - ax, by - ay) / (CELL / 3));
   let pcx = Math.floor(ax / CELL), pcy = Math.floor(ay / CELL);
   for (let k = 1; k <= steps; k++) {
     const cx = Math.floor((ax + ((bx - ax) * k) / steps) / CELL), cy = Math.floor((ay + ((by - ay) * k) / steps) / CELL);
