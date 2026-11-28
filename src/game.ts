@@ -2024,21 +2024,42 @@ export class Game {
     const S = CELL * 4, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S));
     for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) for (const u of this.grid[by * GB + bx]) if (f(u)) return;
   }
-  separate() { // (near written out: it's every pair of neighbours, every step)
+  // separate's copy of the grid: where everyone stands, their ids, and whether each flies or rides, bucket by bucket in flat tables,
+  // kept up to date as it nudges them (slot: where each id is). Most neighbours in reach of a bucket are too far off to touch,
+  // and passing over them this way reads no unit at all.
+  sepX = new Float64Array(0); sepY = new Float64Array(0); sepId = new Float64Array(0); sepFlag = new Uint8Array(0); sepAt = new Int32Array(GB * GB); slot = new Int32Array(0);
+  separate() {
     const S = CELL * 4, grid = this.grid;
+    let n = 0, k = 0, top = 0; for (const i of this.gridUsed) n += grid[i].length;
+    if (this.sepX.length < n) { const m = Math.max(n, this.sepX.length * 2); this.sepX = new Float64Array(m); this.sepY = new Float64Array(m); this.sepId = new Float64Array(m); this.sepFlag = new Uint8Array(m); }
+    const X = this.sepX, Y = this.sepY, ID = this.sepId, F = this.sepFlag;
+    for (const i of this.gridUsed) {
+      this.sepAt[i] = k;
+      for (const u of grid[i]) {
+        if (u.id >= this.slot.length) { const m = new Int32Array(Math.max(u.id + 1, this.slot.length * 2)); m.set(this.slot); this.slot = m; }
+        X[k] = u.x; Y[k] = u.y; ID[k] = u.id; F[k] = (u.def.air ? 1 : 0) | (u.ride ? 2 : 0); this.slot[u.id] = k++; top = Math.max(top, u.id);
+      }
+    }
+    const slot = this.slot;
     for (const a of this.units) {
       if (a.ride) continue; // (riders sit on their vehicle)
-      const r = a.def.radius + 30, air = !!a.def.air, lim = a.def.radius + this.gridR + 4, far = lim * lim, x0 = Math.max(0, Math.floor((a.x - r) / S)), x1 = Math.min(GB - 1, Math.floor((a.x + r) / S)), y0 = Math.max(0, Math.floor((a.y - r) / S)), y1 = Math.min(GB - 1, Math.floor((a.y + r) / S));
-      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) for (const b of grid[by * GB + bx]) {
-        if (b.id <= a.id) continue;
-        const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
-        if (d2 >= far || air !== !!b.def.air || b.ride) continue;
-        const tight = (a.squeeze ?? 0) > this.time || (b.squeeze ?? 0) > this.time, min = tight ? (a.def.radius + b.def.radius) * 0.4 : a.def.radius + b.def.radius + this.gap(a, b); // squeezing through a gap, they brush past
-        if (d2 >= min * min || d2 < 0.01) continue;
-        const d = Math.sqrt(d2), push = (min - d) * 0.4; // everyone keeps a little personal space
-        const wa = a.unloading ? 0 : b.unloading ? 1 : a.moving && !b.moving ? 0.3 : b.moving && !a.moving ? 0.7 : 0.5; // a salvager unloading holds its spot
-        this.nudge(a, (-dx / d) * push * wa * 2, (-dy / d) * push * wa * 2);
-        this.nudge(b, (dx / d) * push * (1 - wa) * 2, (dy / d) * push * (1 - wa) * 2);
+      const r = a.def.radius + 30, air = a.def.air ? 1 : 0, lim = a.def.radius + this.gridR + 4, far = lim * lim, x0 = Math.max(0, Math.floor((a.x - r) / S)), x1 = Math.min(GB - 1, Math.floor((a.x + r) / S)), y0 = Math.max(0, Math.floor((a.y - r) / S)), y1 = Math.min(GB - 1, Math.floor((a.y + r) / S));
+      const mine = a.id <= top ? slot[a.id] : -1; // (one made since the grid was sorted isn't in it)
+      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) {
+        const list = grid[by * GB + bx], at = this.sepAt[by * GB + bx];
+        for (let j = 0; j < list.length; j++) {
+          const q = at + j;
+          if (ID[q] <= a.id || F[q] !== air) continue; // (each pair once, and only two on the same level, neither riding)
+          const dx = X[q] - a.x, dy = Y[q] - a.y, d2 = dx * dx + dy * dy;
+          if (d2 >= far) continue; // further off than the widest berth it could need
+          const b = list[j], tight = (a.squeeze ?? 0) > this.time || (b.squeeze ?? 0) > this.time, min = tight ? (a.def.radius + b.def.radius) * 0.4 : a.def.radius + b.def.radius + this.gap(a, b); // squeezing through a gap, they brush past
+          if (d2 >= min * min || d2 < 0.01) continue;
+          const d = Math.sqrt(d2), push = (min - d) * 0.4; // everyone keeps a little personal space
+          const wa = a.unloading ? 0 : b.unloading ? 1 : a.moving && !b.moving ? 0.3 : b.moving && !a.moving ? 0.7 : 0.5; // a salvager unloading holds its spot
+          this.nudge(a, (-dx / d) * push * wa * 2, (-dy / d) * push * wa * 2);
+          this.nudge(b, (dx / d) * push * (1 - wa) * 2, (dy / d) * push * (1 - wa) * 2);
+          X[q] = b.x; Y[q] = b.y; if (mine >= 0) { X[mine] = a.x; Y[mine] = a.y; }
+        }
       }
     }
   }
