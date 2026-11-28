@@ -26,6 +26,7 @@ function sample() {
     r['land' + t] = Math.round((g.territory.owner.filter((o) => o === t).length / g.territory.owner.length) * 1000) / 10;
     r['cash' + t] = Math.round(g.prods[t].credits);
   }
+  r.up = g.blds.find((b) => b.type === 'uplink')?.team; // who holds the citadel's uplink
   r.clash = clash; clash = 0;
   rec.min.push(r);
 }

@@ -11,6 +11,7 @@
 //   --min 25  --mode standard|autopilot|blitz|west|...  --level easy|normal|hard|brutal  --size 272|362|452
 //   --plans red,blue (armour, air, siege, colossus or random; in autopilot, red's plan and your general's)
 //   --sides red,blue (army or swarm; in --mode west, army (the Settlers) or nations)
+//   --force tank (blue spends every factory on that one unit: the spam test)
 //   --jobs N (matches at once; the default fits in memory)  --out path (the full numbers as JSON)
 // Prints a line per match as it finishes, then a table of the middle run at every third minute (and the range
 // across runs), who was ahead or won, and how long it all took. The JSON goes to tools/out/ unless --out says.
@@ -30,12 +31,26 @@ async function one(job) {
   const [p1, p0] = job.plans;
   if (game.R.auto) { game.plan = p1; game.menu('deploy'); if (p0 !== 'random' && game.general) game.general.plan = p0; } // (AUTOPILOT: the deploy makes your general)
   else await match.start(p1, p0);
+  if (job.force) force(game, job.force);
   const t0 = performance.now();
   for (let m = 1; m <= job.min && game.state !== 'won' && game.state !== 'lost'; m++) { await match.run(m, Infinity); process.stdout.write(`@${m}\n`); } // (a line a game-minute: the progress readout)
   const ms = Math.round(performance.now() - t0), rec = match.data(), last = rec.min[rec.min.length - 1] ?? {};
-  const out = { ...job, ms, end: game.state, at: Math.round(game.time), rows: rec.min, last, fp: fingerprint(game), exact: fingerprint(game, true), units: game.units.length };
+  const out = { ...job, ms, end: game.state, at: Math.round(game.time), rows: rec.min, last, mix: [0, 1].map((t) => { const m = {}; for (const u of game.units) if (u.team === t && u.def.weapon && !u.mother) m[u.type] = (m[u.type] ?? 0) + 1; return m; }), fp: fingerprint(game), exact: fingerprint(game, true), units: game.units.length };
   process.stdout.write(JSON.stringify(out) + '\n');
   process.exit(0);
+}
+
+// --force tank: blue's computer spends every factory's turn on that one unit (the spam test: does flooding with one piece
+// beat a computer that adapts to it?). Whatever line picked it, the unit is queued at its own kind of factory (at most 6
+// waiting), so the spammer trains no faster than its factories allow. Until that unit's factory stands it plays as usual;
+// give it the plan that builds that factory early (--plans armour,air for aircraft, colossus for the Colossus).
+const FIGHTERS = ['rifle', 'rocket', 'grenadier', 'scout', 'tank', 'artillery', 'quad', 'gunship', 'bomber', 'colossus'];
+function force(game, key) {
+  const ai = (game.general && game.general.me === 0 ? game.general : null) ?? game.ais.find((a) => a.me === 0);
+  const real = game.catalog(0), on = () => game.owns(real[key].from, 0), fake = new Proxy(real, { get: (o, k) => (FIGHTERS.includes(k) && on() ? o[key] : o[k]) }); // (until its factory stands, it plays as usual)
+  Object.defineProperty(ai, 'D', { get: () => fake });
+  const q = game.prods[0].queues;
+  for (const [from, line] of Object.entries(q)) line.push = function (...jobs) { for (const j of jobs) { const to = j.def.from && j.def.from !== from ? q[j.def.from] : this; if (to.length < 6) Array.prototype.push.call(to, j); } return this.length; };
 }
 
 const progress = new Map(); // game-minutes each running match has played
@@ -66,7 +81,7 @@ function defaultJobs() {
 const median = (xs) => { const s = xs.filter((x) => x !== undefined).sort((a, b) => a - b); return s.length ? s[(s.length - 1) >> 1] : undefined; };
 const span = (xs) => { const s = xs.filter((x) => x !== undefined); return s.length ? (Math.min(...s) === Math.max(...s) ? `${s[0]}` : `${Math.min(...s)}–${Math.max(...s)}`) : '-'; };
 const secs = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}s`);
-const who = (r) => { const k = r.sides?.[0] !== r.sides?.[1] ? 'val' : 'army'; return r.end === 'won' ? 'blue won' : r.end === 'lost' ? 'red won' : (r.last[k + '0'] ?? 0) > (r.last[k + '1'] ?? 0) * 1.3 ? 'blue ahead' : (r.last[k + '1'] ?? 0) > (r.last[k + '0'] ?? 0) * 1.3 ? 'red ahead' : 'even'; }; // (sides that differ: by what the armies are worth, as a Swarm army is half again as many for the money)
+const who = (r) => { const k = r.sides?.[0] !== r.sides?.[1] || r.force ? 'val' : 'army'; return r.end === 'won' ? 'blue won' : r.end === 'lost' ? 'red won' : (r.last[k + '0'] ?? 0) > (r.last[k + '1'] ?? 0) * 1.3 ? 'blue ahead' : (r.last[k + '1'] ?? 0) > (r.last[k + '0'] ?? 0) * 1.3 ? 'red ahead' : 'even'; }; // (sides that differ: by what the armies are worth, as a Swarm army is half again as many for the money)
 
 // ---- the self-test ----
 async function check() {
@@ -87,7 +102,7 @@ async function main() {
   const maps = opt('maps', '777,4242').split(',').map(Number), runs = Number(opt('runs', 3)), min = Number(opt('min', 25));
   const mode = opt('mode', 'standard'), level = opt('level', 'normal'), size = Number(opt('size', 362)), plans = opt('plans', 'armour,armour').split(','), sides = opt('sides', 'army,army').split(',');
   const jobsN = Number(opt('jobs', defaultJobs()));
-  const jobs = maps.flatMap((map) => Array.from({ length: runs }, (_, k) => ({ map, run: k + 1, size, mode, level, plans: [plans[0], plans[1] ?? plans[0]], sides: [sides[0], sides[1] ?? sides[0]], min })));
+  const jobs = maps.flatMap((map) => Array.from({ length: runs }, (_, k) => ({ map, run: k + 1, size, mode, level, plans: [plans[0], plans[1] ?? plans[0]], sides: [sides[0], sides[1] ?? sides[0]], min, force: opt('force', undefined) })));
   console.log(`${jobs.length} matches (${maps.join(', ')} × ${runs} runs), ${min} min, ${mode}, ${level}, red ${jobs[0].sides[0]} ${jobs[0].plans[0]} vs blue ${jobs[0].sides[1]} ${jobs[0].plans[1]}, ${jobsN} at once`);
   const t0 = Date.now(); let done = 0;
   const tick = setInterval(() => { const played = done * min + [...progress.values()].reduce((a, b) => a + b, 0), all = jobs.length * min, el = Date.now() - t0; if (played) console.log(`  … ${played} of ${all} game-minutes, ${secs(el)} so far, about ${secs((el / played) * (all - played))} to go`); }, 30000);

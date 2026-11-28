@@ -2988,7 +2988,7 @@ export class Game {
     if (u.strike) { // marching on a target: once there (or as soon as it's in reach), it's the one to hit
       if (!this.alive(u.strike)) u.strike = null;
       else {
-        const there = !u.goal && !u.path.length, wv = u.wave, waits = u.team !== 0 && wv; // (the computer still waits for its whole wave)
+        const there = !u.goal && !u.path.length, wv = u.wave, waits = wv && (u.team !== 0 || this.computerLeads); // (a computer, either side, still waits for its whole wave)
         if (wv && there && wv.first < 0) wv.first = this.time;
         const all = !waits || wv.members.every((m) => !this.alive(m) || (!m.ride && !m.goal && !m.path.length)) || this.time - wv.first > 40; // everyone gathered (or a fair wait)
         // yours strike the moment they're there or have it in reach: nobody stands about waiting to be picked off
@@ -3155,8 +3155,8 @@ export class Game {
     }
     t.hp -= amt;
     if (src && this.nations(src.team) && src.type === 'rocket' && (!this.isUnit(t) || t.def.vehicle)) t.burn = this.time + BURN_T; // (WILD WEST: a fire arrow sets wagons, balloons and buildings burning)
-    if (t.team === 0 && this.time - this.alertT > 25) { // tell the player when they're hit, now and then
-      this.alertT = this.time;
+    if (t.team === 0 && this.time - (this.isUnit(t) ? this.alertT : this.alertB) > 25) { // tell the player when they're hit, now and then (the base has its own clock: a skirmish's warning used to hold back the base's until a building had already fallen)
+      if (this.isUnit(t)) this.alertT = this.time; else this.alertB = this.time;
       this.warn(this.isUnit(t) ? 'Our units are under attack!' : 'Our base is under attack!', this.posOf(t));
     }
     if (this.isUnit(t)) {
@@ -3170,7 +3170,8 @@ export class Game {
     } else if (t.hp <= 0 && t.dying < 0) {
       t.dying = 0; t.hp = 0;
       if (t === this.selBld) this.selBld = null;
-      this.bark = { who: t.team === 0 ? 'Base' : 'Field report', line: t.team === 0 ? `We've lost the ${t.name}!` : `Enemy ${t.name} destroyed.`, t: 3 };
+      if (t.team === 0) this.bark = { who: 'Base', line: `We've lost the ${t.name}!`, t: 3 };
+      else if (team === 0) this.bark = { who: 'Field report', line: `Enemy ${t.name} destroyed.`, t: 3 }; // only what your side destroyed: every building falling anywhere was reported, even out in the fog
     }
   }
 
@@ -3677,7 +3678,7 @@ export class Game {
     this.startSite(b); b.pw = o.big ? 200 : 100;
   }
   // An urgent message for the player, with an alarm.
-  alertAt: [number, number] | null = null; alertT = 0;
+  alertAt: [number, number] | null = null; alertT = 0; alertB = 0;
   // Attack markers: places your side is taking real damage. They pulse on the radar, and an arrow at
   // the edge of the screen points to any that are out of view. Space jumps to the latest.
   pings: { x: number; y: number; t: number; dmg: number; from?: [number, number] }[] = []; // from: where the last hit came from
@@ -3696,7 +3697,7 @@ export class Game {
     p.dmg += amt; p.t = 0; p.x = x; p.y = y; if (from) p.from = from;
     if (p.dmg >= 120) this.alertAt = [x, y];
   }
-  warn(line: string, at?: [number, number]) { this.bark = { who: 'Alert', line: line + (at ? '  (SPACE TO VIEW)' : ''), t: 4 }; audio.alarm(); if (at) this.alertAt = at; }
+  warn(line: string, at?: [number, number]) { this.bark = { who: 'Alert', line: line + (at ? '  (CLICK ALERT TO VIEW)' : ''), t: 4 }; audio.alarm(); if (at) this.alertAt = at; }
 
   // Where a unit on the ground falls in the draw order. Buildings go by their nearest corner (see render), so by its own
   // depth a unit beside a building's side wall, out past it but higher up the screen than that corner, would be hidden
@@ -6039,10 +6040,10 @@ export class Game {
       this.prize = { x: (best[0] + 0.5) * CELL, y: (best[1] + 0.5) * CELL, at: now + 45 };
       if (WEST) { // WILD WEST: a gold rush instead
         this.warn('Gold struck! A rush is on: strongboxes for whoever gets there first, and a claim worth holding.', [this.prize.x, this.prize.y]);
-        this.banner = { title: 'GOLD RUSH!', sub: 'STRONGBOXES AND A RICH CLAIM FOR WHOEVER GETS THERE  (SPACE TO VIEW)', t: 4, c: C.gold };
+        this.banner = { title: 'GOLD RUSH!', sub: 'STRONGBOXES AND A RICH CLAIM FOR WHOEVER GETS THERE  (CLICK ALERT TO VIEW)', t: 4, c: C.gold };
       } else {
         this.warn('A supply drop lands in 45 seconds: crates and war machines, first come first served!', [this.prize.x, this.prize.y]);
-        this.banner = { title: 'SUPPLY DROP INCOMING', sub: 'MACHINES AND CRATES FOR WHOEVER GETS THERE FIRST  (SPACE TO VIEW)', t: 4, c: C.gold };
+        this.banner = { title: 'SUPPLY DROP INCOMING', sub: 'MACHINES AND CRATES FOR WHOEVER GETS THERE FIRST  (CLICK ALERT TO VIEW)', t: 4, c: C.gold };
       }
     }
     const p = this.prize; if (!p || now < p.at) return;
@@ -6131,7 +6132,7 @@ export class Game {
       while (t.inside(t.cellOf(cx + dx * (fwd + CELL)), t.cellOf(cy + dy * (fwd + CELL)))) fwd += CELL;
       this.twister = { x0: cx - dx * back, y0: cy - dy * back, dx, dy, len: back + fwd, amp: (1 + Math.random() * 1.5) * CELL, ph: Math.random() * TAU, at: now + TWISTER_WARN };
       this.warn(`A twister touches down in ${TWISTER_WARN} seconds! Its track is marked: get clear of it.`, this.twisterAt(0));
-      this.banner = { title: 'TWISTER WARNING', sub: 'GET YOUR TROOPS OUT OF ITS PATH  (SPACE TO VIEW)', t: 4, c: '#e8a048' };
+      this.banner = { title: 'TWISTER WARNING', sub: 'GET YOUR TROOPS OUT OF ITS PATH  (CLICK ALERT TO VIEW)', t: 4, c: '#e8a048' };
     }
     const w = this.twister, sNow = this.twisterS(); if (!w) return;
     if (sNow > w.len) { this.twister = null; return; }
@@ -6320,7 +6321,7 @@ export class Game {
     this.stats.built[team]++;
     const r = f.rally ?? [ex + ox * 2 * CELL + (Math.random() - 0.5) * 30, ey + oy * 2 * CELL]; // a couple of squares out from the door
     u.goal = [r[0], r[1]]; u.path = this.route(u, r[0], r[1]);
-    if (team === 0 && u.type === 'scout') u.scouting = true; // a new scout goes exploring on its own, outside any division
+    if (team === 0 && u.type === 'scout' && !this.computerLeads) u.scouting = true; // a new scout goes exploring on its own, outside any division (a computer playing your side runs its own)
     let fed = team === 0 && u.def.weapon && u.type !== 'builder' && u.type !== 'scout' ? this.divisions.find((v) => v?.feed) : null;
     if (fed && fed.units.length >= DIV_SIZE) { // full: the next division starts and takes the new troops; with all five in use, the smallest does (they grow evenly)
       const k = this.divisions.findIndex((v) => !v || !v.units.length), small = this.divisions.reduce<Division | null>((m, v) => (v && v.units.length && (!m || v.units.length < m.units.length) ? v : m), null);
@@ -6371,7 +6372,7 @@ export class Game {
       t.oilPool(o.cx, o.cy, o.big);
       this.gushers.push({ x: ox, y: oy, t: o.big ? 5 : 3, big: o.big });
       if (finder.team !== 0) continue; // the enemy found it: only you see your own strikes
-      this.bark = o.big ? { who: 'Field report', line: 'BIG STRIKE! Build a Derrick on it. (Space: go there)', t: 5 } : { who: 'Field report', line: 'Struck oil: a small seep, but it\'ll pump. (Space: go there)', t: 5 };
+      this.bark = o.big ? { who: 'Field report', line: 'BIG STRIKE! Build a Derrick on it. (Click ALERT to go there)', t: 5 } : { who: 'Field report', line: 'Struck oil: a small seep, but it\'ll pump. (Click ALERT to go there)', t: 5 };
       this.alertAt = [ox, oy]; // Space goes to the latest alert; the radar marks it, and placing a Derrick points to it
       audio.explosion(ox, oy, o.big ? 2 : 1.2);
       this.quake(0.5, ...this.scr({ x: ox, y: oy }));
@@ -6414,7 +6415,7 @@ export class Game {
     // anything may go anywhere you've explored (a builder has to get there, and may not)
     let explored = true;
     for (let y = cy; y < cy + d.h!; y++) for (let x = cx; x < cx + d.w!; x++) if (!t.inside(x, y) || !this.vis[t.idx(x, y)]) explored = false;
-    if (!explored && team === 0) no('YOU HAVEN\'T EXPLORED THERE');
+    if (!explored && team === 0 && !this.computerLeads) no('YOU HAVEN\'T EXPLORED THERE'); // (a computer playing your side places as the enemy's does)
     return [cx, cy, ok];
   }
 

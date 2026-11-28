@@ -127,6 +127,7 @@ export class AI {
     if (this.part === 0) {
       this.noteBuildings();
       if (this.t >= this.nextIntel) { this.nextIntel = this.t + 20; this.foe = this.pickFoe(); this.scoutReport(); }
+      else this.airWatch();
       this.economy();
       this.moveCamps();
     } else if (this.part === 1) this.links();
@@ -185,6 +186,9 @@ export class AI {
     for (const u of g.units) if (u.team === 2 && u.def.weapon && !this.spotted.has(u) && sees(u.x, u.y)) this.spotted.add(u);
     for (const o of this.spotted) if (o.gone || o.done || o.dying >= 0 || ('def' in o && o.team !== 2)) this.spotted.delete(o); // cleared, claimed or destroyed
   }
+  // Aircraft come and go between reports: it counts the ones in sight every time it thinks, so a raid it saw is answered
+  // (twenty seconds apart, raiding gunships slipped between reports and nothing was built to stop them)
+  private airWatch() { const g = this.g, n = g.units.filter((u) => u.def.air && this.rival(u.team) && g.seenBy(this.me, u.x, u.y)).length; if (n > this.intel.air) this.intel.air = n; }
   // What has it seen of you? (It only counts what its side can actually see.)
   private scoutReport() {
     const g = this.g, seen = (x: number, y: number) => g.seenBy(this.me, x, y);
@@ -248,9 +252,9 @@ export class AI {
     }
     while (g.owns('depot', this.me) && q.depot.length < this.depth('depot')) {
       // the army mix leans on the plan, and answers what it has seen
-      const guns = this.plan === 'siege' ? 1 : 3;
+      const guns = this.plan === 'siege' ? 2 : 3; // a field gun for every two tanks on a siege (one for every tank was the weakest plan by far: 4 of 24 test matches won)
       const pick = mine('scout') < (this.cfg.anticipate ? 2 : 1) ? this.D.scout
-        : mine('quad') < Math.min(16, Math.ceil(i.air / 1.5) + Math.floor(i.infantry / 12)) ? this.D.quad // quad guns answer aircraft and crowds of soldiers
+        : mine('quad') < Math.min(32, Math.ceil(i.air * 2) + Math.floor(i.infantry / 12)) ? this.D.quad // quad guns answer aircraft (two for each it has seen: about their price, where one for every 1.5 was a third of it) and crowds of soldiers
         : g.owns('workshop', this.me) && mine('artillery') < Math.max(Math.ceil(mine('tank') / guns), Math.min(this.cfg.guns, Math.floor(Math.max(i.defences, [...this.known].filter((b) => DEFENCES.includes(b.type)).length) / 4))) ? this.D.artillery : this.D.tank; // field guns to crack the defences it has seen
       if (spare <= pick.cost + 100) break;
       q.depot.push({ def: pick, spent: 0 }); spare -= pick.cost;
