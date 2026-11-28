@@ -898,7 +898,7 @@ export class Game {
       }
       if (!best) continue;
       const dust = () => { const [sx, sy] = this.scr(u); for (let k = 0; k < 8; k++) this.puffs.push({ x: sx + (fx() - 0.5) * 12, y: sy - 2, vx: (fx() - 0.5) * 16, vy: -6 - fx() * 6, t: 0, life: 0.9, c: '#9a8664', s: 1 }); };
-      dust(); u.x = (best[0] + 0.5) * CELL; u.y = (best[1] + 0.5) * CELL; dust();
+      dust(); u.x = (best[0] + 0.5) * CELL; u.y = (best[1] + 0.5) * CELL; this.placed(u); dust();
       u.path = []; u.stuck = 0; u.progT = 0; u.px0 = u.x; u.py0 = u.y;
       return true;
     }
@@ -1713,8 +1713,9 @@ export class Game {
     this.updateFire(dt);
     this.buildGrid(); this.pathBudget = 30; pathStats.work = 0;
     this.updateRadar(dt);
-    for (const u of this.units) this.move(u, dt);
+    for (const u of this.units) { this.move(u, dt); this.placed(u); }
     this.separate();
+    if ((globalThis as { pathVerify?: boolean }).pathVerify) for (const u of this.units) { const k = u.id < this.slot.length ? this.slot[u.id] : -1; if (k >= 0 && this.gid[k] === u.id && (this.gx[k] !== u.x || this.gy[k] !== u.y)) throw new Error(`stale grid place: unit ${u.id}`); } // (the simulator's check: the flat copy was kept up to date)
     this.updateTrees(dt);
     this.updateLife(dt);
     this.updateSites(dt);
@@ -1874,13 +1875,19 @@ export class Game {
       const fx = dx / dist, fy = dy / dist, look = d.radius + (u.pace || d.speed) * 0.9 + 16;
       let best: Unit | null = null, bestAhead = 1e9, bestLat = 0;
       const S = CELL * 4, r = look + 14, x0 = Math.max(0, Math.floor((u.x - r) / S)), x1 = Math.min(GB - 1, Math.floor((u.x + r) / S)), y0 = Math.max(0, Math.floor((u.y - r) / S)), y1 = Math.min(GB - 1, Math.floor((u.y + r) / S));
-      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) for (const o of this.grid[by * GB + bx]) { // (near written out: every unit, every step)
-        if (o === u) continue;
-        const rx = o.x - u.x, ry = o.y - u.y, ahead = rx * fx + ry * fy;
-        if (ahead <= 0 || ahead > look || ahead >= bestAhead || o.def.air || o.ride) continue; // (riders sit on a vehicle: they're not in the way)
+      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) { // (near written out, over the grid's flat copy: every unit, every step)
+        const list = this.grid[by * GB + bx], at = this.gridAt[by * GB + bx];
+        for (let j = 0; j < list.length; j++) {
+        const q = at + j;
+        if (this.gid[q] === u.id || this.gair[q]) continue;
+        const rx = this.gx[q] - u.x, ry = this.gy[q] - u.y, ahead = rx * fx + ry * fy;
+        if (ahead <= 0 || ahead > look || ahead >= bestAhead) continue;
+        const o = list[j];
+        if (o.ride) continue; // (riders sit on a vehicle: they're not in the way)
         const lat = rx * -fy + ry * fx, room = d.radius + o.def.radius + this.gap(u, o);
         if (Math.abs(lat) > room) continue;
         best = o; bestAhead = ahead; bestLat = lat;
+        }
       }
       if (best) {
         const o: Unit = best, room = d.radius + o.def.radius + this.gap(u, o), sameSpot = !!o.goal && !!u.goal && Math.hypot(o.goal[0] - u.goal[0], o.goal[1] - u.goal[1]) < 30, same = o.moving && !sameSpot && Math.cos(angDiff(o.heading, want)) > 0.6 && (o.pace || o.def.speed) >= (u.pace || d.speed) * 0.85; // two heading for the same spot don't queue politely forever; and a faster unit passes a slower one instead of following it (a whole army on one route used to crawl at the pace of whoever was in front)
@@ -2000,12 +2007,27 @@ export class Game {
     this.gridR = 0;
     for (const u of this.units) { const i = this.bucket(u.x, u.y), g = this.grid[i]; if (!g.length) this.gridUsed.push(i); g.push(u); this.gridTeams[i] |= 1 << u.team; if (u.def.radius > this.gridR) this.gridR = u.def.radius; }
     this.teamsOk = true;
+    const n = this.units.length;
+    if (this.gx.length < n) { const m = Math.max(n, this.gx.length * 2); this.gx = new Float64Array(m); this.gy = new Float64Array(m); this.gid = new Float64Array(m); this.gair = new Uint8Array(m); }
+    let k = 0;
+    for (const i of this.gridUsed) {
+      this.gridAt[i] = k;
+      for (const u of this.grid[i]) {
+        if (u.id >= this.slot.length) { const m = new Int32Array(Math.max(u.id + 1, this.slot.length * 2)); m.set(this.slot); this.slot = m; }
+        this.gx[k] = u.x; this.gy[k] = u.y; this.gid[k] = u.id; this.gair[k] = u.def.air ? 1 : 0; this.slot[u.id] = k++;
+      }
+    }
     for (const i of this.bgridUsed) this.bgrid[i].length = 0; // buildings that can be shot, by bucket of their middle
     this.bgridUsed.length = 0;
     for (const b of this.blds) if (b.max > 0 && b.dying < 0) { const i = this.bucket((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL), g = this.bgrid[i]; if (!g.length) this.bgridUsed.push(i); g.push(b); }
     this.eyesStale = true;
   }
   gridUsed: number[] = []; bgridUsed: number[] = [];
+  // The grid's flat copy: where each unit in it stands, its id and whether it flies, bucket by bucket in the grid's order (gridAt: where
+  // each bucket starts; slot: where each id is). Most units in reach of a bucket are too far off to matter, and passing over them this
+  // way reads no unit at all. Kept up to date wherever a unit moves (see placed; the route-finder's check proves it in the simulator).
+  gx = new Float64Array(0); gy = new Float64Array(0); gid = new Float64Array(0); gair = new Uint8Array(0); gridAt = new Int32Array(GB * GB); slot = new Int32Array(0);
+  placed(u: Unit) { const k = u.id < this.slot.length ? this.slot[u.id] : -1; if (k >= 0 && this.gid[k] === u.id) { this.gx[k] = u.x; this.gy[k] = u.y; } } // (one made since the sort isn't in it)
   // which sides have units in each bucket, a bit each, so a look for enemies (or friends) passes over buckets with none;
   // until the next sort, once a unit changes sides (a claimed machine), every bucket might hold anyone
   gridTeams = new Int32Array(GB * GB); teamsOk = false;
@@ -2027,50 +2049,35 @@ export class Game {
     const S = CELL * 4, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S));
     for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) for (const u of this.grid[by * GB + bx]) if (f(u)) return;
   }
-  // separate's copy of the grid: where everyone stands, their ids, and whether each flies or rides, bucket by bucket in flat tables,
-  // kept up to date as it nudges them (slot: where each id is). Most neighbours in reach of a bucket are too far off to touch,
-  // and passing over them this way reads no unit at all.
-  sepX = new Float64Array(0); sepY = new Float64Array(0); sepId = new Float64Array(0); sepFlag = new Uint8Array(0); sepAt = new Int32Array(GB * GB); slot = new Int32Array(0);
-  separate() {
-    const S = CELL * 4, grid = this.grid;
-    let n = 0, k = 0, top = 0; for (const i of this.gridUsed) n += grid[i].length;
-    if (this.sepX.length < n) { const m = Math.max(n, this.sepX.length * 2); this.sepX = new Float64Array(m); this.sepY = new Float64Array(m); this.sepId = new Float64Array(m); this.sepFlag = new Uint8Array(m); }
-    const X = this.sepX, Y = this.sepY, ID = this.sepId, F = this.sepFlag;
-    for (const i of this.gridUsed) {
-      this.sepAt[i] = k;
-      for (const u of grid[i]) {
-        if (u.id >= this.slot.length) { const m = new Int32Array(Math.max(u.id + 1, this.slot.length * 2)); m.set(this.slot); this.slot = m; }
-        X[k] = u.x; Y[k] = u.y; ID[k] = u.id; F[k] = (u.def.air ? 1 : 0) | (u.ride ? 2 : 0); this.slot[u.id] = k++; top = Math.max(top, u.id);
-      }
-    }
-    const slot = this.slot;
+  separate() { // (near written out, over the grid's flat copy: it's every pair of neighbours, every step)
+    const S = CELL * 4, grid = this.grid, X = this.gx, Y = this.gy, ID = this.gid, AIR = this.gair;
     for (const a of this.units) {
       if (a.ride) continue; // (riders sit on their vehicle)
       const r = a.def.radius + 30, air = a.def.air ? 1 : 0, lim = a.def.radius + this.gridR + 4, far = lim * lim, x0 = Math.max(0, Math.floor((a.x - r) / S)), x1 = Math.min(GB - 1, Math.floor((a.x + r) / S)), y0 = Math.max(0, Math.floor((a.y - r) / S)), y1 = Math.min(GB - 1, Math.floor((a.y + r) / S));
-      const mine = a.id <= top ? slot[a.id] : -1; // (one made since the grid was sorted isn't in it)
       for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) {
-        const list = grid[by * GB + bx], at = this.sepAt[by * GB + bx];
+        const list = grid[by * GB + bx], at = this.gridAt[by * GB + bx];
         for (let j = 0; j < list.length; j++) {
           const q = at + j;
-          if (ID[q] <= a.id || F[q] !== air) continue; // (each pair once, and only two on the same level, neither riding)
+          if (ID[q] <= a.id || AIR[q] !== air) continue; // (each pair once, and only two on the same level)
           const dx = X[q] - a.x, dy = Y[q] - a.y, d2 = dx * dx + dy * dy;
           if (d2 >= far) continue; // further off than the widest berth it could need
-          const b = list[j], tight = (a.squeeze ?? 0) > this.time || (b.squeeze ?? 0) > this.time, min = tight ? (a.def.radius + b.def.radius) * 0.4 : a.def.radius + b.def.radius + this.gap(a, b); // squeezing through a gap, they brush past
+          const b = list[j];
+          if (b.ride) continue;
+          const tight = (a.squeeze ?? 0) > this.time || (b.squeeze ?? 0) > this.time, min = tight ? (a.def.radius + b.def.radius) * 0.4 : a.def.radius + b.def.radius + this.gap(a, b); // squeezing through a gap, they brush past
           if (d2 >= min * min || d2 < 0.01) continue;
           const d = Math.sqrt(d2), push = (min - d) * 0.4; // everyone keeps a little personal space
           const wa = a.unloading ? 0 : b.unloading ? 1 : a.moving && !b.moving ? 0.3 : b.moving && !a.moving ? 0.7 : 0.5; // a salvager unloading holds its spot
           this.nudge(a, (-dx / d) * push * wa * 2, (-dy / d) * push * wa * 2);
           this.nudge(b, (dx / d) * push * (1 - wa) * 2, (dy / d) * push * (1 - wa) * 2);
-          X[q] = b.x; Y[q] = b.y; if (mine >= 0) { X[mine] = a.x; Y[mine] = a.y; }
         }
       }
     }
   }
   gap(a: Unit, b: Unit) { return a.def.vehicle && b.def.vehicle ? 4 : a.def.vehicle || b.def.vehicle ? 3 : 1.5; } // the room people leave: more between vehicles
   nudge(u: Unit, dx: number, dy: number) {
-    if (u.def.air) { u.x += dx; u.y += dy; return; }
+    if (u.def.air) { u.x += dx; u.y += dy; this.placed(u); return; }
     const t = this.terrain, ax = t.cellOf(u.x), ay = t.cellOf(u.y), bx = t.cellOf(u.x + dx), by = t.cellOf(u.y + dy);
-    if ((ax === bx && ay === by) || t.step(ax, ay, bx, by, u.def.crush)) { u.x += dx; u.y += dy; }
+    if ((ax === bx && ay === by) || t.step(ax, ay, bx, by, u.def.crush)) { u.x += dx; u.y += dy; this.placed(u); }
   }
 
   // ------------------------------------------------------------------ drawing
@@ -3273,7 +3280,7 @@ export class Game {
     u.ride = null; c.riders = c.riders.filter((o) => o !== u);
     if (u.team === 0) audio.fx(audio.own('door', this.nations(0)), c.x, c.y);
     const a = c.heading + Math.PI / 2 + (u.seat % 2 ? Math.PI : 0) + (u.seat >> 1) * 0.5, t = this.terrain;
-    for (const r of [16, 10, 0]) { const x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r; if (t.open(t.cellOf(x), t.cellOf(y), false)) { u.x = x; u.y = y; break; } }
+    for (const r of [16, 10, 0]) { const x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r; if (t.open(t.cellOf(x), t.cellOf(y), false)) { u.x = x; u.y = y; this.placed(u); break; } }
     u.goal = null; u.path = []; u.stuck = 0; u.pace = 0;
     if (c.goal && !c.gone) { const g: [number, number] = [c.goal[0] + (u.x - c.x), c.goal[1] + (u.y - c.y)]; u.goal = g; u.amove = true; u.path = this.route(u, g[0], g[1]); } // off early (a fight on the way): on foot the rest of the way
     else if (u.spot && !hurt && Math.hypot(u.spot[0] - c.x, u.spot[1] - c.y) < 12 * CELL) { u.goal = u.spot; u.face = c.face ?? c.heading; u.path = this.route(u, u.spot[0], u.spot[1]); } // there: into its own place in the soldiers' row
