@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drawing check</title>
+<!-- One frame of a big battle, the same every time: the real game with its dice pinned, a crowd from horde-bench, a fixed
+     number of steps, nothing running in between. For speeding up the drawing without changing a pixel:
+       /tools/draw-check.html?units=3000&steps=40      (view it at 1512x945, pixel ratio 2: the owner's furthest zoom)
+     then in the console:  await drawCheck.hash()   (a hash of every pixel of the battlefield and the panel: compare before and after)
+                           await drawCheck.loop(5000) (the real frame rate: the browser's own loop drawing the frame, nothing read back. Run it
+                           first on a fresh load: reading pixels back, as hash and time do, makes Chrome draw this canvas in software from then on)
+                           await drawCheck.time(60)  (the frame's median and slow-end ms, waited for: software drawing after the first reads, see above)
+                           await drawCheck.profile(60) (where the time goes, by function: Chrome's JS self-profiling) -->
+<style>html, body { margin: 0; background: #000; overflow: hidden }</style>
+<div id="app"></div>
+<script type="module">
+  const q = new URLSearchParams(location.search), num = (k, d) => Number(q.get(k) ?? d);
+  const want = { 'conquer-size': '362', 'conquer-rules': q.get('rules') ?? 'standard', 'conquer-level': 'normal', 'conquer-players': '2', 'conquer-money': '6000', 'conquer-hints': 'off', 'conquer-learned': '1', 'conquer-side': 'army', 'conquer-foe': 'army', 'conquer-zoom': q.get('zoom') ?? '-3', 'conquer-plan': 'armour' };
+  const kept = Object.fromEntries(Object.keys(want).map((k) => [k, localStorage.getItem(k)]));
+  for (const [k, v] of Object.entries(want)) localStorage.setItem(k, v);
+  const core = await import('/tools/headless-core.js');
+  const { Game } = await import('/src/game.ts');
+  const bench = await import('/tools/horde-bench.js');
+  sessionStorage.setItem('conquer-seed', String(num('seed', 777)));
+  const g = core.make(Game, document.getElementById('app'), num('rseed', 1)); // (the real game, pictures and all, its dice pinned)
+  for (const [k, v] of Object.entries(kept)) v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+  while (g.state !== 'title' || g.bakeLater.size) await new Promise((r) => setTimeout(r, 50));
+  g.menu('deploy');
+  const r = bench.crowd(g, num('units', 3000), q.has('town'), 1);
+  for (let i = 0; i < num('steps', 40); i++) g.step(1 / 20);
+  g.centre(r.mx * 24, r.my * 24); g.vx = g.goalX = Math.round(g.goalX); g.vy = g.goalY = Math.round(g.goalY); g.shakeAt = 0;
+  for (let i = 0; i < 100; i++) g.render(); // (warmed up: pictures bake on first use, and the hills' shadows are worked out a sliver a frame without workers)
+  while (g.shadeShown !== g.shadeWant) { await new Promise((r) => setTimeout(r, 20)); g.render(); } // (or by their own worker)
+  const frame = () => { g.render(); g.ctx.getImageData(0, 0, 1, 1); };
+  const hashOf = (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let h = 2166136261; for (let i = 0; i < d.length; i += 4) h = Math.imul(h ^ (d[i] | (d[i + 1] << 8) | (d[i + 2] << 16)), 16777619) >>> 0; return h.toString(16); };
+  window.g = g;
+  window.drawCheck = {
+    units: g.units.length,
+    hash() { frame(); return { battlefield: hashOf(g.canvas), panel: hashOf(g.hud), size: [g.canvas.width, g.canvas.height], units: g.units.length }; },
+    time(n = 60) { const t = []; for (let i = 0; i < n; i++) { const t0 = performance.now(); frame(); t.push(performance.now() - t0); } t.sort((a, b) => a - b); return { median: Math.round(t[n >> 1] * 10) / 10, slow: Math.round(t[Math.floor(n * 0.9)] * 10) / 10 }; },
+    loop(ms = 5000) {
+      return new Promise((done) => { const js = []; let n = 0; const t0 = performance.now(); const f = () => { const a = performance.now(); g.render(); js.push(performance.now() - a); n++; if (performance.now() - t0 < ms) requestAnimationFrame(f); else { js.sort((x, y) => x - y); done({ fps: Math.round((n * 1000) / (performance.now() - t0)), jsMs: Math.round(js[js.length >> 1] * 10) / 10, jsSlow: Math.round(js[Math.floor(js.length * 0.9)] * 10) / 10 }); } }; requestAnimationFrame(f); });
+    },
+    profile(n = 60) {
+      const p = new Profiler({ sampleInterval: 1, maxBufferSize: 100000 });
+      for (let i = 0; i < n; i++) frame();
+      return p.stop().then((tr) => {
+        const self = new Map(), total = tr.samples.length;
+        for (const s of tr.samples) { if (s.stackId === undefined) { self.set('(idle/native)', (self.get('(idle/native)') ?? 0) + 1); continue; } const st = tr.stacks[s.stackId], f = tr.frames[st.frameId], k = `${f.name || '(anon)'}:${f.line ?? ''}`; self.set(k, (self.get(k) ?? 0) + 1); }
+        return [...self].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([k, v]) => `${Math.round((v / total) * 1000) / 10}% ${k}`);
+      });
+    },
+  };
+  document.title = 'ready';
+</script>

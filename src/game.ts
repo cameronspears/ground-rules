@@ -24,6 +24,7 @@ import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
 import { C, panel, rivets, inset, button, Button, cursor, bar, glass } from './ui';
 import { MainSide, type Internals } from './split';
+import { hillRows } from './hills';
 
 // Decoration (smoke, sparks, blasts, rubble, flares, wildlife and the people of the towns) draws its own random numbers,
 // never Math.random: the rules' dice stay the same whatever is on screen, so a match plays out the same in the browser and
@@ -445,10 +446,14 @@ function iconOf(type: string, colour: string) {
 // A small picture written pixel by pixel: px(w) clears it to w by w and hands back its pixels (one number each, as
 // rgba32 makes them), done() puts them on the picture to draw
 function pixelLayer() {
-  const c = document.createElement('canvas'); let img: ImageData | null = null, px = new Uint32Array(0);
+  const c = document.createElement('canvas'); let img: ImageData | null = null, px = new Uint32Array(0), was = new Uint32Array(0);
   return {
-    px(w: number) { if (c.width !== w) { c.width = c.height = w; img = null; } if (!img) { img = c.getContext('2d')!.createImageData(w, w); px = new Uint32Array(img.data.buffer); } px.fill(0); return px; },
-    done() { c.getContext('2d')!.putImageData(img!, 0, 0); return c; },
+    px(w: number) { if (c.width !== w) { c.width = c.height = w; img = null; } if (!img) { img = c.getContext('2d')!.createImageData(w, w); px = new Uint32Array(img.data.buffer); was = new Uint32Array(0); } px.fill(0); return px; },
+    done() { // (sent to the graphics card only when a dot moved: most frames none has, and sending it was most of the side panel's time)
+      let same = was.length === px.length; for (let i = 0; same && i < px.length; i++) if (px[i] !== was[i]) same = false;
+      if (!same) { c.getContext('2d')!.putImageData(img!, 0, 0); was = px.slice(); }
+      return c;
+    },
   };
 }
 const RGBA32 = new Map<string, number>();
@@ -640,7 +645,7 @@ export class Game {
   puffs: { x: number; y: number; vx: number; vy: number; t: number; life: number; c: string; s: number; g?: number }[] = [];
   shakeAt = 0;
   bodies: { x: number; y: number; s: Sprite; t: number; k?: string; h?: number }[] = []; // fallen soldiers (map screen point), lying a while before they fade (k, h: whose look and which way he faced, to draw him again)
-  clouds = makeClouds();
+  clouds: HTMLCanvasElement | ImageBitmap = makeClouds();
   dotLayer = pixelLayer();
   split: MainSide | null = null; // the rules' own thread, when they run on one
   batch: SpriteBatch | null = null; iconBatch: SpriteBatch | null = null; fxBatch: SpriteBatch | null = null; barBatch: SpriteBatch | null = null; // (made at the first frame drawn: the simulator draws none)
@@ -656,6 +661,8 @@ export class Game {
     addEventListener('visibilitychange', () => { if (document.hidden) void this.saveGame('auto'); }); // leaving the page (or switching away) keeps the battle
     this.load();
     (window as any).game = this;
+    // the pictures drawn many times a frame, kept on the graphics card: drawn from a canvas, each draw copied its pixels over again
+    if (typeof createImageBitmap === 'function') for (const k of ['clouds', 'glow', 'beam'] as const) createImageBitmap(this[k]).then((b) => { this[k] = b; }, () => {});
   }
 
   // ------------------------------------------------------------------ loading
@@ -2102,6 +2109,14 @@ export class Game {
     if (!this.treeCells) { const t = this.terrain; this.treeCells = new Map(); for (const row of this.trees) for (const tr of row) { const k = t.cellOf(tr.y) * N + t.cellOf(tr.x), l = this.treeCells.get(k); if (l) l.push(tr); else this.treeCells.set(k, [tr]); } }
     return this.treeCells;
   }
+  // where each tree of the map stands on screen (as scr gives it), worked out once: a tree never moves, and the ground under a
+  // standing one never changes height (a flood that changes it washes the tree away). Thousands are in view at once.
+  private treeAt: Float64Array | null = null;
+  treeSpots() {
+    if (!this.treeAt) { const t = this.terrain, a = (this.treeAt = new Float64Array(t.trees.length * 2)); t.trees.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); a[i * 2] = sx; a[i * 2 + 1] = sy - t.lift(x, y); }); }
+    return this.treeAt;
+  }
+  dropTrees(ids: number[]) { const gone = new Set(ids); for (let r = 0; r < N; r++) if (this.trees[r].some((tr) => gone.has(tr.i))) this.trees[r] = this.trees[r].filter((tr) => !gone.has(tr.i)); this.treeCells = null; } // (trees a flood took, on the page: see split.ts)
   fallingRows = new Set<number>(); // rows with a tree on its way down (only those are looked at each tick, not the whole wood)
   treeFalls(tr: { y: number; fall: number }) { tr.fall = 0; this.fallingRows.add(Math.floor(tr.y / CELL)); }
   updateTrees(dt: number) {
@@ -2279,9 +2294,9 @@ export class Game {
     // the view covers a turned rectangle of ground: walk the ground rows it touches
     let gy0 = 1e9, gy1 = -1e9;
     for (const [cx, cy] of [[vx - 40, vy - 40], [vx + this.FW + 40, vy - 40], [vx - 40, vy + this.FH + 60], [vx + this.FW + 40, vy + this.FH + 60]]) { const g = toGround(cx, cy)[1]; gy0 = Math.min(gy0, g); gy1 = Math.max(gy1, g); }
-    const r0 = Math.max(0, Math.floor(gy0 / CELL)), r1 = Math.min(N - 1, Math.floor(gy1 / CELL));
+    const r0 = Math.max(0, Math.floor(gy0 / CELL)), r1 = Math.min(N - 1, Math.floor(gy1 / CELL)), TP = this.treeSpots();
     for (let r = r0; r <= r1; r++) for (const tr of this.trees[r]) {
-      const [tx, ty] = this.scr(tr), x = tx - vx, y = ty - vy;
+      const x = TP[tr.i * 2] - vx, y = TP[tr.i * 2 + 1] - vy;
       if (x < -30 || x > this.FW + 30 || y < -60 || y > this.FH + 40) continue;
       const look = this.treeLooks[tr.v];
       const s = tr.fall < 0 ? look.stand : look.fall[tr.dir][Math.min(2, Math.floor(tr.fall / 0.17))];
@@ -2338,7 +2353,7 @@ export class Game {
       if (x < -30 || x > this.FW + 30 || y < -30 || y > this.FH + 30) continue; // (off screen first: a big war has most of its units elsewhere)
       if (!this.spot(u)) continue; // hidden in the fog, or concealed
       shown.push([u, ux, uy]);
-      const look = this.looks[u.type === 'gunship' && u.def.weapon === 'drones' && u.nest < NESTS.gunship.brood && u.brood >= 0 ? 'droneTruck' + u.nest + u.team : u.type + u.team]; // (a drone truck shows the drones it has home)
+      const look = u.type === 'gunship' && u.def.weapon === 'drones' && u.nest < NESTS.gunship.brood && u.brood >= 0 ? this.looks['droneTruck' + u.nest + u.team] : ((this.unitLooks[u.type] ??= [])[u.team] ??= this.looks[u.type + u.team]); // (a drone truck shows the drones it has home)
       const body = facing(look.frames && u.moving ? frameAt(look.frames, u.type === 'colossus' ? (u.bob * Math.PI * 2) / TITAN_STRIDE : u.bob) : look.body, u.heading + YAW); // headings are on the ground; the map is turned on screen (WILD WEST: legs and wheels go round as it moves)
       const air = !!u.def.air, gy = air ? toScreen(u.x, u.y)[1] - vy : y; // aircraft cast their shadow on the ground far below
       items.push({ y: (air ? toScreen(u.x, u.y)[1] + 4000 : this.drawDepth(u)) + (u.ride ? 12 : 0), u, body, look, gy, sp: air || u.ride ? undefined : body, sx: x, sy: y }); // (aircraft fly too high to throw a flare's shadow; riders are part of their vehicle's)
@@ -2471,7 +2486,7 @@ export class Game {
     for (const tr of this.tracers) if (this.seenAt(tr.x1, tr.y1)) drawTracer(X, tr, vx, vy);
     for (const s of this.shells) if (s.t >= 0 && this.seenAt(s.tx, s.ty)) drawShell(X, s, vx, vy); // (bombs in a stick wait their turn)
     for (const b of this.blasts) if (this.seenAt(b.x, b.y)) drawBlast(X, b, vx, vy, LOOK.ring);
-    ctx.drawImage(X.end(0), 0, 0);
+    if (!X.empty) ctx.drawImage(X.end(0), 0, 0); // (nothing in flight: nothing to lay over the screen)
     if (this.state !== 'title') { this.drawGlows(vx, vy, LOOK.glow * (1 - this.darkness())); grade(ctx, this.FW, this.FH, this.worldW(), this.darkness(), exposure(BRIGHTS[this.brightness][1])); } // (by night, drawDaylight already lit these)
     this.drawDamage(vx, vy);
     if (this.state !== 'title') { this.drawFog(vx, vy); this.drawBlips(vx, vy); }
@@ -2637,7 +2652,9 @@ export class Game {
   tag(t: number) { return t === MARAUDER ? ' (MARAUDERS)' : this.hostile(0, t) ? ' (ENEMY)' : t !== 0 && t !== 2 ? ' (ALLY)' : ''; }
   friendly(t: number) { return t !== 2 && this.ally[t] === this.ally[0]; } // you or your ally
   // a unit's pictures for one team: a Swarm side's own model where it has one (SWARM in art.ts)
+  unitLooks: Record<string, Look[]> = {}; // each kind of unit's look for each side, as the frame asks for it (this.looks bakes on first asking, and asking it costs)
   bakeUnit(key: string, team: number) {
+    this.unitLooks = {};
     const make = (this.swarm(team) && SWARM[key]) || ART[key] || (key === 'camp' ? NATIONS.camp : undefined); if (!make) return;
     if (key === 'camp' && !this.nations(team)) return; // (WILD WEST: only a side that plays the Nations ever moves its camp)
     const def = model(key, make, this.nations(team))(), n = DEFS[key]?.facings ?? (SWARM[key] ? 32 : 1), o = { facings: n, team: TEAMS[team], yaw: n === 1 ? YAW : 0, lit: n === 1 }; // (WILD WEST: the frontier's look, and the Nations' own)
@@ -3300,7 +3317,7 @@ export class Game {
       if (x < -20 || x > this.FW + 20 || y < -20 || y > this.FH + 20) continue;
       bar(ctx, x - r + 1, y - (u.def.vehicle ? r + 10 : 15), r * 2 - 1, u.hp / u.def.hp);
     }
-    this.ctx.drawImage(ctx.end(0), 0, 0);
+    if (!ctx.empty) this.ctx.drawImage(ctx.end(0), 0, 0); // (no one hurt: nothing to lay over the screen)
   }
 
   // ---- fog of war ----
@@ -3761,23 +3778,20 @@ export class Game {
     if (day.step !== this.shadeWant) { // start working out the new shadows (the old ones stay up meanwhile)
       this.shadeWant = day.step; this.shadeRow = 0;
       const tx = CELL / R; this.shadeD = [(YC * day.ux + YS * day.uy / SQ) / tx, (-YS * day.ux + YC * day.uy / SQ) / tx]; // ground texels per pixel of height
+      if (this.shadeWorker === undefined) try { // off the page: it was a millisecond and a half of every frame for a second each time the sun moved
+        const w = (this.shadeWorker = new Worker(new URL('./hills.worker.ts', import.meta.url), { type: 'module', name: 'hills' }));
+        w.onmessage = (e) => { if (e.data.step !== this.shadeWant) return; this.shadeImg!.data.set(e.data.px); this.shadeMap.getContext('2d')!.putImageData(this.shadeImg!, 0, 0); this.shadeShown = this.shadeWant; };
+        w.postMessage({ H, M, top: this.hillMax });
+      } catch { this.shadeWorker = null; }
+      if (this.shadeWorker) { this.shadeWorker.postMessage({ d: this.shadeD, step: day.step }); this.shadeRow = M; return; }
     }
     if (this.shadeRow >= M) return;
-    const [dx, dy] = this.shadeD, dl = Math.hypot(dx, dy), d = this.shadeImg.data, top = this.hillMax;
-    const dk = dl > 0 ? 0.8 / dl : 1e9; // a step of most of a texel along the ground
-    const end = Math.min(M, this.shadeRow + Math.ceil(M / 60)); // done in about a second, a sliver each frame
-    for (let y = this.shadeRow; y < end; y++) for (let x = 0; x < M; x++) {
-      const i = y * M + x, hp = H[i]; let dark = 0;
-      for (let k = dk * 0.5; k <= top - hp; k += dk) {
-        const qx = Math.round(x - dx * k), qy = Math.round(y - dy * k);
-        if (qx < 0 || qy < 0 || qx >= M || qy >= M) break;
-        if (H[qy * M + qx] >= hp + k) { dark = 255; break; }
-      }
-      d[i * 4] = 64; d[i * 4 + 1] = 78; d[i * 4 + 2] = 118; d[i * 4 + 3] = dark;
-    }
+    const end = Math.min(M, this.shadeRow + Math.ceil(M / 60)); // (no workers: done in about a second, a sliver each frame)
+    hillRows(H, M, this.hillMax, this.shadeD[0], this.shadeD[1], this.shadeRow, end, this.shadeImg.data);
     this.shadeRow = end;
     if (end >= M) { this.shadeMap.getContext('2d')!.putImageData(this.shadeImg, 0, 0); this.shadeShown = this.shadeWant; }
   }
+  shadeWorker: Worker | null | undefined = undefined;
   drawHillShade(vx: number, vy: number, day: { alpha: number }) {
     if (day.alpha <= 0 || this.shadeShown === -999) return;
     const ctx = this.ctx, s = CELL / this.hillR;
@@ -3810,14 +3824,14 @@ export class Game {
     this.lightCache.set(key, (e = { c: cv, o }));
     return e;
   }
-  beam = (() => { // a headlight's throw: bright at the lamp, widening and fading along the road
+  beam: HTMLCanvasElement | ImageBitmap = (() => { // a headlight's throw: bright at the lamp, widening and fading along the road
     const c = document.createElement('canvas'); c.width = 64; c.height = 32; const g = c.getContext('2d')!;
     const r = g.createLinearGradient(0, 0, 64, 0); r.addColorStop(0, 'rgba(255,246,214,0.95)'); r.addColorStop(0.5, 'rgba(255,236,190,0.35)'); r.addColorStop(1, 'rgba(255,230,180,0)');
     g.fillStyle = r; g.beginPath(); g.moveTo(0, 13); g.lineTo(64, 0); g.lineTo(64, 32); g.lineTo(0, 19); g.closePath(); g.fill();
     g.globalCompositeOperation = 'destination-in'; const e = g.createLinearGradient(0, 0, 0, 32); e.addColorStop(0, 'rgba(0,0,0,0)'); e.addColorStop(0.5, 'rgba(0,0,0,1)'); e.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = e; g.fillRect(0, 0, 64, 32); // soft sides
     return c;
   })();
-  glow = (() => { // one soft warm light, stamped wherever something shines
+  glow: HTMLCanvasElement | ImageBitmap = (() => { // one soft warm light, stamped wherever something shines
     const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!, r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
     r.addColorStop(0, 'rgba(255,214,150,1)'); r.addColorStop(0.35, 'rgba(255,150,70,0.45)'); r.addColorStop(1, 'rgba(255,120,40,0)');
     g.fillStyle = r; g.fillRect(0, 0, 64, 64); return c;
@@ -4832,7 +4846,9 @@ export class Game {
       for (let i = 0; i < g.length; i += 2) {
         const x = g[i] - vx, y = g[i + 1] - vy;
         if (x < 0 || y < 0 || x >= this.FW || y >= this.FH) continue;
-        const s = Math.sin(this.time * 2.3 + ((g[i] * 7 + g[i + 1] * 13) % 97));
+        const ph = this.time * 2.3 + ((g[i] * 7 + g[i + 1] * 13) % 97), r = ph - Math.floor(ph / TAU) * TAU;
+        if (r < 1.1 || r > 2.04) continue; // (only near the top of its wave can it catch the light: sin is 0.9 at 1.1198 and 2.0218, so these are certainly dark)
+        const s = Math.sin(ph);
         if (s < 0.9) continue;
         ctx.fillStyle = s > 0.985 ? '#f4f8f0' : '#8eb0b4';
         ctx.fillRect(x, y, s > 0.97 ? 2 : 1, 1);

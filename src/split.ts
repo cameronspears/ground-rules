@@ -36,7 +36,7 @@ const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook li
   'batch iconBatch fxBatch barBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +
   'frame drawLag lightLayer lctx objLayer octx hillR hillH hillMax shadeMap shadeImg shadeRow shadeWant shadeShown shadeD flareGlow lightCache beam glow ' +
   'borderVer borderHash borderSeen borderTiles modeArts cardRow hudTips hoverOn hoverT hoverSlot chips mm pickCtx stages depthBlocks mountains fogMask ' +
-  'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed players ground0 lessonSteps goals goalDone').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
+  'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed players ground0 lessonSteps goals goalDone shadeWorker treeAt unitLooks').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
 // The rules' own working tables (grids, route caches, the fog's bookkeeping): never needed on the page.
 const RULES = new Set(('grid gridUsed bgridUsed gx gy gid gair grad gveh gridAt slot gridTeams teamsOk gridR eyes eyesStale bgrid pathBudget lit litOf fogT ' +
   'fogAt fogWide fogMark treeCells fallingRows claimed claimMark wellNear wellsOf asked nextAuto').split(' '));
@@ -169,7 +169,12 @@ export class WorkerSide {
     for (const k of DRAWN_T) pass(G.terrain, k, 't.' + k);
     for (const k of SOUNDS) pass(audio, k, 'a.' + k);
     // the fog and the borders, when the rules work them out again
-    const fog = G.updateFog, land = G.updateLand;
+    const fog = G.updateFog, land = G.updateLand, flood = G.floodCell;
+    G.floodCell = (i: number) => { // (the trees it washes away: the page's own list knows nothing of it)
+      const N = Math.round(Math.sqrt(G.terrain.type.length)), y = (i / N) | 0, gone: number[] = [];
+      for (const r of [y - 1, y, y + 1]) for (const tr of G.trees[r] ?? []) if (G.terrain.idx(G.terrain.cellOf(tr.x), G.terrain.cellOf(tr.y)) === i) gone.push(tr.i);
+      flood.call(G, i); if (gone.length) this.out.ev.push(['dropTrees', gone]);
+    };
     G.updateFog = (...a: Any[]) => { fog.apply(G, a); this.fogged = true; };
     G.updateLand = (...a: Any[]) => { land.apply(G, a); this.landed = true; };
     this.ground = GROUND.map((k) => G.terrain[k].slice()); this.floods = G.floodMask.slice();

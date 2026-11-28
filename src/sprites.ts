@@ -191,6 +191,7 @@ export class SpriteBatch implements Paint {
   }
   private probe: CanvasRenderingContext2D | null = null;
 
+  get empty() { return !this.ni && !this.ns; } // nothing drawn since begin (laying its blank canvas over the screen would be a whole screen's work for nothing)
   begin(w: number, h: number) {
     if (this.full) this.reset();
     this.w = w; this.h = h; this.ns = 0; this.ni = 0; this.globalAlpha = 1;
@@ -233,8 +234,9 @@ export class SpriteBatch implements Paint {
     if (w <= 0 || h <= 0) return;
     if (this.fillStyle !== this.style) { this.style = this.fillStyle; this.styleRGBA = this.rgba(this.fillStyle as string); }
     const c = this.styleRGBA, k = this.globalAlpha, o = this.next(false), a = this.items;
-    a[o] = x; a[o + 1] = y; a[o + 2] = w; a[o + 3] = h;
-    a.fill(0, o + 4, o + 20); a[o + 15] = -1; a[o + 12] = this.white.layer;
+    a[o] = x; a[o + 1] = y; a[o + 2] = w; a[o + 3] = h; // (written out: a fill call cost more than the sixteen numbers, tens of thousands of times a frame)
+    a[o + 4] = 0; a[o + 5] = 0; a[o + 6] = 0; a[o + 7] = 0; a[o + 8] = 0; a[o + 9] = 0; a[o + 10] = 0; a[o + 11] = 0;
+    a[o + 12] = this.white.layer; a[o + 13] = 0; a[o + 14] = 0; a[o + 15] = -1; a[o + 16] = 0; a[o + 17] = 0; a[o + 18] = 0; a[o + 19] = 0;
     a[o + 20] = c[0] * k; a[o + 21] = c[1] * k; a[o + 22] = c[2] * k; a[o + 23] = c[3] * k;
   }
   // a shadow picture, re-aimed by m (screen pixels per baked pixel) about its anchor (ax, ay), standing at (x, y)
