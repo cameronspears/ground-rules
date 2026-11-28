@@ -293,7 +293,8 @@ export class Audio {
   // So it doesn't wear on you, the radio is kept for what's worth a voice (the text always shows):
   // a building done only the first of its kind; a unit ready never; a click on the same kind of unit gets an
   // answer at most every 15 s, any click every 4 s; orders at most every 4 s, so a burst of
-  // right-clicks is answered once; news at most every 12 s; the same words not twice within 6 s.
+  // right-clicks is answered once; news at most every 12 s; the same words not twice within 6 s; the builder answers a
+  // site placed at most every 15 s.
   voice(who: string, line: string, pri: Pri = 2) {
     const ctx = this.ctx;
     if (!ctx || who === 'Alert') return;
@@ -306,6 +307,7 @@ export class Audio {
     if (pri === 0 && (this.throttle('chat', 4000) || this.throttle('chat:' + v, 15000))) return;
     if (pri === 1 && this.throttle('order', 4000)) return;
     if (pri === 2 && this.throttle('news', 12000)) return;
+    if (v === 'builder' && set && !built && this.throttle('builder:site', 15000)) return; // (a site placed or queued: answered aloud at most every 15 s, so laying out a town doesn't run through her lines)
     if (this.throttle('voice:' + (set?.[0] ?? line), 6000)) return;
     const own = (l: string) => CLIPS[v + '|' + l], mine = (ls?: string[]) => ls?.some(own) ? own(pick(v + ls[0], ls.filter(own))) : undefined;
     const clip = v && this.radio ? mine(set) ?? own(line) ?? mine(ACK[v]) : undefined;

@@ -2,7 +2,8 @@
 // Swapped in for the army's lines when the side you play is the Nations; tools/voices/jobs-west.mjs records them with
 // the Nations' own voices. A skilled, proud people: confident, dry, warm with each other, funny at the Settlers' expense, never
 // a cliché. A few real Lakota words, sparingly: Hau (hello), Hoka hey (let's go), Tatanka (buffalo), Pilamaya (thank you),
-// Washte (good). The Lodge Builders are women, as the lodge's owners and raisers were.
+// Washte (good). The Lodge Builders are women, as the lodge's owners and raisers were. The builder is glad of the work and
+// glad of you: warm and a little funny, never put out (the player builds a lot, and grumbles at every site made them feel a burden).
 // (Steer clear of the words west/words.ts swaps, like TANK or SCRAP: on screen they'd come out changed.)
 type L = [string, string]; // [line, cue]
 type Barks = { select: L[]; move: L[]; attack?: L[] };
@@ -50,7 +51,7 @@ export const NATION_BARKS_CUED: Record<string, Barks> = {
   },
   builder: { // Lodge Builders: a warm, no-nonsense grandmother who has raised a hundred lodges, and owns every one of them
     select: [['Poles and covers ready.', 'cheerful'], ['Where shall we camp?', 'cheerful'], ['I have raised a hundred lodges. Yours too.', 'proud'], ['Show me the ground.', 'folksy'], ['My lodge has a better view than their fort.', 'chuckles'], ['Ready to build.', 'cheerful']],
-    move: [['Packing up.', 'cheerful'], ['The horse knows the way.', 'folksy'], ['Moving camp.', 'cheerful'], ['On my way.', 'cheerful'], ['Dragging the poles.', 'grumbling'], ['Coming.', 'folksy']],
+    move: [['Packing up.', 'cheerful'], ['The horse knows the way.', 'folksy'], ['Moving camp.', 'cheerful'], ['On my way.', 'cheerful'], ['Coming.', 'folksy']],
   },
   harvester: { // Traders: shrewd and friendly
     select: [['Good trade today.', 'cheerful'], ['Gold buys much.', 'folksy'], ['Where are the diggings?', 'cheerful'], ['The pack horse is ready.', 'folksy'], ['I know a fair price. Theirs is not it.', 'smug'], ['Hau. Trader here.', 'cheerful']],
@@ -78,10 +79,10 @@ export const NATION_LINES_CUED: Record<string, L> = {
   'Orbital strike destroyed in flight!': ['Their lightning was caught!', 'calm'], 'Barrage incoming.': ['Arrows falling.', 'calm'], 'Understood.': ['Understood.', 'calm'],
 };
 export const NATION_BUILDER_CUED: Record<string, L[]> = {
-  place: [['Breaking ground.', 'cheerful'], ['A good spot.', 'folksy'], ['Leave it with me.', 'folksy'], ['I can do that.', 'cheerful'], ['My back remembers every lodge. Going.', 'grumbling'], ['Measure twice, cut once.', 'folksy']],
-  complete: [['The lodge stands.', 'proud'], ['Washte. Built well.', 'proud'], ['There. A fine lodge.', 'proud'], ['Done, and done right.', 'proud'], ['Finished. Is there food?', 'grumbling']],
-  queued: [['Patience.', 'grumbling'], ['One thing at a time.', 'folksy'], ['Wait your turn.', 'grumbling']],
-  logs: [['Stakes going in.', 'cheerful'], ['Weaving the brush. My poor hands.', 'grumbling'], ['Sharp end out.', 'chuckles']],
+  place: [['Breaking ground.', 'cheerful'], ['A good spot.', 'folksy'], ['Leave it with me.', 'folksy'], ['I can do that.', 'cheerful'], ['Measure twice, cut once.', 'folksy']],
+  complete: [['The lodge stands.', 'proud'], ['Washte. Built well.', 'proud'], ['There. A fine lodge.', 'proud'], ['Done, and done right.', 'proud']],
+  queued: [['Leave it with me.', 'folksy'], ['I can do that.', 'cheerful'], ['A good spot.', 'folksy']], // (a site waiting its turn: she's glad of the work, never put out by it. These were 'Patience.', 'Wait your turn.')
+  logs: [['Stakes going in.', 'cheerful'], ['Sharp end out.', 'chuckles']],
 };
 export const NATION_ACK: Record<string, string[]> = {
   inf1: ['Yes.', 'On it.', 'I hear you.', 'Going.', 'Ready.', 'It will be done.'],
@@ -90,7 +91,7 @@ export const NATION_ACK: Record<string, string[]> = {
   tank: ['Yes.', 'On it.', 'We ride.', 'As you say.', 'Heard.', 'Very well.'],
   gun: ['Yes.', 'On it.', 'Patience.', 'As you say.', 'Heard.', 'Of course.'],
   salv: ['Yes.', 'On it.', 'Fair enough.', 'A deal.', 'Pilamaya.', 'Fine, fine.'],
-  builder: ['Yes.', 'On it.', 'Right.', 'I can do that.', 'Sure, grandchild.', 'Yes, yes.'],
+  builder: ['Yes.', 'On it.', 'Right.', 'I can do that.', 'Sure, grandchild.'],
   cmd: ['Understood.'],
 };
 
