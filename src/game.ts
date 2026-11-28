@@ -1,8 +1,9 @@
 // The game: a big painted map, pre-rendered pixel sprites, and the pixel-art interface,
 // all drawn into one small frame that is blown up with hard square pixels.
+import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
 import { Terrain, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask } from './terrain';
 import { hash3 } from './hash';
-const vnoise2 = (x: number, y: number) => (Math.sin(x * 0.11 + Math.sin(y * 0.07) * 2) + Math.sin(y * 0.09 + Math.sin(x * 0.05) * 2)) * 0.25 + 0.5; // a cheap wavy pattern for new water
+const vnoise2 = (x: number, y: number) => (dm.sin(x * 0.11 + dm.sin(y * 0.07) * 2) + dm.sin(y * 0.09 + dm.sin(x * 0.05) * 2)) * 0.25 + 0.5; // a cheap wavy pattern for new water
 import { bake, facing, Sprite, LIT_FALL, SUNS, bakeFrames, turned } from './bake';
 import { ART, CIVIC, LIFE, BASE, SWARM, pine, broadleaf, stump } from './art';
 import { WILD, NATIONS, EXTRAS, saguaro, sagebrush, TITAN_STRIDE } from './west';
@@ -157,7 +158,7 @@ const ROOMY = 80; // squares a unit must be able to reach for its spot to count 
 const DISCS: number[][] = [];
 function discOf(r: number) { const d: number[] = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) d.push(dx, dy); return d; }
 const PATH_WORK = 60000, REPLAN = 12000, SHARED_FAR = 12; // REPLAN: a quick re-plan on the move searches less than a fresh order; SHARED_FAR: squares off, past which a re-plan reads the shared map
-const hash1 = (n: number) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); }; // a steady random number for a seed
+const hash1 = (n: number) => { const x = dm.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); }; // a steady random number for a seed
 // One full day every ten minutes, starting mid-morning: the first dusk comes about four minutes in,
 // and a 35-minute match sees three or four nights. Phase 0 is midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset.
 // Each team's side for the kind of game in hand: the army or the Swarm in Standard, the army (as the Settlers) or the
@@ -501,7 +502,7 @@ function rgba32(hex: string) { // '#rrggbb' as one pixel's number (the bytes go 
 // themselves would, and many times faster (a big war has tens of thousands of things to draw). Each depth, rounded
 // to a millionth of a pixel, is packed with the thing's place in the list into one number and those are sorted as
 // plain numbers; then the few runs that rounded alike are put in their exact order.
-const DEPTH_IX = 2 ** 18, DEPTH_FRAC = 2 ** 20, DEPTH_LOW = -2048, DEPTH_HIGH = 30000; // (2^18 things at most; depths beyond the range sort exactly, just slower)
+const DEPTH_IX = 1 << 18, DEPTH_FRAC = 1 << 20, DEPTH_LOW = -2048, DEPTH_HIGH = 30000; // (2^18 things at most; depths beyond the range sort exactly, just slower)
 let depthKeys = new Float64Array(0);
 function byDepth<T extends { y: number }>(items: T[]): T[] {
   const n = items.length, dy = (t: T) => (t.y === t.y ? t.y : Infinity); // (no depth: last)
@@ -722,7 +723,7 @@ export class Game {
     for (const def of variants) jobs.push(() => {
       const fall: Sprite[][] = [];
       for (let dir = 0; dir < 4; dir++) {
-        const a = (dir * Math.PI) / 2 + YAW, axis = { x: Math.sin(a), y: 0, z: -Math.cos(a) }; // fall directions on the turned map
+        const a = (dir * Math.PI) / 2 + YAW, axis = { x: dm.sin(a), y: 0, z: -dm.cos(a) }; // fall directions on the turned map
         fall.push([0.5, 1.0, 1.5].map((ang) => bake(def, 'body', { tilt: { axis, angle: ang } })[0]));
       }
       this.treeLooks.push({ stand: bake(def, 'body', { lit: true })[0], fall });
@@ -946,14 +947,14 @@ export class Game {
   readyBase() {
     const t = this.terrain;
     for (const team of this.sides) {
-      const [bx, by] = t.bases[this.baseOf(team)], toMid = Math.atan2(N / 2 - by, N / 2 - bx), ax = Math.cos(toMid), ay = Math.sin(toMid);
+      const [bx, by] = t.bases[this.baseOf(team)], toMid = dm.atan2(N / 2 - by, N / 2 - bx), ax = dm.cos(toMid), ay = dm.sin(toMid);
       this.autoPlace('fieldCommand', team, Math.round(bx - ax * 5 - 1), Math.round(by - ay * 5 - 1));
       if (this.nations(team)) this.autoPlace('barracks', team, Math.round(bx - ay * 5), Math.round(by + ax * 5)); // (WILD WEST: no power and no digging: a warrior lodge instead)
       else {
       this.autoPlace('generator', team, Math.round(bx - ay * 5), Math.round(by + ax * 5));
       let sx = bx + ay * 5, sy = by - ax * 5, sd = 1e9; // the Scrapyard by the nearest scrap
-      for (let y = by - 14; y <= by + 14; y++) for (let x = bx - 14; x <= bx + 14; x++) if (t.inside(x, y) && t.scrap[t.idx(x, y)] > 0) { const d = Math.hypot(x - bx, y - by); if (d > 5 && d < sd) { sd = d; sx = x - Math.sign(x - bx) * 3; sy = y - Math.sign(y - by) * 3; } }
-      if (this.autoPlace('scrapyard', team, Math.round(sx), Math.round(sy))) { const b = this.blds[this.blds.length - 1], [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = Math.atan2(oy, ox); }
+      for (let y = by - 14; y <= by + 14; y++) for (let x = bx - 14; x <= bx + 14; x++) if (t.inside(x, y) && t.scrap[t.idx(x, y)] > 0) { const d = dm.hypot(x - bx, y - by); if (d > 5 && d < sd) { sd = d; sx = x - Math.sign(x - bx) * 3; sy = y - Math.sign(y - by) * 3; } }
+      if (this.autoPlace('scrapyard', team, Math.round(sx), Math.round(sy))) { const b = this.blds[this.blds.length - 1], [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = dm.atan2(oy, ox); }
       }
       const hq = this.hq(team); // a squad at the door from the first second (four riflemen and a scout), so the race to the first crates and sites starts at once
       if (hq) ['rifle', 'rifle', 'scout', 'rifle', 'rifle'].forEach((k, i) => { this.turnOut(DEF[k], team, hq, i - 2); this.stats.built[team]--; });
@@ -963,7 +964,7 @@ export class Game {
   autoPlace(key: string, team: number, cx0: number, cy0: number, rising = false): boolean {
     const d = DEF[key];
     for (let r = 0; r < 8; r++) for (let a = 0; a < 16; a++) {
-      const cx = Math.round(cx0 + Math.cos((a / 16) * Math.PI * 2) * r), cy = Math.round(cy0 + Math.sin((a / 16) * Math.PI * 2) * r);
+      const cx = Math.round(cx0 + dm.cos((a / 16) * Math.PI * 2) * r), cy = Math.round(cy0 + dm.sin((a / 16) * Math.PI * 2) * r);
       if (this.fits(key, cx, cy)) { this.addBld(key, team, cx, cy, d.w!, d.h!, d.name); if (rising) this.blds[this.blds.length - 1].rise = 0; return true; }
     }
     return false;
@@ -998,10 +999,10 @@ export class Game {
   door(b: Bld, crush: boolean): [number, number, number, number] {
     const t = this.terrain, mx = b.cx + b.w / 2, my = b.cy + b.h / 2, spots: [number, number][] = [];
     for (let y = b.cy - 1; y <= b.cy + b.h; y++) for (let x = b.cx - 1; x <= b.cx + b.w; x++) if (x < b.cx || y < b.cy || x >= b.cx + b.w || y >= b.cy + b.h) spots.push([x, y]);
-    spots.sort((p, q) => Math.hypot(p[0] + 0.5 - mx, p[1] - b.cy - b.h) - Math.hypot(q[0] + 0.5 - mx, q[1] - b.cy - b.h));
+    spots.sort((p, q) => dm.hypot(p[0] + 0.5 - mx, p[1] - b.cy - b.h) - dm.hypot(q[0] + 0.5 - mx, q[1] - b.cy - b.h));
     const at = spots.find(([x, y]) => t.inside(x, y) && t.open(x, y, crush) && this.room(x, y, crush) >= ROOMY);
     if (!at) return [mx * CELL, (b.cy + b.h + 0.6) * CELL, 0, 1];
-    const ox = at[0] + 0.5 - mx, oy = at[1] + 0.5 - my, l = Math.hypot(ox, oy) || 1;
+    const ox = at[0] + 0.5 - mx, oy = at[1] + 0.5 - my, l = dm.hypot(ox, oy) || 1;
     return [(at[0] + 0.5) * CELL, (at[1] + 0.5) * CELL, ox / l, oy / l];
   }
   // A ground unit that gives up on getting somewhere checks whether it's sealed in a pocket (a building put up across its only way out,
@@ -1013,7 +1014,7 @@ export class Game {
       let best: [number, number] | null = null, bd = 1e9;
       for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) {
         if (Math.max(Math.abs(x - cx), Math.abs(y - cy)) !== r || !t.inside(x, y) || !t.open(x, y, u.def.crush)) continue;
-        const dd = Math.hypot(x - cx, y - cy); if (dd < bd && this.room(x, y, u.def.crush) >= ROOMY) { bd = dd; best = [x, y]; }
+        const dd = dm.hypot(x - cx, y - cy); if (dd < bd && this.room(x, y, u.def.crush) >= ROOMY) { bd = dd; best = [x, y]; }
       }
       if (!best) continue;
       const dust = () => { const [sx, sy] = this.scr(u); for (let k = 0; k < 8; k++) this.puffs.push({ x: sx + (fx() - 0.5) * 12, y: sy - 2, vx: (fx() - 0.5) * 16, vy: -6 - fx() * 6, t: 0, life: 0.9, c: '#9a8664', s: 1 }); };
@@ -1238,7 +1239,7 @@ export class Game {
       if (M.mid) { this.pan(M.x - x, M.y - y); this.vx = this.goalX; this.vy = this.goalY; }
       M.x = x; M.y = y;
       this.traceLine();
-      if (M.down && Math.hypot(M.x - M.sx, M.y - M.sy) > 3) M.drag = true;
+      if (M.down && dm.hypot(M.x - M.sx, M.y - M.sy) > 3) M.drag = true;
       if (M.down && M.onMap) this.minimapJump();
       if (this.inMenu()) { const hit = this.menuHit(); if (hit !== this.menuOver) { this.menuOver = hit; if (hit) audio.blip(); } if (hit) this.menuHot = this.menuItems.findIndex((m) => m.id === hit); } // (a blip as the pointer reaches something new)
     });
@@ -1247,7 +1248,7 @@ export class Game {
       if (e.button === 0 && this.aiming === 'guard' && this.guardFrom) {
         const from = this.guardFrom, to = this.groundAt(M.x + this.vx, M.y + this.vy), [ax, ay] = toScreen(from[0], from[1]), [bx, by] = toScreen(to[0], to[1]);
         this.aiming = null; this.guardFrom = null;
-        if (Math.hypot(bx - ax, by - ay) > 16) this.guardWith(from, null, [from, to]);
+        if (dm.hypot(bx - ax, by - ay) > 16) this.guardWith(from, null, [from, to]);
         else { const b = this.bldAtScreen(M.x + this.vx, M.y + this.vy); this.guardWith(to, b && b.team === 0 && b.dying < 0 ? b : null, null); }
         return;
       }
@@ -1391,7 +1392,7 @@ export class Game {
     const enemy = line ? null : this.enemyAt(px, py), concrete = !!enemy && !this.isUnit(enemy) && (enemy.type === 'dam' || enemy.type === 'bridge');
     const can = (u: Unit) => !!u.def.weapon && (!concrete || WEAPONS[u.def.weapon!].kind === 'shell'); // a dam or bridge only falls to explosives
     if (enemy && sel.some(can)) { // attack!
-      const go = sel.filter(can), [ex, ey] = this.posOf(enemy), mx = go.reduce((a, u) => a + u.x, 0) / go.length, my = go.reduce((a, u) => a + u.y, 0) / go.length, far = Math.hypot(ex - mx, ey - my);
+      const go = sel.filter(can), [ex, ey] = this.posOf(enemy), mx = go.reduce((a, u) => a + u.x, 0) / go.length, my = go.reduce((a, u) => a + u.y, 0) / go.length, far = dm.hypot(ex - mx, ey - my);
       if (go.length > 1 && far > 12 * CELL) { // far off: they march there together in formation (fighting what's in the way), then all strike at once, rather than arriving one by one to be picked off
         const stand = 6 * CELL, sx = ex + ((mx - ex) / far) * stand, sy = ey + ((my - ey) / far) * stand;
         const up = this.mountUp(sel.filter((u) => !u.def.air && u.type !== 'builder')), fast = go.filter((u) => !u.ride && u.riders.length), slow = go.filter((u) => !u.ride && !u.riders.length);
@@ -1409,7 +1410,7 @@ export class Game {
     for (const u of sel) { u.forced = false; u.amove = amove || !!u.def.weapon; u.strike = null; u.wave = null; u.mopUp = null; u.gather = null; if (!amove) u.target = null; } // a plain move fights on the way too (RETREAT is how to pull out without fighting)
     { // a long attack-move by a real group: they meet short of it and go in together, rather than strung out in single file to be picked off one by one
       const mx = sel.reduce((s, u) => s + u.x, 0) / sel.length, my = sel.reduce((s, u) => s + u.y, 0) / sel.length, shift = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-      if (amove && !line && !shift && sel.length >= 6 && Math.hypot(wx - mx, gy - my) > 20 * CELL) {
+      if (amove && !line && !shift && sel.length >= 6 && dm.hypot(wx - mx, gy - my) > 20 * CELL) {
         this.orderUnits(sel.filter((u) => !u.ride && u.type !== 'builder'), wx, gy, true, true);
         this.markers.push({ x: wx, y: gy, t: 0 });
         this.bark = { who: sel[0].def.name, line: pick('formation', ['Moving up together.', 'Forming up. We go in as one.', 'Advancing in formation.']), t: 3, pri: 1 };
@@ -1422,9 +1423,9 @@ export class Game {
     // keeps everyone's place, squeezed if spread out. Either way the group moves at its slowest
     // member's pace, so they arrive together.
     const cx = sel.reduce((s, u) => s + u.x, 0) / sel.length, cy = sel.reduce((s, u) => s + u.y, 0) / sel.length;
-    const far = Math.hypot(wx - cx, gy - cy), fx = line ? line.fx : (wx - cx) / far, fy = line ? line.fy : (gy - cy) / far;
+    const far = dm.hypot(wx - cx, gy - cy), fx = line ? line.fx : (wx - cx) / far, fy = line ? line.fy : (gy - cy) / far;
     const spots = line ? this.formation(sel, wx, gy, fx, fy, line.width, true) : sel.length > 1 && far > 3 * CELL ? this.formation(sel, wx, gy, fx, fy) : null;
-    const spread = Math.max(1, ...sel.map((u) => Math.hypot(u.x - cx, u.y - cy))), fit = Math.sqrt(sel.length) * 12 + 8;
+    const spread = Math.max(1, ...sel.map((u) => dm.hypot(u.x - cx, u.y - cy))), fit = Math.sqrt(sel.length) * 12 + 8;
     const squeeze = spread > fit ? fit / spread : 1;
     const queue = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'); // Shift: add a waypoint
     const up = !queue && !line && far > 12 * CELL ? this.mountUp(sel) : null; // a long march: soldiers ride on the armour, as many as fit
@@ -1433,7 +1434,7 @@ export class Game {
     for (const u of sel) {
       const g: [number, number] = spots?.get(u) ?? [wx + (u.x - cx) * squeeze, gy + (u.y - cy) * squeeze];
       if (u.ride) { u.spot = queue ? null : g; continue; }
-      u.pace = sel.length > 1 ? paceOf.get(u) ?? 0 : 0; u.face = spots ? Math.atan2(fy, fx) : null;
+      u.pace = sel.length > 1 ? paceOf.get(u) ?? 0 : 0; u.face = spots ? dm.atan2(fy, fx) : null;
       if (queue && (u.goal || u.queue.length)) { u.queue.push(g); continue; }
       u.queue = []; u.goal = g; u.stuck = 0;
       const l = lead.get(u);
@@ -1444,7 +1445,7 @@ export class Game {
     if (walker && !queue) { // can they actually get there? if not, say so: they go as close as they can
       const probe = findPath(this.terrain, walker.x, walker.y, wx, gy, walker.def.crush), end = probe[probe.length - 1];
       const t = this.terrain, onIt = this.blds.some((b) => b.dying < 0 && t.cellOf(wx) >= b.cx && t.cellOf(wx) < b.cx + b.w && t.cellOf(gy) >= b.cy && t.cellOf(gy) < b.cy + b.h); // clicking a building is a different order
-      if (!onIt && end && (wet || t.type[t.idx(t.cellOf(wx), t.cellOf(gy))] === T.WATER || t.type[t.idx(t.cellOf(wx), t.cellOf(gy))] === T.ROCK || (!pathStats.reached && Math.hypot(end[0] - wx, end[1] - gy) > 4 * CELL))) { this.bark = { who: walker.def.name, line: "We can't get all the way there. Going as close as we can.", t: 3, pri: 1 }; return; }
+      if (!onIt && end && (wet || t.type[t.idx(t.cellOf(wx), t.cellOf(gy))] === T.WATER || t.type[t.idx(t.cellOf(wx), t.cellOf(gy))] === T.ROCK || (!pathStats.reached && dm.hypot(end[0] - wx, end[1] - gy) > 4 * CELL))) { this.bark = { who: walker.def.name, line: "We can't get all the way there. Going as close as we can.", t: 3, pri: 1 }; return; }
     }
     if (up) this.bark = { who: sel[0].def.name, line: up.walking ? `Mount up! ${up.riders.length} riding, ${up.walking} on foot.` : 'Mount up! Everyone riding.', t: 3, pri: 1 }; else this.say(sel[0], 'move');
     if (spots && !line && sel.length >= 8 && this.hints && this.setting('tip-line', '') !== 'seen') { // shown once, when it would help
@@ -1456,9 +1457,9 @@ export class Game {
   // where they stand now. Null until the drag is long enough to count.
   dragLine() {
     const M = this.mouse, sel = this.selected().filter((u) => u.team === 0);
-    if (!M.rdown || !sel.length || Math.hypot(M.x + this.vx - M.rsx, M.y + this.vy - M.rsy) < 12) return null;
+    if (!M.rdown || !sel.length || dm.hypot(M.x + this.vx - M.rsx, M.y + this.vy - M.rsy) < 12) return null;
     const [ax, ay] = this.groundAt(M.rsx, M.rsy), [bx, by] = this.groundAt(M.x + this.vx, M.y + this.vy);
-    const width = Math.hypot(bx - ax, by - ay) || 1, mx = (ax + bx) / 2, my = (ay + by) / 2;
+    const width = dm.hypot(bx - ax, by - ay) || 1, mx = (ax + bx) / 2, my = (ay + by) / 2;
     const cx = sel.reduce((s, u) => s + u.x, 0) / sel.length, cy = sel.reduce((s, u) => s + u.y, 0) / sel.length;
     let fx = -(by - ay) / width, fy = (bx - ax) / width;
     if ((cx - mx) * fx + (cy - my) * fy > 0) { fx = -fx; fy = -fy; }
@@ -1505,7 +1506,7 @@ export class Game {
     for (let i = 0; i < us.length; i++) {
       if (!left[i]) continue;
       left[i] = 0; const g = [us[i]];
-      for (let k = 0; k < g.length; k++) for (const j of filed.near(g[k].x, g[k].y, (j) => left[j] === 1 && Math.hypot(us[j].x - g[k].x, us[j].y - g[k].y) < link)) { left[j] = 0; g.push(us[j]); }
+      for (let k = 0; k < g.length; k++) for (const j of filed.near(g[k].x, g[k].y, (j) => left[j] === 1 && dm.hypot(us[j].x - g[k].x, us[j].y - g[k].y) < link)) { left[j] = 0; g.push(us[j]); }
       out.push(g);
     }
     return out.sort((a, b) => b.length - a.length);
@@ -1542,7 +1543,7 @@ export class Game {
   bunchRoutes(us: Unit[], x: number, y: number) {
     const lead = new Map<Unit, { r: [number, number][][]; cx: number; cy: number }>();
     if (us.length <= 8) return lead;
-    const cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length, spread = Math.max(...us.map((u) => Math.hypot(u.x - cx, u.y - cy)));
+    const cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length, spread = Math.max(...us.map((u) => dm.hypot(u.x - cx, u.y - cy)));
     const bunches = new Map<number, Unit[]>();
     for (const u of us) { if (u.def.air) continue; const k = spread < 10 * CELL ? 0 : Math.floor(u.y / (10 * CELL)) * 1000 + Math.floor(u.x / (10 * CELL)); const b = bunches.get(k); if (b) b.push(u); else bunches.set(k, [u]); }
     for (const b of bunches.values()) if (b.length >= 3) { const bx = b.reduce((s, u) => s + u.x, 0) / b.length, by = b.reduce((s, u) => s + u.y, 0) / b.length, r = this.sharedRoutes(bx, by, x, y); for (const u of b) lead.set(u, { r, cx: bx, cy: by }); }
@@ -1628,7 +1629,7 @@ export class Game {
       if (id === 'stop') { u.path = []; u.goal = null; u.queue = []; u.pace = 0; }
       if (id === 'scatter') {
         const a = Math.random() * Math.PI * 2, d = 20 + Math.random() * 30;
-        u.goal = [u.x + Math.cos(a) * d, u.y + Math.sin(a) * d];
+        u.goal = [u.x + dm.cos(a) * d, u.y + dm.sin(a) * d];
         u.path = this.route(u, u.goal[0], u.goal[1]);
       }
     }
@@ -1648,9 +1649,9 @@ export class Game {
       if (u.goal || u.path.length) continue;
       const cx = u.x / CELL, cy = u.y / CELL; let best: [number, number] | null = null, bs = -1e9;
       for (let k = 0; k < 60; k++) {
-        const x = (Math.random() * n) | 0, y = (Math.random() * n) | 0, v = this.vis[y * n + x], d = Math.hypot(x - cx, y - cy);
+        const x = (Math.random() * n) | 0, y = (Math.random() * n) | 0, v = this.vis[y * n + x], d = dm.hypot(x - cx, y - cy);
         if (v === 2 || d < 12 || !t.open(x, y, false)) continue;
-        const foe = Math.min(...foes.map(([fx, fy]) => Math.hypot(x - fx, y - fy)), 1e9);
+        const foe = Math.min(...foes.map(([fx, fy]) => dm.hypot(x - fx, y - fy)), 1e9);
         const sc = (v === 0 ? 40 : 15) - d * 0.35 - foe * 0.12 - this.danger0(x, y) * 30;
         if (sc > bs) { bs = sc; best = [x, y]; }
       }
@@ -1658,7 +1659,7 @@ export class Game {
     }
   }
   // how many enemy guns you know of near a square (a scout steers clear of them)
-  danger0(x: number, y: number) { let k = 0; this.near((x + 0.5) * CELL, (y + 0.5) * CELL, 8 * CELL, (o) => { if (this.hostile(0, o.team) && o.def.weapon && this.spot(o)) k++; }); for (const b of this.blds) if (this.hostile(0, b.team) && DEFENCE[b.type] && b.dying < 0 && (b.seen || this.sees((b.cx + 1) * CELL, (b.cy + 1) * CELL)) && Math.hypot(b.cx - x, b.cy - y) < 9) k += 2; return k; }
+  danger0(x: number, y: number) { let k = 0; this.near((x + 0.5) * CELL, (y + 0.5) * CELL, 8 * CELL, (o) => { if (this.hostile(0, o.team) && o.def.weapon && this.spot(o)) k++; }); for (const b of this.blds) if (this.hostile(0, b.team) && DEFENCE[b.type] && b.dying < 0 && (b.seen || this.sees((b.cx + 1) * CELL, (b.cy + 1) * CELL)) && dm.hypot(b.cx - x, b.cy - y) < 9) k += 2; return k; }
   // GUARD: the units split into squads of about eight, each holding its own spot spread over what they guard (a spot,
   // one of your buildings: a ring round it), so a big guard covers the ground instead of packing into one jam. Trouble
   // inside the ring (an enemy they can see, anything of yours being hit) draws the nearest squads, enough to outweigh it
@@ -1679,12 +1680,12 @@ export class Game {
     for (let k = 0; k < n; k++) {
       if (line) { const f = n > 1 ? k / (n - 1) : 0.5, [[ax, ay], [bx, by]] = line; spots.push(open(ax + (bx - ax) * f * 0.5, ay + (by - ay) * f * 0.5)); backs.push(open(ax + (bx - ax) * (0.5 + f * 0.5), ay + (by - ay) * (0.5 + f * 0.5))); continue; }
       const a = k * 2.39996, inner = bld ? (Math.max(bld.w, bld.h) / 2 + 2) * CELL : 0, d = inner + Math.sqrt((k + 0.5) / n) * Math.max(CELL * 2, r * 0.55 - inner);
-      spots.push(open(centre[0] + Math.cos(a) * d, centre[1] + Math.sin(a) * d));
+      spots.push(open(centre[0] + dm.cos(a) * d, centre[1] + dm.sin(a) * d));
     }
     // each unit to the nearest spot with room (eight to a squad)
     const groups: Unit[][] = spots.map(() => []);
-    for (const u of [...us].sort((p, q) => Math.hypot(p.x - centre[0], p.y - centre[1]) - Math.hypot(q.x - centre[0], q.y - centre[1]))) {
-      let bi = -1, bd = Infinity; spots.forEach(([x, y], i) => { const d = Math.hypot(u.x - x, u.y - y); if (groups[i].length < 8 && d < bd) { bd = d; bi = i; } });
+    for (const u of [...us].sort((p, q) => dm.hypot(p.x - centre[0], p.y - centre[1]) - dm.hypot(q.x - centre[0], q.y - centre[1]))) {
+      let bi = -1, bd = Infinity; spots.forEach(([x, y], i) => { const d = dm.hypot(u.x - x, u.y - y); if (groups[i].length < 8 && d < bd) { bd = d; bi = i; } });
       groups[bi].push(u);
     }
     const squads = groups.map((g, i) => ({ units: g, spot: spots[i], back: backs[i] ?? spots[i], on: null, out: false })).filter((q) => q.units.length);
@@ -1694,9 +1695,9 @@ export class Game {
   }
   // how far a point is from what a guard covers: its post, or its patrol line
   guardGap(p: (typeof this.patrols)[number], x: number, y: number) {
-    if (!p.line) return Math.hypot(x - p.at[0], y - p.at[1]);
+    if (!p.line) return dm.hypot(x - p.at[0], y - p.at[1]);
     const [[ax, ay], [bx, by]] = p.line, dx = bx - ax, dy = by - ay, k = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-    return Math.hypot(x - ax - dx * k, y - ay - dy * k);
+    return dm.hypot(x - ax - dx * k, y - ay - dy * k);
   }
   unpatrol(us: Unit[]) {
     if (!this.patrols.length) return;
@@ -1713,22 +1714,22 @@ export class Game {
       if (p.bld && (!this.alive(p.bld) || p.bld.team !== 0)) p.bld = null; // the building fell: they hold its ground
       // the threats inside the ring: what's hit, and enemies they can see (a few at most, each a few squares from the next)
       const threats: { x: number; y: number; worth: number }[] = [];
-      const add = (x: number, y: number, worth: number) => { const th = threats.find((h) => Math.hypot(h.x - x, h.y - y) < 7 * CELL); if (th) th.worth += worth; else if (threats.length < 4) threats.push({ x, y, worth }); };
+      const add = (x: number, y: number, worth: number) => { const th = threats.find((h) => dm.hypot(h.x - x, h.y - y) < 7 * CELL); if (th) th.worth += worth; else if (threats.length < 4) threats.push({ x, y, worth }); };
       for (const q of this.pings) if (q.t < 2 && this.guardGap(p, q.x, q.y) < p.r) { const [fx, fy] = q.from && this.guardGap(p, q.from[0], q.from[1]) < p.r + 12 * CELL ? q.from : [q.x, q.y]; add(fx, fy, 200); } // (to the shooter: field guns shell from outside the ring)
-      const [mx, my] = p.line ? [(p.line[0][0] + p.line[1][0]) / 2, (p.line[0][1] + p.line[1][1]) / 2] : p.at, reach = p.r + (p.line ? Math.hypot(p.line[1][0] - p.line[0][0], p.line[1][1] - p.line[0][1]) / 2 : 0);
+      const [mx, my] = p.line ? [(p.line[0][0] + p.line[1][0]) / 2, (p.line[0][1] + p.line[1][1]) / 2] : p.at, reach = p.r + (p.line ? dm.hypot(p.line[1][0] - p.line[0][0], p.line[1][1] - p.line[0][1]) / 2 : 0);
       this.near(mx, my, reach, (o) => { if (this.hostile(0, o.team) && this.spot(o) && this.guardGap(p, o.x, o.y) < p.r) add(o.x, o.y, this.costOf(o.type)); });
       // squads out answering: carry on while their fight is on and near home; else back to their spot
       for (const q of p.squads) {
         if (!q.on) continue;
-        const [cx, cy] = mid(q.units), th = threats.find((h) => Math.hypot(h.x - q.on![0], h.y - q.on![1]) < 9 * CELL);
+        const [cx, cy] = mid(q.units), th = threats.find((h) => dm.hypot(h.x - q.on![0], h.y - q.on![1]) < 9 * CELL);
         if (th && this.guardGap(p, cx, cy) < p.r * 2 + 12 * CELL) { if (idle(q.units)) { q.on = [th.x, th.y]; this.orderUnits(q.units, th.x, th.y, true); } continue; }
         q.on = null; const [gx, gy] = q.out ? q.back : q.spot; this.orderUnits(q.units, gx, gy, true);
       }
       // each threat: the nearest free squads, until what's answering it outweighs it about two to one
       for (const th of threats) { // (topped up as more of it comes into view)
         const worth = (q: (typeof p.squads)[number]) => q.units.reduce((s, u) => s + this.costOf(u.type), 0);
-        let sent = p.squads.filter((q) => q.on && Math.hypot(q.on[0] - th.x, q.on[1] - th.y) < 9 * CELL).reduce((s, q) => s + worth(q), 0);
-        for (const q of p.squads.filter((q) => !q.on).sort((a, b) => { const [ax, ay] = mid(a.units), [bx, by] = mid(b.units); return Math.hypot(ax - th.x, ay - th.y) - Math.hypot(bx - th.x, by - th.y); })) {
+        let sent = p.squads.filter((q) => q.on && dm.hypot(q.on[0] - th.x, q.on[1] - th.y) < 9 * CELL).reduce((s, q) => s + worth(q), 0);
+        for (const q of p.squads.filter((q) => !q.on).sort((a, b) => { const [ax, ay] = mid(a.units), [bx, by] = mid(b.units); return dm.hypot(ax - th.x, ay - th.y) - dm.hypot(bx - th.x, by - th.y); })) {
           if (sent >= th.worth * 2) break;
           q.on = [th.x, th.y]; this.orderUnits(q.units, th.x, th.y, true); sent += worth(q);
         }
@@ -1738,7 +1739,7 @@ export class Game {
       for (const q of p.squads) {
         if (q.on || !idle(q.units)) continue;
         if (p.line) { q.out = !q.out; const [gx, gy] = q.out ? q.back : q.spot; this.orderUnits(q.units, gx, gy, true); continue; }
-        const [cx, cy] = mid(q.units); if (Math.hypot(cx - q.spot[0], cy - q.spot[1]) > 4 * CELL) this.orderUnits(q.units, q.spot[0], q.spot[1], true); // drifted off its spot
+        const [cx, cy] = mid(q.units); if (dm.hypot(cx - q.spot[0], cy - q.spot[1]) > 4 * CELL) this.orderUnits(q.units, q.spot[0], q.spot[1], true); // drifted off its spot
       }
     }
   }
@@ -1748,8 +1749,8 @@ export class Game {
     const ctx = this.ctx, t = this.terrain, M = this.mouse;
     const at = (x: number, y: number) => { const [sx, sy] = toScreen(x, y); return [sx - vx, sy - t.lift(x, y) - vy]; };
     const dot = (x: number, y: number, c: string) => { const [px, py] = at(x, y); ctx.fillStyle = C.ink; ctx.fillRect(Math.round(px) - 1, Math.round(py) - 1, 4, 4); ctx.fillStyle = c; ctx.fillRect(Math.round(px), Math.round(py), 2, 2); };
-    const ring = (x: number, y: number, r: number, c: string) => { const n = Math.max(24, Math.round(r / 6)); for (let k = 0; k < n; k++) { const a = (k / n) * TAU + this.time * 0.3; dot(x + Math.cos(a) * r, y + Math.sin(a) * r, c); } };
-    const line = (a: [number, number], b: [number, number], c: string) => { const n = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let d = (this.time * 20) % 10; d < n; d += 10) dot(a[0] + ((b[0] - a[0]) * d) / n, a[1] + ((b[1] - a[1]) * d) / n, c); };
+    const ring = (x: number, y: number, r: number, c: string) => { const n = Math.max(24, Math.round(r / 6)); for (let k = 0; k < n; k++) { const a = (k / n) * TAU + this.time * 0.3; dot(x + dm.cos(a) * r, y + dm.sin(a) * r, c); } };
+    const line = (a: [number, number], b: [number, number], c: string) => { const n = dm.hypot(b[0] - a[0], b[1] - a[1]); for (let d = (this.time * 20) % 10; d < n; d += 10) dot(a[0] + ((b[0] - a[0]) * d) / n, a[1] + ((b[1] - a[1]) * d) / n, c); };
     for (const p of this.patrols) {
       if (!p.units.some((u) => u.selected)) continue;
       const c = p.squads.some((q) => q.on) ? C.bad : '#9ad0ff';
@@ -1773,7 +1774,7 @@ export class Game {
     for (const [key, us] of groups) {
       const cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length;
       const red = key !== 'move', [tx, ty] = red ? this.posOf(key as Unit | Bld) : [us.reduce((s, u) => s + u.goal![0], 0) / us.length, us.reduce((s, u) => s + u.goal![1], 0) / us.length];
-      const col = red ? C.bad : C.warn, n = Math.hypot(tx - cx, ty - cy);
+      const col = red ? C.bad : C.warn, n = dm.hypot(tx - cx, ty - cy);
       for (let d = (this.time * 30) % 12; d < n; d += 12) { const [px, py] = at(cx + ((tx - cx) * d) / n, cy + ((ty - cy) * d) / n); ctx.fillStyle = C.ink; ctx.fillRect(px - 1, py - 1, 3, 3); ctx.fillStyle = col; ctx.fillRect(px, py, 1, 1); }
       const [px, py] = at(tx, ty), r = 6 + (Math.floor(this.time * 4) % 2);
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.fillStyle = C.ink; ctx.fillRect(px + dx * r - (dy ? 1 : 0), py + dy * r - (dx ? 1 : 0), dy ? 3 : 1, dx ? 3 : 1); ctx.fillStyle = col; for (let k = 3; k <= r; k++) ctx.fillRect(px + dx * k, py + dy * k, 1, 1); }
@@ -1783,8 +1784,8 @@ export class Game {
     us = us.filter((u) => this.alive(u) && u.def.weapon && !u.def.air && !u.enter);
     if (!us.length) return 0;
     const team = us[0].team, cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length;
-    const home = this.blds.filter((b) => b.team === team && b.dying < 0 && b.rise >= 1 && (b.type === 'fieldCommand' || b.type === 'repairYard')).map((b) => this.posOf(b)).sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy))[0];
-    if (!home || Math.hypot(home[0] - cx, home[1] - cy) < 6 * CELL) return 0;
+    const home = this.blds.filter((b) => b.team === team && b.dying < 0 && b.rise >= 1 && (b.type === 'fieldCommand' || b.type === 'repairYard')).map((b) => this.posOf(b)).sort((a, b) => dm.hypot(a[0] - cx, a[1] - cy) - dm.hypot(b[0] - cx, b[1] - cy))[0];
+    if (!home || dm.hypot(home[0] - cx, home[1] - cy) < 6 * CELL) return 0;
     this.orderUnits(us, home[0], home[1], false);
     for (const u of us) { u.fallBack = true; u.target = null; u.pace = 0; }
     return us.length;
@@ -1800,13 +1801,13 @@ export class Game {
     return toGround(sx, sy);
   }
   // where a ground point is drawn on screen (map space; subtract the view to get frame pixels)
-  scr(p: { x: number; y: number; def?: UnitDef; id?: number }): [number, number] { const [sx, sy] = toScreen(p.x, p.y); return [sx, sy - (p.def?.air ? ALT + Math.sin(this.time * 2 + (p.id ?? 0)) * 1.5 : this.terrain.lift(p.x, p.y))]; }
+  scr(p: { x: number; y: number; def?: UnitDef; id?: number }): [number, number] { const [sx, sy] = toScreen(p.x, p.y); return [sx, sy - (p.def?.air ? ALT + dm.sin(this.time * 2 + (p.id ?? 0)) * 1.5 : this.terrain.lift(p.x, p.y))]; }
   onScreen(u: Unit) { const [x, y] = this.scr(u), sx = x - this.vx, sy = y - this.vy; return sx > 0 && sx < this.worldW() && sy > 0 && sy < this.FH; }
   unitAt(wx: number, wy: number) {
     let best: Unit | null = null, bd = 9;
     for (const u of this.units) {
       const [sx, sy] = this.scr(u);
-      const d = Math.hypot(sx - wx, sy - (u.def.vehicle ? 4 : 3) - wy) - u.def.radius * 0.6;
+      const d = dm.hypot(sx - wx, sy - (u.def.vehicle ? 4 : 3) - wy) - u.def.radius * 0.6;
       if (d < bd) { bd = d; best = u; }
     }
     return best;
@@ -1839,8 +1840,8 @@ export class Game {
     this.traceLine();
     this.goalX = Math.max(CAM.x0 - 8, Math.min(CAM.x0 + CAM.w - this.worldW() + 8, this.goalX)); // the camera keeps to the playable rectangle
     this.goalY = Math.max(CAM.y0 - 24, Math.min(CAM.y0 + CAM.h - this.FH + 8, this.goalY));
-    this.vx += (this.goalX - this.vx) * (1 - Math.exp(-dt * 14));
-    this.vy += (this.goalY - this.vy) * (1 - Math.exp(-dt * 14));
+    this.vx += (this.goalX - this.vx) * (1 - dm.exp(-dt * 14));
+    this.vy += (this.goalY - this.vy) * (1 - dm.exp(-dt * 14));
     if (this.split) { this.split.pump(dt); return; } // (the rules' own thread steps them, when asked: see split.ts)
     // The battle's rules run in fixed steps, 20 a second whatever the screen's rate (as the simulator plays them). The screen
     // draws between the last two finished steps (see render), so a step may be worked through over several frames: in the
@@ -1921,17 +1922,17 @@ export class Game {
     if (dt > 0) for (const u of this.units) { // a vehicle's hull rocks on its springs as it pulls away and brakes: back as it sets off, forward as it stops (looks only)
       if (!u.def.vehicle || u.def.air) continue;
       if (u.lx !== u.lx) { u.lx = u.x; u.ly = u.y; }
-      const v = ((u.x - u.lx) * Math.cos(u.heading) + (u.y - u.ly) * Math.sin(u.heading)) / dt, was = u.fwd; // (only speed along the way it faces: crowds jostle sideways)
+      const v = ((u.x - u.lx) * dm.cos(u.heading) + (u.y - u.ly) * dm.sin(u.heading)) / dt, was = u.fwd; // (only speed along the way it faces: crowds jostle sideways)
       u.lx = u.x; u.ly = u.y; u.fwd += (v - u.fwd) * Math.min(1, dt * 15); // (smoothed: one jostled frame isn't a lurch)
       const w = 14 / Math.sqrt(u.def.radius / 10), dv = u.fwd - was; // the heavier, the slower it sways
-      if (dv < -u.def.speed * 0.25 && u.lurchV >= 0 && Math.abs(u.lurch) < 0.3 && u.def.radius >= 10) { const [sx, sy] = this.scr(u); for (let k = 0; k < 3; k++) this.puffs.push({ x: sx + Math.cos(u.heading + YAW) * u.def.radius + (fx() - 0.5) * 6, y: sy, vx: (fx() - 0.5) * 8, vy: -3 - fx() * 3, t: 0, life: 0.7, c: '#9a8664', s: 1 }); } // a hard stop throws up dust under the nose
+      if (dv < -u.def.speed * 0.25 && u.lurchV >= 0 && Math.abs(u.lurch) < 0.3 && u.def.radius >= 10) { const [sx, sy] = this.scr(u); for (let k = 0; k < 3; k++) this.puffs.push({ x: sx + dm.cos(u.heading + YAW) * u.def.radius + (fx() - 0.5) * 6, y: sy, vx: (fx() - 0.5) * 8, vy: -3 - fx() * 3, t: 0, life: 0.7, c: '#9a8664', s: 1 }); } // a hard stop throws up dust under the nose
       u.lurchV += -dv * 2 + (-u.lurch * w * w - u.lurchV * w * 0.7) * dt; // a kick from the change in speed, then a damped spring
       u.lurch += u.lurchV * dt;
     }
     for (const u of this.units) if (u.type === 'colossus' && u.moving && !this.swarm(u.team) && Math.floor(u.bob / 6) !== u.stepN) { // (the Hive crawls on tracks) // the Colossus's footfalls thud: the ground shakes and dust rings out
       u.stepN = Math.floor(u.bob / 6);
       const [sx, sy] = this.scr(u); this.quake(0.35, sx, sy); audio.thud(u.x, u.y, this.nations(u.team));
-      for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; this.puffs.push({ x: sx + Math.cos(a) * 10, y: sy + Math.sin(a) * 5, vx: Math.cos(a) * 14, vy: Math.sin(a) * 7 - 3, t: 0, life: 0.7, c: '#9a8664', s: 1 + (k & 1) }); }
+      for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; this.puffs.push({ x: sx + dm.cos(a) * 10, y: sy + dm.sin(a) * 5, vx: dm.cos(a) * 14, vy: dm.sin(a) * 7 - 3, t: 0, life: 0.7, c: '#9a8664', s: 1 + (k & 1) }); }
     }
     if (fx() < dt * 8) { // EMP: crackling blue sparks over whatever it has switched off
       for (const u of this.units) if (u.stun > this.time && fx() < 0.3 && this.sees(u.x, u.y)) { const [sx, sy] = this.scr(u); this.puffs.push({ x: sx + (fx() - 0.5) * 10, y: sy - 6 - fx() * 6, vx: (fx() - 0.5) * 30, vy: -10, t: 0, life: 0.25, c: fx() < 0.5 ? '#a8e8ff' : '#ffffff', s: 1 }); }
@@ -1950,7 +1951,7 @@ export class Game {
       if (this.stampedes.length) this.stampedeTick(dt);
     }
     if (this.R.auto) this.radioTick(dt);
-    for (const p of this.pings) { p.t += dt; p.dmg *= Math.exp(-dt * 0.1); }
+    for (const p of this.pings) { p.t += dt; p.dmg *= dm.exp(-dt * 0.1); }
     this.pings = this.pings.filter((p) => p.t < 8); // eight quiet seconds and it's over
     this.markers = this.markers.filter((m) => m.t < 0.6);
     this.checkPlaces();
@@ -1988,7 +1989,7 @@ export class Game {
     if (u.ride) { // riding: sit on the hull, facing the way it goes
       const c = u.ride;
       if (c.gone) { this.dismount(u, true); return; }
-      const ox = [-5, 5][u.seat % 2], oy = [-4, 4, 0][Math.min(2, u.seat >> 1)], ca = Math.cos(c.heading), sa = Math.sin(c.heading);
+      const ox = [-5, 5][u.seat % 2], oy = [-4, 4, 0][Math.min(2, u.seat >> 1)], ca = dm.cos(c.heading), sa = dm.sin(c.heading);
       u.x = c.x + oy * ca - ox * sa; u.y = c.y + oy * sa + ox * ca; u.heading = u.tHead = c.heading;
       return;
     }
@@ -2029,14 +2030,14 @@ export class Game {
     }
     if (!u.path.length) {
       if (u.goal && d.air) { u.path = [u.goal]; return; }
-      if (u.goal && Math.hypot(u.goal[0] - u.x, u.goal[1] - u.y) > 6) {
+      if (u.goal && dm.hypot(u.goal[0] - u.x, u.goal[1] - u.y) > 6) {
         if (u.target && d.weapon && this.reach(u.x, u.y, u.target) <= WEAPONS[d.weapon].range) return; // stopped to fight on the way: not stuck, it carries on once the fight's over (it used to count each pause as a failed try and give up)
         if (this.pathBudget <= 0 || pathStats.work > PATH_WORK) return; // enough route planning this frame: try again next frame
         if (u.stuck < 3) {
           this.pathBudget--; const p = this.replan(u, u.goal, u.stuck ? undefined : REPLAN); if (!p) return; u.path = p; // (none yet: the shared map works on, next step)
           const end = u.path[u.path.length - 1];
-          if (pathStats.reached && (!end || (Math.hypot(end[0] - u.x, end[1] - u.y) < CELL && Math.hypot(end[0] - u.goal[0], end[1] - u.goal[1]) > CELL / 2))) { u.path = []; u.goal = null; u.pace = 0; return; } // the nearest it can get is where it stands (its spot is inside a building or walled off): it's there (it used to re-plan every frame and stand there for good)
-          if (!pathStats.reached && end && Math.hypot(end[0] - u.x, end[1] - u.y) < CELL * 1.5) u.path = []; // can't get there, and the nearest it can get is a step away: no headway (it used to take the step, count arriving as progress, and re-plan every frame for good)
+          if (pathStats.reached && (!end || (dm.hypot(end[0] - u.x, end[1] - u.y) < CELL && dm.hypot(end[0] - u.goal[0], end[1] - u.goal[1]) > CELL / 2))) { u.path = []; u.goal = null; u.pace = 0; return; } // the nearest it can get is where it stands (its spot is inside a building or walled off): it's there (it used to re-plan every frame and stand there for good)
+          if (!pathStats.reached && end && dm.hypot(end[0] - u.x, end[1] - u.y) < CELL * 1.5) u.path = []; // can't get there, and the nearest it can get is a step away: no headway (it used to take the step, count arriving as progress, and re-plan every frame for good)
           if (!pathStats.reached && this.time - u.firedAt > 3) u.stuck++;
         } // a quick search first, a full one once that falls short; only a search that can't find the way counts as a failed try (a jam that made it re-plan three times used to make it give up for good, on open ground; and a re-plan after stopping to shoot isn't one either)
         else if (!this.climbOut(u)) { u.goal = null; u.avoid = (u.avoid ?? 0) + 1; } // can't get there: sealed in, it scrambles out and tries again; otherwise it gives up rather than sit forever
@@ -2044,32 +2045,32 @@ export class Game {
       return;
     }
     if ((u.progT += dt) > 3) { // three seconds with a route and no real progress: squeeze past, or plan again
-      if (Math.hypot(u.x - u.px0, u.y - u.py0) < d.speed * 3 * 0.35) u.squeeze = this.time + 3; // hemmed in for a while: politeness gives way, it squeezes past whoever is in the way
-      if (Math.hypot(u.x - u.px0, u.y - u.py0) < 6 && !u.target) u.path = []; // no headway at all: plan afresh from here (it used to skip the waypoint and cut straight at whatever it was going round, then drop the order)
+      if (dm.hypot(u.x - u.px0, u.y - u.py0) < d.speed * 3 * 0.35) u.squeeze = this.time + 3; // hemmed in for a while: politeness gives way, it squeezes past whoever is in the way
+      if (dm.hypot(u.x - u.px0, u.y - u.py0) < 6 && !u.target) u.path = []; // no headway at all: plan afresh from here (it used to skip the waypoint and cut straight at whatever it was going round, then drop the order)
       u.progT = 0; u.px0 = u.x; u.py0 = u.y;
       if (!u.path.length) return;
     }
     // Drive like a driver: near a turn, if the way to the turn after is open (as wide as the vehicle), cut the corner
     // and head straight for it (aiming for each point exactly made vehicles circle back round it, wall to wall)
-    if (u.path.length > 1 && !d.air) { const [ax, ay] = u.path[0]; if (Math.hypot(ax - u.x, ay - u.y) < 30 && clearLine(t, u.x, u.y, u.path[1][0], u.path[1][1], d.crush, d.radius * 0.7)) u.path.shift(); }
+    if (u.path.length > 1 && !d.air) { const [ax, ay] = u.path[0]; if (dm.hypot(ax - u.x, ay - u.y) < 30 && clearLine(t, u.x, u.y, u.path[1][0], u.path[1][1], d.crush, d.radius * 0.7)) u.path.shift(); }
     const [px, py] = u.path[0];
-    const dx = px - u.x, dy = py - u.y, dist = Math.hypot(dx, dy);
+    const dx = px - u.x, dy = py - u.y, dist = dm.hypot(dx, dy);
     // the last step: if someone is already standing on the spot, close enough counts
     // a waypoint someone else is already standing on counts as reached once you're close (otherwise two
     // units heading for the same spot shove each other round it forever)
     let crowded = false;
-    if (dist < 18 && dist >= (u.path.length > 1 ? 12 : 1.5)) this.near(px, py, 24, (o) => (crowded = o !== u && !o.ride && Math.hypot(o.x - px, o.y - py) < o.def.radius + u.def.radius + 2));
+    if (dist < 18 && dist >= (u.path.length > 1 ? 12 : 1.5)) this.near(px, py, 24, (o) => (crowded = o !== u && !o.ride && dm.hypot(o.x - px, o.y - py) < o.def.radius + u.def.radius + 2));
     if (dist < (crowded ? 18 : u.path.length > 1 ? 12 : 1.5)) {
       u.path.shift(); u.stuck = 0; // real progress: a unit that stopped to fight on the way isn't stuck (three such stops used to make it give up its order)
       if (!u.path.length) {
-        if (u.goal && Math.hypot(u.goal[0] - u.x, u.goal[1] - u.y) > 2 * CELL) return; // the end of a detour (a chase on the way), not of the order: it plans the rest next frame
+        if (u.goal && dm.hypot(u.goal[0] - u.x, u.goal[1] - u.y) > 2 * CELL) return; // the end of a detour (a chase on the way), not of the order: it plans the rest next frame
         u.goal = null;
         const next = u.queue.shift();
         if (next) { u.goal = next; u.path = this.route(u, next[0], next[1]); } else u.pace = 0;
       }
       return;
     }
-    let want = Math.atan2(dy, dx), ease = 1;
+    let want = dm.atan2(dy, dx), ease = 1;
     // Driving like people do: look ahead along the way you're going. Someone going your way just in
     // front? Ease off and follow at a gap. Someone standing there, coming at you or crossing? Steer
     // round them, keeping to the right when it's head-on. (Aircraft have the sky to themselves.)
@@ -2093,7 +2094,7 @@ export class Game {
         }
       }
       if (best) {
-        const o: Unit = best, room = d.radius + o.def.radius + this.gap(u, o), sameSpot = !!o.goal && !!u.goal && Math.hypot(o.goal[0] - u.goal[0], o.goal[1] - u.goal[1]) < 30, same = o.moving && !sameSpot && Math.cos(angDiff(o.heading, want)) > 0.6 && (o.pace || o.def.speed) >= (u.pace || d.speed) * 0.85; // two heading for the same spot don't queue politely forever; and a faster unit passes a slower one instead of following it (a whole army on one route used to crawl at the pace of whoever was in front)
+        const o: Unit = best, room = d.radius + o.def.radius + this.gap(u, o), sameSpot = !!o.goal && !!u.goal && dm.hypot(o.goal[0] - u.goal[0], o.goal[1] - u.goal[1]) < 30, same = o.moving && !sameSpot && dm.cos(angDiff(o.heading, want)) > 0.6 && (o.pace || o.def.speed) >= (u.pace || d.speed) * 0.85; // two heading for the same spot don't queue politely forever; and a faster unit passes a slower one instead of following it (a whole army on one route used to crawl at the pace of whoever was in front)
         const parked = o.team === u.team && !o.goal && !o.path.length && !o.moving && !o.target && o.type !== 'harvester' && !o.buildSite;
         let gave = false;
         if (parked && !same) { // one of ours standing about in the way: it shuffles aside to let us by, as a soldier would for a passing tank
@@ -2104,8 +2105,8 @@ export class Game {
         }
         if (same && !gave) ease = Math.max(0, Math.min(1, (bestAhead - room) / 10)); // follow at a gap (if it's making room, just keep going)
         else if (!gave && !(o.goal === null && u.path.length === 1 && dist < 30)) { // steer round (not when it's standing on our own spot: arriving handles that)
-          const oncoming = o.moving && Math.cos(angDiff(o.heading, want)) < -0.5, side = oncoming || Math.abs(bestLat) < 2 ? 1 : -Math.sign(bestLat), turnBy = Math.min(1.1, (1 - bestAhead / look) * 1.6 + 0.25); // pass on the side away from them; oncoming, always keep right (everyone picking the same side sorts two streams into two lanes; dodging whichever way was clear wove them into a jam)
-          const cx0 = t.cellOf(u.x), cy0 = t.cellOf(u.y), clear = (a: number) => { const r = d.radius + 10, x1 = t.cellOf(u.x + Math.cos(a) * r), y1 = t.cellOf(u.y + Math.sin(a) * r); return (x1 === cx0 && y1 === cy0) || t.step(cx0, cy0, x1, y1, d.crush); }; // only swerve onto ground we can drive on
+          const oncoming = o.moving && dm.cos(angDiff(o.heading, want)) < -0.5, side = oncoming || Math.abs(bestLat) < 2 ? 1 : -Math.sign(bestLat), turnBy = Math.min(1.1, (1 - bestAhead / look) * 1.6 + 0.25); // pass on the side away from them; oncoming, always keep right (everyone picking the same side sorts two streams into two lanes; dodging whichever way was clear wove them into a jam)
+          const cx0 = t.cellOf(u.x), cy0 = t.cellOf(u.y), clear = (a: number) => { const r = d.radius + 10, x1 = t.cellOf(u.x + dm.cos(a) * r), y1 = t.cellOf(u.y + dm.sin(a) * r); return (x1 === cx0 && y1 === cy0) || t.step(cx0, cy0, x1, y1, d.crush); }; // only swerve onto ground we can drive on
           const by = [side * turnBy, side * turnBy * 0.5, side * 0.25, -side * turnBy, -side * turnBy * 0.5].find((a) => clear(want + a)); // a hard swerve, else a gentle drift (on a narrow bridge a swerve points into the water: a drift still gets two lanes by)
           if (by !== undefined) want += by;
           else { u.squeeze = this.time + 1.5; o.squeeze = this.time + 1.5; } // a one-lane gap: squeeze past each other slowly, as people do
@@ -2117,11 +2118,11 @@ export class Game {
     const turn = d.turn * dt;
     u.heading += Math.max(-turn, Math.min(turn, diff));
     diff = angDiff(u.heading, want);
-    const go = d.vehicle ? Math.max(0, (Math.cos(diff) + 0.3) / 1.3) ** 1.5 : 1; // a vehicle slows into a turn but keeps rolling (it stopped dead for anything past about 45°)
+    const go = d.vehicle ? dm.pow(Math.max(0, (dm.cos(diff) + 0.3) / 1.3), 1.5) : 1; // a vehicle slows into a turn but keeps rolling (it stopped dead for anything past about 45°)
     const ground = d.air ? -1 : t.type[t.idx(t.cellOf(u.x), t.cellOf(u.y))];
     const road = ground === T.ROAD || ground === T.BRIDGE ? (d.vehicle ? 1.3 : 1.1) : 1; // roads are quicker
     const step = Math.min(dist, (u.pace || this.speedOf(u)) * (u.fallBack ? 1.2 : 1) * road * dt * go * ease);
-    const nx = u.x + Math.cos(u.heading) * step, ny = u.y + Math.sin(u.heading) * step;
+    const nx = u.x + dm.cos(u.heading) * step, ny = u.y + dm.sin(u.heading) * step;
     const ax = t.cellOf(u.x), ay = t.cellOf(u.y), bx = t.cellOf(nx), by = t.cellOf(ny);
     if (d.air || (ax === bx && ay === by) || t.step(ax, ay, bx, by, d.crush)) { u.x = Math.max(0, Math.min(MAPSIZE - 1, nx)); u.y = Math.max(0, Math.min(MAPSIZE - 1, ny)); }
     else if (bx !== ax && t.step(ax, ay, bx, ay, d.crush) && Math.abs(nx - u.x) > 0.05) u.x = nx; // bumped an edge: slide along it, as a driver would,
@@ -2135,20 +2136,20 @@ export class Game {
     u.bob += dt * 10;
     if (d.track && u.moving) {
       u.trackAcc += step;
-      while (u.trackAcc > 1) { u.trackAcc -= 1; t.track(u.x - Math.cos(u.heading) * 8, u.y - Math.sin(u.heading) * 8, u.heading, d.track); }
+      while (u.trackAcc > 1) { u.trackAcc -= 1; t.track(u.x - dm.cos(u.heading) * 8, u.y - dm.sin(u.heading) * 8, u.heading, d.track); }
     }
     if (u.enter && this.reach(u.x, u.y, u.enter) < (u.goal ? 30 : 54)) this.enter(u, u.enter); // at its edge, on any open side (or stopped just short of it, jostled by a crowd round the door: it used to stand there for good)
     if (d.crush && u.moving) this.crush(u);
     if (u.type === 'colossus' && u.moving) { // too big to stop for anything on the ground
       const under: Unit[] = [];
-      this.near(u.x, u.y, 30, (o) => { if (!o.def.air && !o.ride && o.type !== 'colossus' && (!o.def.vehicle || u.type === 'colossus') && this.hostile(u.team, o.team) && Math.hypot(o.x - u.x, o.y - u.y) < u.def.radius) under.push(o); });
+      this.near(u.x, u.y, 30, (o) => { if (!o.def.air && !o.ride && o.type !== 'colossus' && (!o.def.vehicle || u.type === 'colossus') && this.hostile(u.team, o.team) && dm.hypot(o.x - u.x, o.y - u.y) < u.def.radius) under.push(o); });
       for (const o of under) { if (o.def.vehicle) this.damage(o, 500 * dt, u.team, u); else this.killUnit(o); }
     }
     if (d.vehicle && !d.air && u.moving && (u.dust -= dt) <= 0) {
       u.dust = 0.12;
       const ty = t.type[t.idx(t.cellOf(u.x), t.cellOf(u.y))];
       if (ty <= 2) { // grass, dirt, scrap kick up dust
-        const [bx, by] = this.scr({ x: u.x - Math.cos(u.heading) * 11, y: u.y - Math.sin(u.heading) * 11 });
+        const [bx, by] = this.scr({ x: u.x - dm.cos(u.heading) * 11, y: u.y - dm.sin(u.heading) * 11 });
         this.puffs.push({ x: bx + (fx() - 0.5) * 6, y: by, vx: (fx() - 0.5) * 4, vy: -3 - fx() * 3, t: 0, life: 0.9 + fx() * 0.6, c: ty === 0 ? '#8a8a62' : '#9a8664', s: 1 + (fx() < 0.4 ? 1 : 0) });
       }
     }
@@ -2156,11 +2157,11 @@ export class Game {
 
   // Tanks and salvagers knock trees over.
   crush(u: Unit) {
-    const fx = u.x + Math.cos(u.heading) * u.def.radius * 0.8, fy = u.y + Math.sin(u.heading) * u.def.radius * 0.8;
+    const fx = u.x + dm.cos(u.heading) * u.def.radius * 0.8, fy = u.y + dm.sin(u.heading) * u.def.radius * 0.8;
     const reach = u.def.radius * 0.75, at = this.treesByCell(), t = this.terrain;
     const x0 = t.cellOf(fx - reach), x1 = t.cellOf(fx + reach), y0 = t.cellOf(fy - reach), y1 = t.cellOf(fy + reach);
     for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) for (const tr of at.get(cy * N + cx) ?? []) { // (just the squares in reach: every moving vehicle asks every tick)
-      if (tr.fall >= 0 || Math.hypot(tr.x - fx, tr.y - fy) > reach) continue;
+      if (tr.fall >= 0 || dm.hypot(tr.x - fx, tr.y - fy) > reach) continue;
       this.treeFalls(tr);
       tr.dir = ((Math.round(u.heading / (Math.PI / 2)) % 4) + 4) % 4;
       audio.crunch(tr.x, tr.y, this.nations(u.team)); audio.fx('tree', tr.x, tr.y);
@@ -2355,7 +2356,7 @@ export class Game {
       }
     }
     const damShown = [this.hoverBld, this.selBld].find((b) => b?.type === 'dam' && b.dying < 0);
-    if (damShown) { const d = this.dams.find((x) => x.b === damShown && !x.burst); if (d) { const blink = 0.45 + Math.sin(this.time * 4) * 0.2; ctx.fillStyle = `rgba(110,190,255,${blink})`; for (const i of d.zone) { const [sx, sy] = toScreen(((i % N) + 0.5) * CELL, (Math.floor(i / N) + 0.5) * CELL); if (sx - vx > -12 && sx - vx < this.FW + 12 && sy - vy > -12 && sy - vy < this.FH + 12) ctx.fillRect(Math.round(sx - vx) - 5, Math.round(sy - vy) - 3, 10, 6); } } } // the valley it would flood
+    if (damShown) { const d = this.dams.find((x) => x.b === damShown && !x.burst); if (d) { const blink = 0.45 + dm.sin(this.time * 4) * 0.2; ctx.fillStyle = `rgba(110,190,255,${blink})`; for (const i of d.zone) { const [sx, sy] = toScreen(((i % N) + 0.5) * CELL, (Math.floor(i / N) + 0.5) * CELL); if (sx - vx > -12 && sx - vx < this.FW + 12 && sy - vy > -12 && sy - vy < this.FH + 12) ctx.fillRect(Math.round(sx - vx) - 5, Math.round(sy - vy) - 3, 10, 6); } } } // the valley it would flood
     // What's drawn, nearest last. Most things (trees, people and animals, units) are plain records, drawn by the code after the
     // sort: with tens of thousands, making two little functions for each, every frame, was a large part of the drawing. The rest
     // bring their own draw and shadow. (sp at sx, sy: what casts a shadow under a flare.)
@@ -2428,7 +2429,7 @@ export class Game {
           W.fillStyle = '#f07828'; W.fillRect(fx - (f % 3 === 0 ? 1 : 0), fy - 3 - (f % 2), 1, 2); W.fillRect(fx + (f % 3 === 1 ? 1 : 0), fy - 2, 1, 1);
         }
         // warning beacon on top of the signal tower blinks
-        if (b.type === 'fieldCommand' && !WEST && Math.sin(this.time * 3.5 + b.team) > 0.2) { // (WILD WEST: a fort has no signal tower)
+        if (b.type === 'fieldCommand' && !WEST && dm.sin(this.time * 3.5 + b.team) > 0.2) { // (WILD WEST: a fort has no signal tower)
           const dx = 21, dz = -18, lx = x + YC * dx - YS * dz, ly = y + (YS * dx + YC * dz) * SQ - 52;
           W.fillStyle = '#ff5a3a'; W.fillRect(Math.round(lx), Math.round(ly), 1, 1);
           W.fillStyle = 'rgba(255,90,58,0.35)'; W.fillRect(Math.round(lx) - 1, Math.round(ly), 3, 1); W.fillRect(Math.round(lx), Math.round(ly) - 1, 1, 3);
@@ -2438,7 +2439,7 @@ export class Game {
     this.sortBuildings();
     const shown = this.frame!.shown;
     for (const u of this.units) {
-      const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy - (!u.def.vehicle && u.moving ? Math.round(Math.abs(Math.sin(u.bob))) : 0) - (u.ride ? 8 : 0) - (WEST && u.def.air ? Math.round(Math.sin(this.time * 1.3 + u.id) * 1.5) : 0); // (riders sit up on the hull; WILD WEST: balloons and airships ride the air, rising and sinking a little)
+      const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy - (!u.def.vehicle && u.moving ? Math.round(Math.abs(dm.sin(u.bob))) : 0) - (u.ride ? 8 : 0) - (WEST && u.def.air ? Math.round(dm.sin(this.time * 1.3 + u.id) * 1.5) : 0); // (riders sit up on the hull; WILD WEST: balloons and airships ride the air, rising and sinking a little)
       if (x < -30 || x > this.FW + 30 || y < -30 || y > this.FH + 30) continue; // (off screen first: a big war has most of its units elsewhere)
       if (!this.spot(u)) continue; // hidden in the fog, or concealed
       shown.push([u, ux, uy]);
@@ -2450,26 +2451,26 @@ export class Game {
     for (const a of this.agents) {
       if (!this.vis[this.terrain.idx(Math.max(0, Math.min(N - 1, this.terrain.cellOf(a.x))), Math.max(0, Math.min(N - 1, this.terrain.cellOf(a.y))))]) continue;
       if (a.hidden) continue; // sheltering indoors
-      const [ax, ay] = this.scr(a), x = ax - vx, y = ay - vy - (a.kind === 'civilian' && a.goal ? Math.round(Math.abs(Math.sin(a.step))) : 0);
+      const [ax, ay] = this.scr(a), x = ax - vx, y = ay - vy - (a.kind === 'civilian' && a.goal ? Math.round(Math.abs(dm.sin(a.step))) : 0);
       if (x < -20 || x > this.FW + 20 || y < -20 || y > this.FH + 20) continue;
       const walk = (a.goal || (a.route?.length && a.wait <= 0)) && this.lifeWalk.get(a.look), s = facing(walk ? frameAt(walk, a.step) : a.look, a.heading + YAW); // (WILD WEST: legs and hooves stepping)
       items.push({ y: ay, sp: s, sx: x, sy: y });
     }
     if (WEST && this.lifeLooks.loco0) { // WILD WEST: a train steaming across: the locomotive, then its cars, smoke puffing from the stack
       const r = this.railroad(), run = this.time - this.trainAt, SPEED = 70, cars = ['loco', 'railcar', 'railcar', 'boxcar'], back = Math.floor(this.trainAt / 7) % 2 === 1;
-      if (run > (r.len + 200) / SPEED) this.trainAt = this.time + 60 + (Math.sin(this.trainAt) * 0.5 + 0.5) * 60; // gone: the next one in a minute or two
+      if (run > (r.len + 200) / SPEED) this.trainAt = this.time + 60 + (dm.sin(this.trainAt) * 0.5 + 0.5) * 60; // gone: the next one in a minute or two
       else if (run >= 0) cars.forEach((kind, i) => {
         const s2 = run * SPEED - i * 37, along = back ? r.len - s2 : s2; if (along < 0 || along > r.len) return;
         const gx = r.x0 + r.dx * along, gy = r.y0 + r.dy * along; if (!this.seenAt(gx, gy)) return;
         const [px, py] = this.scr({ x: gx, y: gy }), x = px - vx, y = py - vy; if (x < -40 || y < -40 || x > this.FW + 40 || y > this.FH + 40) return;
-        const look = this.lifeLooks[kind + (Math.floor(this.trainAt) % 4)] ?? this.lifeLooks[kind + '0'], fr = this.lifeWalk.get(look), sp = facing(fr ? frameAt(fr, run * 12) : look, Math.atan2(r.dy, r.dx) + (back ? Math.PI : 0) + YAW);
+        const look = this.lifeLooks[kind + (Math.floor(this.trainAt) % 4)] ?? this.lifeLooks[kind + '0'], fr = this.lifeWalk.get(look), sp = facing(fr ? frameAt(fr, run * 12) : look, dm.atan2(r.dy, r.dx) + (back ? Math.PI : 0) + YAW);
         items.push({ y: py, draw: () => sprite(sp, x, y), shadow: () => shadow(sp, x, y), sp, sx: x, sy: y });
         if (i === 0 && Math.floor(this.time * 8) !== Math.floor((this.time - 1 / 60) * 8)) { const hx = r.dx * (back ? -1 : 1), hy = r.dy * (back ? -1 : 1), [sx, sy] = this.scr({ x: gx + hx * 12, y: gy + hy * 12 }); this.puffs.push({ x: sx, y: sy - 18, vx: -hx * 8, vy: -8, t: 0, life: 1.6, c: '#e8e4dc', s: 2 }); } // smoke from the stack
       });
     }
     for (const w of this.weeds) { // WILD WEST: tumbleweeds, rolling and bouncing
       if (w.gone || !this.lifeLooks.tumbleweed || !this.seenAt(w.x, w.y)) continue;
-      const [px, py] = this.scr(w), x = px - vx, y = py - vy, hop = Math.round(Math.abs(Math.sin(w.ph * 1.7)) * 4); if (x < -10 || y < -10 || x > this.FW + 10 || y > this.FH + 10) continue;
+      const [px, py] = this.scr(w), x = px - vx, y = py - vy, hop = Math.round(Math.abs(dm.sin(w.ph * 1.7)) * 4); if (x < -10 || y < -10 || x > this.FW + 10 || y > this.FH + 10) continue;
       const fr = this.lifeWalk.get(this.lifeLooks.tumbleweed), sp = facing(fr ? frameAt(fr, w.ph * 2) : this.lifeLooks.tumbleweed, WIND + YAW);
       items.push({ y: py, draw: () => sprite(sp, x, y - hop), shadow: () => shadow(sp, x, y), sp, sx: x, sy: y - hop });
     }
@@ -2478,7 +2479,7 @@ export class Game {
       for (let k = 0; k < 16; k++) {
         const back = (k % 4) * 14 + (k >> 2) * 6, side = ((k * 7) % 5 - 2) * 11, gx = hx - m.dx * back + px * side, gy = hy - m.dy * back + py * side; if (!this.friendly(m.team) && !this.sees(gx, gy)) continue; // (your own herd always shows: it was hidden in the fog, and seenAt wants a screen point, not a ground one)
         const [sx, sy] = this.scr({ x: gx, y: gy }), x = sx - vx, y = sy - vy; if (x < -20 || y < -20 || x > this.FW + 20 || y > this.FH + 20) continue;
-        const sp = facing(look ? frameAt(look, this.time * 22 + k) : this.lifeLooks.buffalo, Math.atan2(m.dy, m.dx) + YAW), bob = Math.round(Math.abs(Math.sin(this.time * 11 + k)) * 2);
+        const sp = facing(look ? frameAt(look, this.time * 22 + k) : this.lifeLooks.buffalo, dm.atan2(m.dy, m.dx) + YAW), bob = Math.round(Math.abs(dm.sin(this.time * 11 + k)) * 2);
         items.push({ y: sy, draw: () => sprite(sp, x, y - bob), shadow: () => shadow(sp, x, y), sp, sx: x, sy: y - bob });
         if (k % 3 === 0 && fx() < 0.5) this.puffs.push({ x: sx - m.dx * 10, y: sy - 2, vx: (fx() - 0.5) * 20, vy: -6 - fx() * 6, t: 0, life: 1.4, c: fx() < 0.5 ? '#b89a6c' : '#9a7e56', s: 2 });
       }
@@ -2508,12 +2509,12 @@ export class Game {
           const hx = (gxc + 0.2 + ((gxc * 7 + gy * 3 + k * 5) % 7) / 10) * CELL, hy = (gy + 0.2 + ((gxc * 3 + gy * 5 + k * 7) % 7) / 10) * CELL, [px, py] = this.scr({ x: hx, y: hy }), x = Math.round(px - vx), y = Math.round(py - vy);
           if (x < -4 || y < -4 || x > this.FW + 4 || y > this.FH + 4) continue;
           ctx.fillStyle = '#2a2018'; ctx.fillRect(x - 1, y, 3, 1); ctx.fillStyle = '#c8a878'; ctx.fillRect(x - 1, y + 1, 4, 1); // a hole, its spoil sunlit below
-          if (Math.sin(this.time * 3 + gxc * 1.3 + gy * 2.1 + k) > 0.6) { ctx.fillStyle = '#ffe070'; ctx.fillRect(x + 1, y - 1, 1, 1); } // gold catching the light
+          if (dm.sin(this.time * 3 + gxc * 1.3 + gy * 2.1 + k) > 0.6) { ctx.fillStyle = '#ffe070'; ctx.fillRect(x + 1, y - 1, 1, 1); } // gold catching the light
         }
       }
       for (const [sx2, sy2] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { // the stakes
         const [px, py] = this.scr({ x: c.x + sx2 * (CLAIM_R + 0.5) * CELL, y: c.y + sy2 * (CLAIM_R + 0.5) * CELL }), x = Math.round(px - vx), y = Math.round(py - vy);
-        ctx.fillStyle = C.ink; ctx.fillRect(x, y - 7, 1, 8); ctx.fillStyle = '#9a7a4a'; ctx.fillRect(x, y - 7, 1, 7); ctx.fillStyle = Math.sin(this.time * 4 + sx2 + sy2 * 2) > 0 ? C.gold : '#d0a030'; ctx.fillRect(x + 1, y - 7, 2 + (Math.sin(this.time * 6 + sx2) > 0 ? 1 : 0), 2);
+        ctx.fillStyle = C.ink; ctx.fillRect(x, y - 7, 1, 8); ctx.fillStyle = '#9a7a4a'; ctx.fillRect(x, y - 7, 1, 7); ctx.fillStyle = dm.sin(this.time * 4 + sx2 + sy2 * 2) > 0 ? C.gold : '#d0a030'; ctx.fillRect(x + 1, y - 7, 2 + (dm.sin(this.time * 6 + sx2) > 0 ? 1 : 0), 2);
       }
     }
     for (const b of this.bodies) { // fallen soldiers on the ground, under everything standing
@@ -2527,26 +2528,26 @@ export class Game {
       const u = it.u!, body = it.body!, look = it.look!, x = it.sx!, y = it.sy!;
       // a gun firing a shell kicks back: the turret slides back along the barrel, the hull rocks a pixel
       const since = this.time - u.firedAt, kick = u.def.vehicle && since < 0.2 && WEAPONS[u.def.weapon]?.kind === 'shell' ? 1 - since / 0.2 : 0;
-      const ka = u.tHead + YAW, big = u.def.radius > 12 ? 2 : 1, kx = -Math.cos(ka) * kick * big, ky = -Math.sin(ka) * kick * big * 0.6;
-      const ha = u.heading + YAW, lu = Math.max(-3, Math.min(3, u.lurch)), lx = Math.cos(ha) * lu, ly = Math.sin(ha) * lu * 0.6 + Math.abs(lu) * 0.4; // rocking on its springs (see update): the hull pitches forward or back, dipping a little
+      const ka = u.tHead + YAW, big = u.def.radius > 12 ? 2 : 1, kx = -dm.cos(ka) * kick * big, ky = -dm.sin(ka) * kick * big * 0.6;
+      const ha = u.heading + YAW, lu = Math.max(-3, Math.min(3, u.lurch)), lx = dm.cos(ha) * lu, ly = dm.sin(ha) * lu * 0.6 + Math.abs(lu) * 0.4; // rocking on its springs (see update): the hull pitches forward or back, dipping a little
       const bx = x + Math.round(kx + lx), by = y + Math.round(ky + ly), flash = this.time - u.flashAt < 0.07;
       sprite(body, bx, by);
       if (flash) W.whiteOf(body.img, Math.round(bx - body.ax), Math.round(by - body.ay)); // hit by a blast: a white flash
       if (u.burn > this.time) { const f = Math.floor(this.time * 12 + u.id) % 3; W.fillStyle = '#ffd24a'; W.fillRect(bx - 2 + f, by - 8 - (f & 1), 1, 2); W.fillStyle = '#f07828'; W.fillRect(bx + 1 - f, by - 6, 1, 2); W.fillRect(bx, by - 10 + (f & 1), 1, 1); } // (WILD WEST: on fire)
       if (u.type === 'gunship' && !WEST) { // rotor: a spinning blur of dark pixels (WILD WEST: a balloon has none)
-        const a = this.time * 30 + u.id, c = Math.cos(a), sn = Math.sin(a);
+        const a = this.time * 30 + u.id, c = dm.cos(a), sn = dm.sin(a);
         W.fillStyle = 'rgba(20,20,20,0.55)';
         for (let r = -11; r <= 11; r += 1) { W.fillRect(Math.round(x + c * r), Math.round(y - 9 + sn * r * 0.5), 1, 1); W.fillRect(Math.round(x - sn * r), Math.round(y - 9 + c * r * 0.5), 1, 1); }
       }
       if (u.type === 'harvester' && u.moving && !WEST) { // (WILD WEST: a mule cart has no beacon)
         // amber beacon bar on the cab flashes while it drives
-        const a = u.heading + YAW, lx = x + Math.cos(a) * 9, ly = y + Math.sin(a) * 9 - 12;
+        const a = u.heading + YAW, lx = x + dm.cos(a) * 9, ly = y + dm.sin(a) * 9 - 12;
         W.fillStyle = Math.floor(this.time * 6) % 2 ? '#ffc040' : '#a06818';
         W.fillRect(Math.round(lx) - 1, Math.round(ly), 2, 1);
       }
       if (look.turret) {
         const d = look.def, at = d.turretAt!, ox = at[0] - d.bodyPivot[0], oz = at[2] - d.bodyPivot[2];
-        const c = Math.cos(u.heading + YAW), s = Math.sin(u.heading + YAW), ts = facing(look.turret, u.tHead + YAW);
+        const c = dm.cos(u.heading + YAW), s = dm.sin(u.heading + YAW), ts = facing(look.turret, u.tHead + YAW);
         const tx = bx + Math.round(kx * 1.5 + lx * 0.5) + ox * c - oz * s, ty = by + Math.round(ky * 1.5 + ly * 0.5) + ox * s + oz * c - (at[1] - d.bodyPivot[1]); // (the turret sits up top: it swings a bit further than the hull)
         sprite(ts, tx, ty);
         if (flash) W.whiteOf(ts.img, Math.round(tx - ts.ax), Math.round(ty - ts.ay));
@@ -2596,7 +2597,7 @@ export class Game {
       let [px, py] = this.scr(u);
       for (const p of [u.goal, ...u.queue]) {
         if (!p) continue;
-        const [qx, qy] = this.scr({ x: p[0], y: p[1] }), n = Math.max(1, Math.round(Math.hypot(qx - px, qy - py) / 3));
+        const [qx, qy] = this.scr({ x: p[0], y: p[1] }), n = Math.max(1, Math.round(dm.hypot(qx - px, qy - py) / 3));
         ctx.fillStyle = 'rgba(126,224,138,0.55)';
         for (let i = 1; i < n; i += 2) ctx.fillRect(Math.round(px + ((qx - px) * i) / n - vx), Math.round(py + ((qy - py) * i) / n - vy), 1, 1);
         ctx.fillStyle = C.ok; ctx.fillRect(Math.round(qx - vx) - 1, Math.round(qy - vy), 3, 1); ctx.fillRect(Math.round(qx - vx), Math.round(qy - vy) - 1, 1, 3);
@@ -2677,7 +2678,7 @@ export class Game {
     if (this.prize) { // the supply drop's landing spot, seen by everyone through the fog: a ring that tightens as it comes, and the time left
       const p = this.prize, [cx, cy] = this.scr(p), x = Math.round(cx - vx), y = Math.round(cy - vy), left = Math.max(0, p.at - this.stats.time), r = 3 * CELL * (0.6 + 0.4 * left / 45);
       ctx.fillStyle = Math.floor(this.time * 4) % 2 ? C.gold : '#fff0a0';
-      for (let k = 0; k < 48; k++) { const a = (k / 48) * TAU + this.time * 0.6; if (k % 3) ctx.fillRect(Math.round(x + Math.cos(a) * r), Math.round(y + Math.sin(a) * r * SQ), 2, 1); }
+      for (let k = 0; k < 48; k++) { const a = (k / 48) * TAU + this.time * 0.6; if (k % 3) ctx.fillRect(Math.round(x + dm.cos(a) * r), Math.round(y + dm.sin(a) * r * SQ), 2, 1); }
       const s = `SUPPLY DROP ${Math.ceil(left)}`; text(ctx, s, x - Math.round(textWidth(s) / 2), y - 4, C.gold, 1, C.ink);
     }
     if (this.twister) { // WILD WEST: the twister's track, seen by everyone through the fog: what's left of it in dashes with arrows the way it goes, and before it's down, the time left
@@ -2692,7 +2693,7 @@ export class Game {
     }
     for (const m of this.strikes) { const [mx, my] = this.strikePos(m); ctx.fillStyle = '#fff8d0'; ctx.fillRect(Math.round(mx - vx) - 1, Math.round(my - vy) - 1, 3, 3); ctx.fillStyle = '#ff8a30'; ctx.fillRect(Math.round(mx - vx), Math.round(my - vy) + 2, 1, 2); }
     for (const u of this.units) if (u.team === 0 && u.selected && u.buildSite && u.buildSite.rise < 1) { // a selected builder's trip to a far site, dotted (for every builder at once it was a tangle of lines)
-      const b = u.buildSite, [ax, ay] = this.scr(u), [bx, by] = this.scr({ x: (b.cx + b.w / 2) * CELL, y: (b.cy + b.h / 2) * CELL }), n = Math.hypot(bx - ax, by - ay);
+      const b = u.buildSite, [ax, ay] = this.scr(u), [bx, by] = this.scr({ x: (b.cx + b.w / 2) * CELL, y: (b.cy + b.h / 2) * CELL }), n = dm.hypot(bx - ax, by - ay);
       if (n < 6 * CELL) continue;
       for (let k = (this.time * 12) % 7; k < n; k += 7) { const px = Math.round(ax + ((bx - ax) * k) / n - vx), py = Math.round(ay + ((by - ay) * k) / n - vy); ctx.fillStyle = C.ink; ctx.fillRect(px - 1, py - 1, 4, 4); ctx.fillStyle = C.gold; ctx.fillRect(px, py, 2, 2); }
     }
@@ -2700,7 +2701,7 @@ export class Game {
     this.drawPlacement(vx, vy);
     const dl = this.dragLine();
     if (dl) { // the battle line being drawn: the line, a dot where each unit will stand, an arrow to the front
-      const [ex, ey] = [M.x, M.y], [sx, sy] = [M.rsx - vx, M.rsy - vy], n = Math.hypot(ex - sx, ey - sy);
+      const [ex, ey] = [M.x, M.y], [sx, sy] = [M.rsx - vx, M.rsy - vy], n = dm.hypot(ex - sx, ey - sy);
       for (let k = 0; k < n; k += 3) { ctx.fillStyle = C.ink; ctx.fillRect(Math.round(sx + ((ex - sx) * k) / n), Math.round(sy + ((ey - sy) * k) / n) + 1, 2, 1); ctx.fillStyle = C.gold; ctx.fillRect(Math.round(sx + ((ex - sx) * k) / n), Math.round(sy + ((ey - sy) * k) / n), 2, 1); }
       for (const [x, y] of dl.spots.values()) { const [px, py] = this.scr({ x, y }); ctx.fillStyle = C.ink; ctx.fillRect(Math.round(px - vx) - 2, Math.round(py - vy) - 2, 4, 4); ctx.fillStyle = C.ok; ctx.fillRect(Math.round(px - vx) - 1, Math.round(py - vy) - 1, 2, 2); }
       const { mx, my, fx, fy } = dl.line, [ax, ay] = this.scr({ x: mx, y: my }), [bx, by] = this.scr({ x: mx + fx * 30, y: my + fy * 30 });
@@ -2803,9 +2804,9 @@ export class Game {
   hostile(a: number, b: number) { return a !== b && a !== 2 && b !== 2 && this.ally[a] !== this.ally[b]; }
   // distance from a point to a unit's edge or a building's footprint
   reach(x: number, y: number, t: Unit | Bld) {
-    if (this.isUnit(t)) return Math.max(0, Math.hypot(t.x - x, t.y - y) - t.def.radius);
+    if (this.isUnit(t)) return Math.max(0, dm.hypot(t.x - x, t.y - y) - t.def.radius);
     const dx = Math.max(t.cx * CELL - x, 0, x - (t.cx + t.w) * CELL), dy = Math.max(t.cy * CELL - y, 0, y - (t.cy + t.h) * CELL);
-    return Math.hypot(dx, dy);
+    return dm.hypot(dx, dy);
   }
   // the enemy under the cursor, if any (for attack orders and the gunsight cursor)
   enemyAt(px: number, py: number): Unit | Bld | null {
@@ -2826,7 +2827,7 @@ export class Game {
     const look = (gx: number, gy: number) => {
       if (gx < ux0 || gx > ux1 || gy < uy0 || gy > uy1 || !(this.gridTeams[gy * GB + gx] & foes)) return;
       for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx], r0 = ((gy - uy0) * cols + gx - ux0) * 65536; j < list.length; j++) { // (over the grid's flat copy)
-        if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) - this.gridR > bd) continue; // (further than the best so far, however big it is: not even read)
+        if (dm.hypot(this.gx[at + j] - x, this.gy[at + j] - y) - this.gridR > bd) continue; // (further than the best so far, however big it is: not even read)
         const u = list[j];
         if (!this.hostile(team, u.team)) continue;
         const d = this.reach(x, y, u), rank = r0 + j; if (!(d >= min) || !(d < bd || (d === bd && rank < br))) continue;
@@ -2854,8 +2855,8 @@ export class Game {
     for (const r of this.radars) if (this.friendly(r.team)) {
       const cx = (r.cx + r.w / 2) * CELL, cy = (r.cy + r.h / 2) * CELL; // bearings on the ground, as the squared-up minimap draws the beam
       this.near(cx, cy, RADAR_R * CELL, (u) => {
-        if (!this.hostile(r.team, u.team) || this.hid(u, 0) || Math.hypot(u.x - cx, u.y - cy) > RADAR_R * CELL) return;
-        const d = (((Math.atan2(u.y - cy, u.x - cx) - a0) % TAU) + TAU) % TAU;
+        if (!this.hostile(r.team, u.team) || this.hid(u, 0) || dm.hypot(u.x - cx, u.y - cy) > RADAR_R * CELL) return;
+        const d = (((dm.atan2(u.y - cy, u.x - cx) - a0) % TAU) + TAU) % TAU;
         if (d <= span) this.blips.set(u, { x: u.x, y: u.y, t: this.time });
       });
     }
@@ -2868,7 +2869,7 @@ export class Game {
     const wk = DEFENCE[type] ?? 'garrison', r = WEAPONS[wk].range;
     return !this.onRadar(team, x, y) ? r : type === 'emplacement' ? RADAR_CANNON : type === 'flakTower' ? RADAR_FLAK : r; // (flak too: the radar sees aircraft coming, so it opens fire sooner, before the bombs drop)
   }
-  onRadar(team: number, x: number, y: number) { return this.radars.some((r) => this.ally[r.team] === this.ally[team] && Math.hypot((r.cx + r.w / 2) * CELL - x, (r.cy + r.h / 2) * CELL - y) < RADAR_R * CELL); }
+  onRadar(team: number, x: number, y: number) { return this.radars.some((r) => this.ally[r.team] === this.ally[team] && dm.hypot((r.cx + r.w / 2) * CELL - x, (r.cy + r.h / 2) * CELL - y) < RADAR_R * CELL); }
   // blips on the battlefield: where the beam last caught each contact you can't otherwise see, fading
   drawBlips(vx: number, vy: number) {
     const ctx = this.ctx, life = TAU / SWEEP;
@@ -2892,9 +2893,9 @@ export class Game {
     const sees = (gx: number, gy: number) => { // anyone of ours in this bucket who sees the spot
       if (gx < x0 || gx > x1 || gy < y0 || gy > y1 || !(this.gridTeams[gy * GB + gx] & ours)) return false;
       for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx]; j < list.length; j++) { // (near written out, over the grid's flat copy)
-        if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) >= 24 * CELL) continue; // (further than anyone sees: not even read)
+        if (dm.hypot(this.gx[at + j] - x, this.gy[at + j] - y) >= 24 * CELL) continue; // (further than anyone sees: not even read)
         const o = list[j];
-        if (o.team !== 2 && this.ally[o.team] === a && Math.hypot(o.x - x, o.y - y) < this.sightOf(o.type) * CELL) return true;
+        if (o.team !== 2 && this.ally[o.team] === a && dm.hypot(o.x - x, o.y - y) < this.sightOf(o.type) * CELL) return true;
       }
       return false;
     };
@@ -2902,7 +2903,7 @@ export class Game {
       for (let gx = cx - k; gx <= cx + k; gx++) if (sees(gx, cy - k) || (k && sees(gx, cy + k))) return true;
       for (let gy = cy - k + 1; gy <= cy + k - 1; gy++) if (sees(cx - k, gy) || sees(cx + k, gy)) return true;
     }
-    for (const b of this.eyesNow().get(this.ally[team]) ?? []) { const dx = (b.cx + b.w / 2) * CELL - x, dy = (b.cy + b.h / 2) * CELL - y; if (dx > 25 * CELL || dx < -25 * CELL || dy > 25 * CELL || dy < -25 * CELL) continue; if (b.team !== 2 && this.ally[b.team] === this.ally[team] && b.dying < 0 && Math.hypot(dx, dy) < this.bldSight(b) * CELL) return true; } // nothing sees further than 24 squares
+    for (const b of this.eyesNow().get(this.ally[team]) ?? []) { const dx = (b.cx + b.w / 2) * CELL - x, dy = (b.cy + b.h / 2) * CELL - y; if (dx > 25 * CELL || dx < -25 * CELL || dy > 25 * CELL || dy < -25 * CELL) continue; if (b.team !== 2 && this.ally[b.team] === this.ally[team] && b.dying < 0 && dm.hypot(dx, dy) < this.bldSight(b) * CELL) return true; } // nothing sees further than 24 squares
     return false;
   }
 
@@ -2919,14 +2920,14 @@ export class Game {
       b.reload -= dt * (b.team === 2 || b.team === MARAUDER ? 1 : this.powerEff(b.team)) * (wk === 'garrison' ? b.garrison : 1); // short of power, guns load slower
       if (!b.target || !this.alive(b.target) || this.reach(bx, by, b.target) > range) b.target = this.nearestEnemy(b.team, bx, by, range, w.min ?? 0, w);
       if (!b.target) continue;
-      const [tx, ty] = this.posOf(b.target), want = Math.atan2(ty - by, tx - bx);
+      const [tx, ty] = this.posOf(b.target), want = dm.atan2(ty - by, tx - bx);
       const spin = b.type === 'emplacement' ? 1.8 : b.type === 'flakTower' ? 4 : 0;
       if (spin) b.tHead += Math.max(-dt * spin, Math.min(dt * spin, angDiff(b.tHead, want))); else b.tHead = want;
       if (b.reload <= 0 && Math.abs(angDiff(b.tHead, want)) < 0.12) {
         b.reload = w.reload * (0.9 + Math.random() * 0.2);
         const [sx, sy] = this.scr({ x: bx, y: by }), h = ({ emplacement: 9, guardTower: 21, flakTower: 20 } as Record<string, number>)[b.type] ?? 6;
         const a = b.tHead + YAW, ml = ({ emplacement: 22, flakTower: 10 } as Record<string, number>)[b.type] ?? 6;
-        this.shoot(sx + Math.cos(a) * ml, sy + Math.sin(a) * ml - h, b.target, w, b.team, b);
+        this.shoot(sx + dm.cos(a) * ml, sy + dm.sin(a) * ml - h, b.target, w, b.team, b);
       }
     }
     // shells in flight
@@ -3012,11 +3013,11 @@ export class Game {
       if (moving) { u.target = null; return; } // never chase while you're being moved away
       const close = d < Math.max(w.range + 46, INTERCEPT * CELL + 10); // an idle unit goes out to meet an enemy it can see, within reason
       if (close && !u.goal && !u.forced && !u.post) u.post = [u.x, u.y]; // (and remembers where it stood)
-      if (u.post && Math.hypot(u.x - u.post[0], u.y - u.post[1]) > LEASH * CELL) { u.target = null; this.goHome(u); return; } // not off across the map: back to its spot
+      if (u.post && dm.hypot(u.x - u.post[0], u.y - u.post[1]) > LEASH * CELL) { u.target = null; this.goHome(u); return; } // not off across the map: back to its spot
       if (u.forced || (close && !u.goal) || (u.amove && d < w.range + NOTICE * CELL)) { // (attack-moving: it turns aside to fight what it notices, then picks its route up again)
         if ((u.chase -= dt) <= 0) {
           const c = u.chaseTo;
-          if (c && u.path.length && u.path[u.path.length - 1] === c[2] && Math.hypot(tx - c[0], ty - c[1]) < 2 * CELL) u.chase = 1; // its chase route still leads there (a building never moves): keep it rather than plan the same one again
+          if (c && u.path.length && u.path[u.path.length - 1] === c[2] && dm.hypot(tx - c[0], ty - c[1]) < 2 * CELL) u.chase = 1; // its chase route still leads there (a building never moves): keep it rather than plan the same one again
           else if (this.pathBudget > 0 && pathStats.work < PATH_WORK / 3) { this.pathBudget--; u.path = u.def.air ? [[tx, ty]] : findPath(this.terrain, u.x, u.y, tx, ty, u.def.crush, close ? REPLAN : undefined); u.chaseTo = [tx, ty, u.path[u.path.length - 1]]; u.chase = u.def.air || pathStats.reached ? 1 : 4; }
         }
       } // re-aimed once a second (no way through, say behind a wall: every few), within a slice of the frame's route planning
@@ -3024,7 +3025,7 @@ export class Game {
       return;
     }
     if (!moving) u.path = []; // in range: stop and fight (attack-move picks its route up again afterwards)
-    const want = Math.atan2(ty - u.y, tx - u.x);
+    const want = dm.atan2(ty - u.y, tx - u.x);
     let aimed: boolean;
     if (turret) { u.tHead += Math.max(-dt * 3, Math.min(dt * 3, angDiff(u.tHead, want))); aimed = Math.abs(angDiff(u.tHead, want)) < 0.15; }
     else if (moving) { aimed = Math.abs(angDiff(u.heading, want)) < 1; u.tHead = u.heading; } // no turret, on the move: it keeps its course and fires at what's roughly ahead
@@ -3032,7 +3033,7 @@ export class Game {
     if (u.reload <= 0 && aimed) {
       u.reload = w.reload * (0.9 + Math.random() * 0.2); u.firedAt = this.time; // shooting gives away a hidden position
       const [sx, sy] = this.scr(u), a = u.tHead + YAW, ml = u.def.vehicle ? 13 : 4, h = u.def.air ? 0 : u.def.vehicle ? 7 : 4;
-      if (w.drones) this.release(u, u.target); else this.shoot(sx + Math.cos(a) * ml, sy + Math.sin(a) * ml - h, u.target, w, u.team, u);
+      if (w.drones) this.release(u, u.target); else this.shoot(sx + dm.cos(a) * ml, sy + dm.sin(a) * ml - h, u.target, w, u.team, u);
     }
   }
 
@@ -3050,10 +3051,10 @@ export class Game {
       const m = d.mother; if (!m) continue;
       if (!this.alive(m)) { this.killUnit(d); continue; }
       out.set(m, (out.get(m) ?? 0) + 1);
-      if (d.target && Math.hypot(...this.posOf(d.target).map((v, i) => v - (i ? m.y : m.x)) as [number, number]) > NESTS[m.type].tether * CELL) { d.target = null; d.forced = false; } // not off after it across the map
+      if (d.target && dm.hypot(...this.posOf(d.target).map((v, i) => v - (i ? m.y : m.x)) as [number, number]) > NESTS[m.type].tether * CELL) { d.target = null; d.forced = false; } // not off after it across the map
       if (d.target) { d.idleT = 0; continue; }
       d.idleT += dt;
-      const r = Math.hypot(d.x - m.x, d.y - m.y);
+      const r = dm.hypot(d.x - m.x, d.y - m.y);
       if (r < 10 && d.idleT > 1.5) { this.drop(d); m.nest++; continue; } // home: back in its cell
       if (d.idleT > 1.5 || r > 3 * CELL) { d.goal = [m.x, m.y]; d.path = [[m.x, m.y]]; d.amove = true; } // nothing left here: back to the truck (noticing anything on the way)
     }
@@ -3071,12 +3072,12 @@ export class Game {
     if (w.airOnly) for (let i = 0; i < 2; i++) this.puffs.push({ x: ts + (fx() - 0.5) * 10, y: ty + (fx() - 0.5) * 6, vx: 0, vy: -1, t: 0, life: 0.6 + fx() * 0.3, c: fx() < 0.5 ? '#2a2826' : '#4a4642', s: 2 }); // black flak bursts
     const bow = this.nations(team); // (WILD WEST: the Plains Nations loose arrows: no flash, no gunsmoke, no bullet streaks)
     if (!bow) this.puffs.push({ x: mx, y: my, vx: 0, vy: 0, t: 0, life: 0.06, c: '#fff4c0', s: w.kind === 'shell' ? 3 : 1 }); // muzzle flash
-    if (!WEST && this.darkness() > 0.5 && fx() < 0.03 && this.flares.length < 8 && !this.flares.some((f) => Math.hypot(f.x - ts, f.y - tsy) < 240)) // a fight in the dark sends up a flare now and then
+    if (!WEST && this.darkness() > 0.5 && fx() < 0.03 && this.flares.length < 8 && !this.flares.some((f) => dm.hypot(f.x - ts, f.y - tsy) < 240)) // a fight in the dark sends up a flare now and then
       this.flares.push({ x: ts + (fx() - 0.5) * 60, y: tsy + (fx() - 0.5) * 40, t: 0, life: 9 + fx() * 3, sway: 6 + fx() * 8 });
     if (w.spread) { // SWARM's salvo: small rockets rippling out, landing scattered round the mark
       for (let k = 0; k < w.spread; k++) {
-        const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * (w.scatter ?? 0), bx = gx + Math.cos(a) * r, by = gy + Math.sin(a) * r, [es, esy] = this.scr({ x: bx, y: by }), life = Math.max(0.3, Math.hypot(es - mx, esy - my) / (w.speed ?? 200));
-        this.shells.push({ x: 0, y: 0, sx: mx + (fx() - 0.5) * 4, sy: my, tx: es, ty: esy - 2, t: -k * 0.12, life, w, team, arc: Math.hypot(es - mx, esy - my) * (w.arc ?? 0.1), gx: bx, gy: by, src });
+        const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * (w.scatter ?? 0), bx = gx + dm.cos(a) * r, by = gy + dm.sin(a) * r, [es, esy] = this.scr({ x: bx, y: by }), life = Math.max(0.3, dm.hypot(es - mx, esy - my) / (w.speed ?? 200));
+        this.shells.push({ x: 0, y: 0, sx: mx + (fx() - 0.5) * 4, sy: my, tx: es, ty: esy - 2, t: -k * 0.12, life, w, team, arc: dm.hypot(es - mx, esy - my) * (w.arc ?? 0.1), gx: bx, gy: by, src });
       }
       audio.shot(w, ...this.posOf(src), gx, gy);
       return;
@@ -3084,7 +3085,7 @@ export class Game {
     if (w.stick) { // a stick of bombs falling in a line across the target
       const a = this.isUnit(src) ? src.heading : 0;
       for (let k = 0; k < w.stick; k++) {
-        const o = (k - (w.stick - 1) / 2) * 16, bx = gx + Math.cos(a) * o, by = gy + Math.sin(a) * o, [es, esy] = this.scr({ x: bx, y: by });
+        const o = (k - (w.stick - 1) / 2) * 16, bx = gx + dm.cos(a) * o, by = gy + dm.sin(a) * o, [es, esy] = this.scr({ x: bx, y: by });
         this.shells.push({ x: 0, y: 0, sx: mx + (Math.random() - 0.5) * 6, sy: my, tx: es, ty: esy - 2, t: -k * 0.12, life: 0.7, w, team, arc: 0, gx: bx, gy: by, src });
       }
       audio.shot(w, ...this.posOf(src), gx, gy, 0.7);
@@ -3098,7 +3099,7 @@ export class Game {
       return;
     }
     const ex = gx + (Math.random() - 0.5) * 8, ey = gy + (Math.random() - 0.5) * 8, [es, esy] = this.scr({ x: ex, y: ey });
-    const dist = Math.hypot(es - mx, esy - my);
+    const dist = dm.hypot(es - mx, esy - my);
     this.shells.push({ x: 0, y: 0, sx: mx, sy: my, tx: es, ty: esy - 3 - (tAir ? ALT : 0), alt: tAir ? ALT : 0, t: 0, life: dist / (w.speed ?? 280), w, team, arc: dist * (w.arc ?? 0.06), gx: ex, gy: ey, ...(bow && { arrow: this.isUnit(src) && src.type === 'rocket' ? 2 : 1 }), src });
     if (!bow) for (let i = 0; i < 4; i++) this.puffs.push({ x: mx, y: my, vx: (fx() - 0.5) * 12, vy: -4 - fx() * 4, t: 0, life: 0.7, c: '#8a8478', s: 2 });
     audio.shot(w, ...this.posOf(src), gx, gy, dist / (w.speed ?? 280), bow);
@@ -3109,15 +3110,15 @@ export class Game {
     if (!arrow) this.blasts.push({ x: sx, y: sy - 3 - alt, t: 0, size: r * 0.8 });
     if (alt) { // an airburst: only aircraft are hurt
       const hit: Unit[] = [];
-      this.near(gx, gy, r + 12, (u) => { if (u.def.air && this.hostile(team, u.team) && Math.hypot(u.x - gx, u.y - gy) - u.def.radius < r) hit.push(u); });
+      this.near(gx, gy, r + 12, (u) => { if (u.def.air && this.hostile(team, u.team) && dm.hypot(u.x - gx, u.y - gy) - u.def.radius < r) hit.push(u); });
       for (const u of hit) this.damage(u, (w.dmg.air ?? 0), team, src);
       return;
     }
     if (arrow) audio.fx('n_hit', gx, gy); else audio.explosion(gx, gy, r / 10);
     if (!arrow) this.quake(Math.min(0.5, Math.max(w.dmg.veh, w.dmg.bld) / 400), sx, sy); // heavy guns kick the view, grenades and rockets barely
     const hit: Unit[] = [];
-    this.near(gx, gy, r + 12, (u) => { if (!u.def.air && this.hostile(team, u.team) && Math.hypot(u.x - gx, u.y - gy) - u.def.radius < r) hit.push(u); });
-    for (const u of hit) { u.flashAt = this.time; const d = Math.hypot(u.x - gx, u.y - gy) - u.def.radius; this.damage(u, (w.dmg[this.armourOf(u)] ?? 0) * (1 - (Math.max(0, d) / r) * 0.6), team, src); }
+    this.near(gx, gy, r + 12, (u) => { if (!u.def.air && this.hostile(team, u.team) && dm.hypot(u.x - gx, u.y - gy) - u.def.radius < r) hit.push(u); });
+    for (const u of hit) { u.flashAt = this.time; const d = dm.hypot(u.x - gx, u.y - gy) - u.def.radius; this.damage(u, (w.dmg[this.armourOf(u)] ?? 0) * (1 - (Math.max(0, d) / r) * 0.6), team, src); }
     for (const b of this.blds) if (b.max > 0 && (this.hostile(team, b.team) || ((b.type === 'dam' || b.type === 'bridge') && b.team === 2)) && this.reach(gx, gy, b) < r * 0.5) { b.hitAt = this.time; this.damage(b, w.dmg.bld, team, src); } // (dams and bridges belong to nobody: any blast can bring them down)
     if (w.clears) for (const b of this.blds) if (CAPTURE[b.type] && b.garrison > 0 && this.hostile(team, b.team) && this.reach(gx, gy, b) < r && Math.random() < 0.4) b.garrison--; // a grenade through the window
     if (!arrow) this.scorch(sx, sy, r * 0.6);
@@ -3137,7 +3138,7 @@ export class Game {
       amt /= 1 + t.rank * 0.1; // ...and take hits better
       if (t.fallBack) amt *= 0.75; // running for home: harder to hit
       if (t.def.vehicle && !t.def.air && src && !t.fallBack) { // armour is thinnest at the side and back (not counted on a unit running home: it has turned its back on purpose)
-        const [sx, sy] = this.posOf(src), off = Math.abs(angDiff(t.heading, Math.atan2(sy - t.y, sx - t.x)));
+        const [sx, sy] = this.posOf(src), off = Math.abs(angDiff(t.heading, dm.atan2(sy - t.y, sx - t.x)));
         if (off > Math.PI / 3) {
           amt *= off > (2 * Math.PI) / 3 ? 1.5 : 1.25;
           if (this.time - t.flankT > 1.5) { t.flankT = this.time; this.words.push({ x: t.x, y: t.y, t: 0, s: off > (2 * Math.PI) / 3 ? 'REAR HIT' : 'FLANKED' }); }
@@ -3215,14 +3216,14 @@ export class Game {
     b.timer = 0;
     const sx = (b.cx + 1) * CELL, sy = (b.cy + 1) * CELL, emp = b.type === 'empCannon';
     if (emp && this.nations(b.team)) { // WILD WEST: the Nations' Stampede Grounds drive a herd down the line to the mark and on past it
-      const d = Math.hypot(tx - sx, ty - sy) || 1;
+      const d = dm.hypot(tx - sx, ty - sy) || 1;
       this.stampedes.push({ team: b.team, x0: sx, y0: sy, dx: (tx - sx) / d, dy: (ty - sy) / d, len: d + STAMPEDE_RUN * CELL, s: 0 });
       audio.fx('reinforce', sx, sy);
       if (this.hostile(0, b.team)) this.warn('STAMPEDE! A herd is coming: get behind a wall or get out of its way!', [tx, ty]);
       else { this.bark = { who: b.name, line: 'The herd is running. Let them have it.', t: 3 }; this.alertAt = [tx, ty]; }
       return true;
     }
-    this.strikes.push({ team: b.team, sx, sy, tx, ty, t: 0, dur: Math.max(emp ? 4 : 6, Math.hypot(tx - sx, ty - sy) / (emp ? 480 : 320)), emp });
+    this.strikes.push({ team: b.team, sx, sy, tx, ty, t: 0, dur: Math.max(emp ? 4 : 6, dm.hypot(tx - sx, ty - sy) / (emp ? 480 : 320)), emp });
     audio.explosion(sx, sy, emp ? 1 : 1.6);
     if (this.hostile(0, b.team)) this.warn(emp ? 'EMP PULSE INBOUND!' : 'ORBITAL STRIKE INBOUND!', [tx, ty]);
     else this.bark = { who: b.name, line: emp ? 'Pulse away. Their machines go dark in a moment.' : 'Strike called down from orbit.', t: 3 };
@@ -3250,7 +3251,7 @@ export class Game {
       if (fx() < dt * 30) this.puffs.push({ x: px, y: py + 2, vx: (fx() - 0.5) * 3, vy: 1, t: 0, life: m.emp ? 0.6 : 1.4, c: m.emp ? (fx() < 0.5 ? '#a8e8ff' : '#e8fcff') : fx() < 0.5 ? '#c8c4bc' : '#9a968e', s: 2 });
       // a flak tower under radar near the target has a go with its interceptor once it starts coming down
       if (f > 0.7 && !m.done) {
-        const guard = this.blds.find((b) => b.type === 'flakTower' && this.hostile(m.team, b.team) && b.rise >= 1 && b.dying < 0 && !((b.stun ?? 0) > this.time) && (b.ammo ?? 0) > 0 && Math.hypot((b.cx + 0.5) * CELL - m.tx, (b.cy + 0.5) * CELL - m.ty) < INTERCEPT_RANGE * CELL && this.onRadar(b.team, ...this.posOf(b)));
+        const guard = this.blds.find((b) => b.type === 'flakTower' && this.hostile(m.team, b.team) && b.rise >= 1 && b.dying < 0 && !((b.stun ?? 0) > this.time) && (b.ammo ?? 0) > 0 && dm.hypot((b.cx + 0.5) * CELL - m.tx, (b.cy + 0.5) * CELL - m.ty) < INTERCEPT_RANGE * CELL && this.onRadar(b.team, ...this.posOf(b)));
         if (guard) {
           guard.ammo!--; m.done = true;
           const [gx, gy] = this.scr({ x: (guard.cx + 1) * CELL, y: (guard.cy + 1) * CELL });
@@ -3268,7 +3269,7 @@ export class Game {
   }
   strikePos(m: { sx: number; sy: number; tx: number; ty: number; t: number; dur: number }): [number, number] {
     const f = Math.min(1, m.t / m.dur), [ax, ay] = toScreen(m.sx, m.sy), [bx, by] = toScreen(m.tx, m.ty);
-    return [ax + (bx - ax) * f, ay + (by - ay) * f - Math.sin(f * Math.PI) * Math.min(700, Math.hypot(bx - ax, by - ay) * 0.5)];
+    return [ax + (bx - ax) * f, ay + (by - ay) * f - dm.sin(f * Math.PI) * Math.min(700, dm.hypot(bx - ax, by - ay) * 0.5)];
   }
   // An orbital strike lands: everything within five cells is hurt, friend or foe.
   detonate(gx: number, gy: number) {
@@ -3276,8 +3277,8 @@ export class Game {
     for (let i = 0; i < 18; i++) this.blasts.push({ x: sx + (fx() - 0.5) * 110, y: sy - fx() * 70, t: -fx() * 0.6, size: 16 + fx() * 16 });
     this.quake(1.6, sx, sy); audio.explosion(gx, gy, 3);
     const hit: Unit[] = [];
-    this.near(gx, gy, R + 30, (u) => { if (Math.hypot(u.x - gx, u.y - gy) < R) hit.push(u); });
-    for (const u of hit) if (this.alive(u)) { u.hp -= 800 * (1 - Math.hypot(u.x - gx, u.y - gy) / R * 0.5); if (u.hp <= 0) this.killUnit(u); }
+    this.near(gx, gy, R + 30, (u) => { if (dm.hypot(u.x - gx, u.y - gy) < R) hit.push(u); });
+    for (const u of hit) if (this.alive(u)) { u.hp -= 800 * (1 - dm.hypot(u.x - gx, u.y - gy) / R * 0.5); if (u.hp <= 0) this.killUnit(u); }
     for (const o of [...this.blds]) if (o.max > 0 && o.dying < 0 && this.reach(gx, gy, o) < R) { o.hp -= 2600; if (o.hp <= 0) { o.hp = 0; o.dying = 0; } }
     this.scorch(sx, sy, 50); this.knockTrees(gx, gy, R + 20);
     for (let i = 0; i < 5; i++) this.fires.push({ x: sx + (fx() - 0.5) * 80, y: sy + (fx() - 0.5) * 40, t: 20 + fx() * 20, s: 10 });
@@ -3285,10 +3286,10 @@ export class Game {
   // An EMP pulse lands: every machine within EMP_R squares, friend or foe, stops dead for EMP_STUN seconds (no damage)
   pulse(gx: number, gy: number) {
     const R = EMP_R * CELL, [sx, sy] = this.scr({ x: gx, y: gy }), until = this.time + EMP_STUN;
-    for (let k = 0; k < 64; k++) { const a = (k / 64) * TAU, sp = 90 + fx() * 40; this.puffs.push({ x: sx, y: sy - 4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * SQ, t: 0, life: 0.9, c: k % 3 ? '#a8e8ff' : '#ffffff', s: 2 }); } // a ring of light rushing out
+    for (let k = 0; k < 64; k++) { const a = (k / 64) * TAU, sp = 90 + fx() * 40; this.puffs.push({ x: sx, y: sy - 4, vx: dm.cos(a) * sp, vy: dm.sin(a) * sp * SQ, t: 0, life: 0.9, c: k % 3 ? '#a8e8ff' : '#ffffff', s: 2 }); } // a ring of light rushing out
     for (let i = 0; i < 6; i++) this.blasts.push({ x: sx + (fx() - 0.5) * 30, y: sy - fx() * 20, t: -i * 0.05, size: 10 });
     this.quake(0.6, sx, sy); audio.explosion(gx, gy, 1.2);
-    this.near(gx, gy, R + 30, (u) => { if ((u.def.vehicle || u.def.air) && Math.hypot(u.x - gx, u.y - gy) < R) { u.stun = until; u.target = null; } });
+    this.near(gx, gy, R + 30, (u) => { if ((u.def.vehicle || u.def.air) && dm.hypot(u.x - gx, u.y - gy) < R) { u.stun = until; u.target = null; } });
     for (const o of this.blds) if (o.dying < 0 && o.rise >= 1 && (DEFENCE[o.type] || o.type === 'radar') && this.reach(gx, gy, o) < R) { o.stun = until; o.target = null; }
   }
   // A destroyed Fusion Reactor goes up in a blast that hurts everyone nearby, friend or foe.
@@ -3297,8 +3298,8 @@ export class Game {
     for (let i = 0; i < 10; i++) this.blasts.push({ x: sx + (fx() - 0.5) * 60, y: sy - fx() * 40, t: -fx() * 0.4, size: 14 + fx() * 12 });
     this.quake(1.2, sx, sy); audio.explosion(gx, gy, 3);
     const hit: Unit[] = [];
-    this.near(gx, gy, R, (u) => { if (Math.hypot(u.x - gx, u.y - gy) < R) hit.push(u); });
-    for (const u of hit) if (this.alive(u)) { u.hp -= 450 * (1 - Math.hypot(u.x - gx, u.y - gy) / R * 0.5); if (u.hp <= 0) this.killUnit(u); }
+    this.near(gx, gy, R, (u) => { if (dm.hypot(u.x - gx, u.y - gy) < R) hit.push(u); });
+    for (const u of hit) if (this.alive(u)) { u.hp -= 450 * (1 - dm.hypot(u.x - gx, u.y - gy) / R * 0.5); if (u.hp <= 0) this.killUnit(u); }
     for (const o of [...this.blds]) if (o.max > 0 && o.dying < 0 && this.reach(gx, gy, o) < R) { o.hp -= 700; if (o.hp <= 0) { o.hp = 0; o.dying = 0; } }
     this.scorch(sx, sy, 30); this.knockTrees(gx, gy, R);
   }
@@ -3311,8 +3312,8 @@ export class Game {
     if (this.crates.length > 6 * t.orbit([0, 0]).length) return;
     for (let k = 0; k < 60; k++) {
       const a0 = Math.random() * Math.PI * 2, r0 = 18 + Math.random() * 22; // round the citadel's moat
-      const x = mid ? Math.round(N / 2 + Math.cos(a0) * r0) : 6 + Math.floor(Math.random() * (N - 12)), y = mid ? Math.round(N / 2 + Math.sin(a0) * r0) : 6 + Math.floor(Math.random() * (N - 12)), set = t.orbit([x, y]);
-      if (set.some(([a, b]) => !t.open(a, b, false) || t.type[t.idx(a, b)] > T.DIRT || t.bases.some(([bx, by]) => Math.hypot(bx - a, by - b) < 25))) continue;
+      const x = mid ? Math.round(N / 2 + dm.cos(a0) * r0) : 6 + Math.floor(Math.random() * (N - 12)), y = mid ? Math.round(N / 2 + dm.sin(a0) * r0) : 6 + Math.floor(Math.random() * (N - 12)), set = t.orbit([x, y]);
+      if (set.some(([a, b]) => !t.open(a, b, false) || t.type[t.idx(a, b)] > T.DIRT || t.bases.some(([bx, by]) => dm.hypot(bx - a, by - b) < 25))) continue;
       for (const [a, b] of set) this.crates.push({ x: (a + 0.5) * CELL, y: (b + 0.5) * CELL });
       return;
     }
@@ -3322,7 +3323,7 @@ export class Game {
     for (const d of this.units) {
       if (d.team !== 2 || !d.def.weapon) continue;
       let by: Unit | null = null;
-      this.near(d.x, d.y, 30, (o) => { if (o.team !== 2 && !o.def.air && Math.hypot(o.x - d.x, o.y - d.y) < 26) { by = o; return true; } });
+      this.near(d.x, d.y, 30, (o) => { if (o.team !== 2 && !o.def.air && dm.hypot(o.x - d.x, o.y - d.y) < 26) { by = o; return true; } });
       if (!by) continue;
       const who = (by as Unit).team;
       d.team = who; d.hp = d.def.hp * 0.6; d.turret = null; this.teamsOk = false;
@@ -3331,7 +3332,7 @@ export class Game {
     // crates: first come, first paid
     this.crates = this.crates.filter((c) => {
       let by: Unit | null = null;
-      this.near(c.x, c.y, 24, (o) => { if (o.team !== 2 && !o.def.air && o.type !== 'builder' && Math.hypot(o.x - c.x, o.y - c.y) < 18) { by = o; return true; } });
+      this.near(c.x, c.y, 24, (o) => { if (o.team !== 2 && !o.def.air && o.type !== 'builder' && dm.hypot(o.x - c.x, o.y - c.y) < 18) { by = o; return true; } });
       if (!by) return true;
       const who = (by as Unit).team;
       this.prods[who].credits += 800;
@@ -3396,7 +3397,7 @@ export class Game {
   // Shake the view, less the further from the middle of it (sx, sy: map screen point): a blast across the map
   // never shakes your screen, a big one is felt from further off. Never adds up: a busy battle stays readable.
   quake(amt: number, sx: number, sy: number) {
-    const d = Math.hypot(sx - this.vx - this.FW / 2, sy - this.vy - this.FH / 2), reach = Math.max(this.FW, this.FH) * (0.5 + amt * 0.6);
+    const d = dm.hypot(sx - this.vx - this.FW / 2, sy - this.vy - this.FH / 2), reach = Math.max(this.FW, this.FH) * (0.5 + amt * 0.6);
     this.shakeAt = Math.max(this.shakeAt, amt * Math.max(0, 1 - d / reach));
   }
   // A blackened crater pressed into the ground.
@@ -3409,7 +3410,7 @@ export class Game {
       c = document.createElement('canvas'); c.width = w * 2 + 1; c.height = r * 2 + 1;
       const g = c.getContext('2d')!;
       for (let dy = -r; dy <= r; dy++) for (let dx = -r * 1.3; dx <= r * 1.3; dx++) {
-        const d = Math.hypot(dx / 1.3, dy) / r + (fx() - 0.5) * 0.3;
+        const d = dm.hypot(dx / 1.3, dy) / r + (fx() - 0.5) * 0.3;
         if (d > 1) continue;
         g.fillStyle = d < 0.45 ? 'rgba(20,16,12,0.55)' : d > 0.8 && fx() < 0.3 ? 'rgba(120,100,70,0.35)' : 'rgba(30,24,18,0.3)';
         g.fillRect(Math.round(w + dx), Math.round(r + dy), 1, 1);
@@ -3431,8 +3432,8 @@ export class Game {
   knockTrees(gx: number, gy: number, r: number) {
     const row = Math.floor(gy / CELL);
     for (let rr = row - 1; rr <= row + 1; rr++) for (const tr of this.trees[rr] ?? []) {
-      if (tr.fall >= 0 || Math.hypot(tr.x - gx, tr.y - gy) > r) continue;
-      this.treeFalls(tr); tr.dir = ((Math.round(Math.atan2(tr.y - gy, tr.x - gx) / (Math.PI / 2)) % 4) + 4) % 4;
+      if (tr.fall >= 0 || dm.hypot(tr.x - gx, tr.y - gy) > r) continue;
+      this.treeFalls(tr); tr.dir = ((Math.round(dm.atan2(tr.y - gy, tr.x - gx) / (Math.PI / 2)) % 4) + 4) % 4;
       audio.fx('tree', tr.x, tr.y);
     }
   }
@@ -3597,7 +3598,7 @@ export class Game {
     if (!feet.length || !cars.length) return null;
     const free = new Map(cars.map((c) => [c, this.seats(c) - c.riders.length])), riders: Unit[] = [];
     const pairs: [number, Unit, Unit][] = [], filed = new Filed(cars, 10 * CELL); // (each soldier's cars within reach, in the list's order, found through the squares round it)
-    for (const u of feet) for (const j of filed.near(u.x, u.y, (j) => Math.hypot(cars[j].x - u.x, cars[j].y - u.y) < 10 * CELL)) pairs.push([Math.hypot(cars[j].x - u.x, cars[j].y - u.y), u, cars[j]]);
+    for (const u of feet) for (const j of filed.near(u.x, u.y, (j) => dm.hypot(cars[j].x - u.x, cars[j].y - u.y) < 10 * CELL)) pairs.push([dm.hypot(cars[j].x - u.x, cars[j].y - u.y), u, cars[j]]);
     pairs.sort((a, b) => a[0] - b[0]); // nearest seats fill first
     for (const [, u, c] of pairs) if (!u.ride && free.get(c)! > 0) { u.ride = c; u.seat = c.riders.length; c.riders.push(u); free.set(c, free.get(c)! - 1); u.spot = null; u.goal = null; u.path = []; u.queue = []; u.target = null; u.forced = false; riders.push(u); }
     return riders.length ? { riders, walking: feet.length - riders.length } : null;
@@ -3611,10 +3612,10 @@ export class Game {
     u.ride = null; c.riders = c.riders.filter((o) => o !== u);
     if (u.team === 0) audio.fx(audio.own('door', this.nations(0)), c.x, c.y);
     const a = c.heading + Math.PI / 2 + (u.seat % 2 ? Math.PI : 0) + (u.seat >> 1) * 0.5, t = this.terrain;
-    for (const r of [16, 10, 0]) { const x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r; if (t.open(t.cellOf(x), t.cellOf(y), false)) { u.x = x; u.y = y; this.placed(u); break; } }
+    for (const r of [16, 10, 0]) { const x = c.x + dm.cos(a) * r, y = c.y + dm.sin(a) * r; if (t.open(t.cellOf(x), t.cellOf(y), false)) { u.x = x; u.y = y; this.placed(u); break; } }
     u.goal = null; u.path = []; u.stuck = 0; u.pace = 0;
     if (c.goal && !c.gone) { const g: [number, number] = [c.goal[0] + (u.x - c.x), c.goal[1] + (u.y - c.y)]; u.goal = g; u.amove = true; u.path = this.route(u, g[0], g[1]); } // off early (a fight on the way): on foot the rest of the way
-    else if (u.spot && !hurt && Math.hypot(u.spot[0] - c.x, u.spot[1] - c.y) < 12 * CELL) { u.goal = u.spot; u.face = c.face ?? c.heading; u.path = this.route(u, u.spot[0], u.spot[1]); } // there: into its own place in the soldiers' row
+    else if (u.spot && !hurt && dm.hypot(u.spot[0] - c.x, u.spot[1] - c.y) < 12 * CELL) { u.goal = u.spot; u.face = c.face ?? c.heading; u.path = this.route(u, u.spot[0], u.spot[1]); } // there: into its own place in the soldiers' row
     u.spot = null;
     if (hurt) u.hp -= u.def.hp * 0.3; // thrown off a wrecked vehicle
     if (u.hp <= 0) this.killUnit(u);
@@ -3636,7 +3637,7 @@ export class Game {
   orderUnits(us: Unit[], x: number, y: number, amove: boolean, together = false) {
     if (!us.length) return;
     for (const u of us) if (u.ride) this.dismount(u); // a new order: off any vehicle first
-    let cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length, far = Math.hypot(x - cx, y - cy) || 1;
+    let cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length, far = dm.hypot(x - cx, y - cy) || 1;
     const fx = (x - cx) / far, fy = (y - cy) / far;
     // A long march together: soldiers ride on the vehicles, as many as fit. If some must walk and it's
     // an attack, everyone first meets at a gathering point short of it, then goes in as one.
@@ -3651,8 +3652,8 @@ export class Game {
     const lead = this.bunchRoutes(us, x, y);
     us.forEach((u, i) => {
       const a = (i / us.length) * Math.PI * 2, r = us.length > 1 ? 14 + (i % 3) * 8 : 0;
-      const g: [number, number] = spots?.get(u) ?? [x + Math.cos(a) * r, y + Math.sin(a) * r];
-      u.pace = paceOf?.get(u) ?? 0; u.goal = g; u.amove = amove; u.forced = false; u.post = null; u.stuck = 0; u.enter = null; u.strike = null; u.wave = null; u.mopUp = null; u.gather = wave; u.face = spots ? Math.atan2(fy, fx) : null; u.fallBack = false; // a new order replaces any errand
+      const g: [number, number] = spots?.get(u) ?? [x + dm.cos(a) * r, y + dm.sin(a) * r];
+      u.pace = paceOf?.get(u) ?? 0; u.goal = g; u.amove = amove; u.forced = false; u.post = null; u.stuck = 0; u.enter = null; u.strike = null; u.wave = null; u.mopUp = null; u.gather = wave; u.face = spots ? dm.atan2(fy, fx) : null; u.fallBack = false; // a new order replaces any errand
       const l = lead.get(u);
       u.path = u.def.air ? [g] : l ? this.followRoute(u, l.r[u.def.crush ? 1 : 0], l.cx, l.cy, g) : pathStats.work < PATH_WORK ? this.route(u, g[0], g[1]) : []; // past this frame's share, it plans its own route in a moment
     });
@@ -3667,7 +3668,7 @@ export class Game {
     const t = this.terrain; let best: [number, number] = [(b.cx + b.w / 2) * CELL, (b.cy + b.h + 0.5) * CELL], bd = 1e9;
     for (let y = b.cy - 1; y <= b.cy + b.h; y++) for (let x = b.cx - 1; x <= b.cx + b.w; x++) {
       if ((x >= b.cx && x < b.cx + b.w && y >= b.cy && y < b.cy + b.h) || !t.open(x, y, false)) continue;
-      const gx = (x + 0.5) * CELL, gy = (y + 0.5) * CELL, d = Math.hypot(gx - u.x, gy - u.y); if (d < bd) { bd = d; best = [gx, gy]; }
+      const gx = (x + 0.5) * CELL, gy = (y + 0.5) * CELL, d = dm.hypot(gx - u.x, gy - u.y); if (d < bd) { bd = d; best = [gx, gy]; }
     }
     return best;
   }
@@ -3692,7 +3693,7 @@ export class Game {
     this.chatT[kind] = this.time; return true;
   }
   ping(x: number, y: number, amt: number, from?: [number, number]) {
-    let p = this.pings.find((q) => Math.hypot(q.x - x, q.y - y) < 12 * CELL);
+    let p = this.pings.find((q) => dm.hypot(q.x - x, q.y - y) < 12 * CELL);
     if (!p) { p = { x, y, t: 0, dmg: 0 }; this.pings.push(p); }
     p.dmg += amt; p.t = 0; p.x = x; p.y = y; if (from) p.from = from;
     if (p.dmg >= 120) this.alertAt = [x, y];
@@ -3760,9 +3761,9 @@ export class Game {
         const h = hm[j * W + i]; if (h <= 0) continue;
         const gx = gx0 + i * STEP, gy = gy0 + j * STEP, [sx, sy] = toScreen(gx, gy), base = sy - t.lift(gx, gy);
         const hx = Math.max(0, hm[j * W + i + 1]) - Math.max(0, hm[j * W + i - 1]), hy = Math.max(0, hm[(j + 1) * W + i]) - Math.max(0, hm[(j - 1) * W + i]);
-        const n = hash3(gx, 91, gy), snow = 1.0 + (hash3(gx >> 3, 92, gy >> 3) - 0.5) * 0.16, lift = Math.pow(h, 1.1) * K;
+        const n = hash3(gx, 91, gy), snow = 1.0 + (hash3(gx >> 3, 92, gy >> 3) - 0.5) * 0.16, lift = dm.pow(h, 1.1) * K;
         // lit by each of the day's suns (as the buildings are): the slope's facing against the sun's direction
-        const slx = (hx * K) / (2 * STEP), sly = (hy * K) / (2 * STEP), nl = Math.hypot(slx, 1, sly);
+        const slx = (hx * K) / (2 * STEP), sly = (hy * K) / (2 * STEP), nl = Math.sqrt(slx * slx + 1 + sly * sly);
         const c = SUN_GROUND.map(([gxs, gys, ys]) => (WEST ? frontier(rock(gxs, gys, ys), gx, gy) : rock(gxs, gys, ys))); // (WILD WEST: red sandstone and pale caps, as the painted ground)
         function rock(gxs: number, gys: number, ys: number) {
           const light = Math.max(0, Math.min(1, (0.56 * ((-slx * gxs - sly * gys + ys) / nl)) / ys + 0.04));
@@ -3838,8 +3839,8 @@ export class Game {
   // burns with an uneven, sputtering flicker.
   flareNow(f: { x: number; y: number; t: number; life: number; sway: number }) {
     const up = Math.min(1, f.t / 0.9), h = up < 1 ? up * 110 : 110 - ((f.t - 0.9) / (f.life - 0.9)) * 95, t = f.t;
-    const flick = 0.78 + Math.sin(t * 23) * 0.09 + Math.sin(t * 37 + 1) * 0.07 + Math.sin(t * 61 + 2) * 0.05 - (Math.sin(t * 5.3) > 0.93 ? 0.25 : 0); // (now and then it sputters)
-    return { x: f.x + Math.sin(t * 0.9) * f.sway + Math.sin(t * 2.3) * f.sway * 0.3, y: f.y, h, burn: up < 1 ? 0.25 : Math.min(1, (f.life - t) / 1.5) * flick };
+    const flick = 0.78 + dm.sin(t * 23) * 0.09 + dm.sin(t * 37 + 1) * 0.07 + dm.sin(t * 61 + 2) * 0.05 - (dm.sin(t * 5.3) > 0.93 ? 0.25 : 0); // (now and then it sputters)
+    return { x: f.x + dm.sin(t * 0.9) * f.sway + dm.sin(t * 2.3) * f.sway * 0.3, y: f.y, h, burn: up < 1 ? 0.25 : Math.min(1, (f.life - t) / 1.5) * flick };
   }
   // Flares light pools of ground, and everything standing in the pool throws a shadow away from the
   // flare, swinging as it sways. The ground's light is gathered on one layer with the shadows (and the
@@ -3853,7 +3854,7 @@ export class Game {
     for (const c of [L, O]) if (c.width !== this.FW || c.height !== this.FH) { c.width = this.FW; c.height = this.FH; }
     const pool = (g: CanvasRenderingContext2D) => { g.imageSmoothingEnabled = true; for (const F of lit) { const R = 90 + F.h * 0.6; g.globalAlpha = Math.min(1, F.burn * (1.2 - F.h / 300)); g.drawImage(this.flareGlow, Math.round(F.x - vx - R), Math.round(F.y - vy - R), R * 2, R * 2); } g.globalAlpha = 1; g.imageSmoothingEnabled = false; };
     // what stands in the light: lit whole (nothing here shades its own body), the rest of the light goes on the ground
-    const near = items.filter((it) => it.sp && lit.some((F) => Math.hypot(it.sx! - (F.x - vx), it.sy! - (F.y - vy)) < 90 + F.h * 0.6 + 40));
+    const near = items.filter((it) => it.sp && lit.some((F) => dm.hypot(it.sx! - (F.x - vx), it.sy! - (F.y - vy)) < 90 + F.h * 0.6 + 40));
     // only the box round the lit flares (and what stands near them) is worked on: a flare lights a circle, not the screen
     let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
     for (const F of lit) { const R = 90 + F.h * 0.6 + 70; bx0 = Math.min(bx0, F.x - vx - R); by0 = Math.min(by0, F.y - vy - R - F.h); bx1 = Math.max(bx1, F.x - vx + R); by1 = Math.max(by1, F.y - vy + R); }
@@ -3867,7 +3868,7 @@ export class Game {
       if (F.burn < 0.2) continue;
       const fx = F.x - vx, fy = F.y - vy, R = 90 + F.h * 0.6;
       for (const it of near) {
-        const sp = it.sp!, dx = it.sx! - fx, dy = it.sy! - fy, d = Math.hypot(dx, dy);
+        const sp = it.sp!, dx = it.sx! - fx, dy = it.sy! - fy, d = dm.hypot(dx, dy);
         if (d > R || d < 2) continue;
         const k = Math.min(1.6, d / Math.max(20, F.h)), ux = (dx / d) * k, uy = (dy / d) * k;
         // start from whichever baked shadow already points nearest the right way, so it bends least
@@ -3904,10 +3905,10 @@ export class Game {
     const mix: [number, number, number] = a < 0 ? [1, 0, ease((ph - 0.17) / 0.08)] : a < 0.5 ? [0, 1, a * 2] : a <= 1 ? [1, 2, a * 2 - 1] : [2, 1, ease((ph - 0.75) / 0.08)];
     const step = Math.round(a * SUN_STEPS), q = step / SUN_STEPS; // shadows move in small steps, so each is re-aimed only now and then
     if (q <= 0 || q >= 1) return { a, mix, step, ux: 0, uy: 0, alpha: 0 };
-    const up = Math.sin(q * Math.PI), elev = up * 1.45 + 0.08; // the sun's height: 0.08 rad at the horizon, ~88 degrees at noon
-    const len = Math.min(2.4, 1 / Math.tan(elev)), dir = q * Math.PI; // shadows point right (0), down (noon), left (pi)
+    const up = dm.sin(q * Math.PI), elev = up * 1.45 + 0.08; // the sun's height: 0.08 rad at the horizon, ~88 degrees at noon
+    const len = Math.min(2.4, 1 / dm.tan(elev)), dir = q * Math.PI; // shadows point right (0), down (noon), left (pi)
     const alpha = 0.38 * Math.min(1, up / 0.18) * Math.min(1, (len - 0.1) / 0.3); // fading out as the sun climbs overhead
-    return { a, mix, step, ux: Math.cos(dir) * len, uy: Math.sin(dir) * len, alpha: Math.max(0, alpha) };
+    return { a, mix, step, ux: dm.cos(dir) * len, uy: dm.sin(dir) * len, alpha: Math.max(0, alpha) };
   }
   // The transform that turns a shadow baked falling `from` (screen pixels per pixel of height) into one
   // falling where the sun now sends it. Ground offsets across the baked direction stay put.
@@ -3968,7 +3969,7 @@ export class Game {
     const k = Math.round(((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / (Math.PI / 16)) % 32, key = r + ':' + k;
     let e = this.lightCache.get(key);
     if (e) return e;
-    const q = (k * Math.PI) / 16, c = Math.cos(q), s = Math.sin(q), len = 10 + r * 1.2, wide = 6 + r * 0.4, o = Math.ceil(len + r + 6), cv = document.createElement('canvas');
+    const q = (k * Math.PI) / 16, c = dm.cos(q), s = dm.sin(q), len = 10 + r * 1.2, wide = 6 + r * 0.4, o = Math.ceil(len + r + 6), cv = document.createElement('canvas');
     cv.width = cv.height = o * 2;
     const g = cv.getContext('2d')!;
     g.globalAlpha = 0.3; g.setTransform(c, s, -s, c, Math.round(o + c * r * 0.8), Math.round(o - 2 + s * r * 0.8)); g.drawImage(this.beam, 0, -wide / 2, len, wide); g.setTransform(1, 0, 0, 1, 0, 0);
@@ -4012,12 +4013,12 @@ export class Game {
       if (bl.rise < 1 || bl.dying >= 0 || bl.type === 'wall' || bl.type === 'bridge' || (!this.friendly(bl.team) && bl.team !== 2 && !bl.seen)) continue;
       const [sx, sy] = toScreen((bl.cx + bl.w / 2) * CELL, (bl.cy + bl.h / 2) * CELL), f = bl.max > 0 ? bl.hp / bl.max : 1;
       lamp(sx - vx, sy - vy - 4, 10 + bl.w * 7, 0.22);
-      if (f < 0.3) lamp(sx - vx, sy - vy - 10, 12 + bl.w * 4, 0.35 + 0.15 * Math.sin(this.time * 9 + bl.cx)); // burning
-      if (bl.type === 'derrick' && !WEST) lamp(sx - vx - 16 * YC - 16 * YS, sy - vy - 23, 10, 0.5 + 0.2 * Math.sin(this.time * 12));
+      if (f < 0.3) lamp(sx - vx, sy - vy - 10, 12 + bl.w * 4, 0.35 + 0.15 * dm.sin(this.time * 9 + bl.cx)); // burning
+      if (bl.type === 'derrick' && !WEST) lamp(sx - vx - 16 * YC - 16 * YS, sy - vy - 23, 10, 0.5 + 0.2 * dm.sin(this.time * 12));
     }
     if (WEST) for (const [cx, cy] of this.campfires()) { // WILD WEST: campfires burning in the towns and camps at night, flickering
       const [sx, sy] = toScreen(cx, cy), x = sx - vx, y = sy - vy; if (!this.seenAt(cx, cy)) continue;
-      lamp(x, y - 2, 16, 0.6 + 0.2 * Math.sin(this.time * 11 + cx));
+      lamp(x, y - 2, 16, 0.6 + 0.2 * dm.sin(this.time * 11 + cx));
       ctx.globalAlpha = Math.min(1, dark * 1.5); const f = Math.floor(this.time * 10 + cx) % 3;
       ctx.fillStyle = '#ffd24a'; ctx.fillRect(Math.round(x), Math.round(y) - 2 - (f & 1), 1, 2); ctx.fillStyle = '#f07828'; ctx.fillRect(Math.round(x) - 1 + (f === 2 ? 2 : 0), Math.round(y) - 1, 1, 1);
     }
@@ -4025,16 +4026,16 @@ export class Game {
     // red and green at the wingtips. Only what you can see shows its lights (the fog keeps its secrets).
     const beam = (x: number, y: number, a: number, len: number, wide: number, lit: number) => {
       if (x < -len || y < -len || x > this.FW + len || y > this.FH + len) return;
-      const c = Math.cos(a), s = Math.sin(a);
+      const c = dm.cos(a), s = dm.sin(a);
       ctx.globalAlpha = Math.min(1, lit * dark); ctx.setTransform(c, s, -s, c, Math.round(x), Math.round(y));
       ctx.drawImage(this.beam, 0, -wide / 2, len, wide); ctx.setTransform(1, 0, 0, 1, 0, 0);
     };
     const dot = (x: number, y: number, col: string) => { ctx.fillStyle = col; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); };
     for (const u of this.units) {
       if (!u.def.vehicle) continue;
-      const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy, a = u.heading + YAW, r = u.def.radius, c = Math.cos(a), s = Math.sin(a);
+      const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy, a = u.heading + YAW, r = u.def.radius, c = dm.cos(a), s = dm.sin(a);
       if (x < -60 || y < -60 || x > this.FW + 60 || y > this.FH + 60 || !this.spot(u)) continue;
-      if (WEST) { if (!u.target) lamp(x + c * r * 0.5, y - (u.def.air ? 9 : 5) + s * r * 0.5, 6, 0.55 + 0.1 * Math.sin(this.time * 7 + u.id)); continue; } // WILD WEST: a lantern swinging up front, not headlights (doused in a fight)
+      if (WEST) { if (!u.target) lamp(x + c * r * 0.5, y - (u.def.air ? 9 : 5) + s * r * 0.5, 6, 0.55 + 0.1 * dm.sin(this.time * 7 + u.id)); continue; } // WILD WEST: a lantern swinging up front, not headlights (doused in a fight)
       if (u.def.air) { // navigation lights: red on the left wingtip, green on the right, a white blink on the tail
         ctx.globalAlpha = Math.min(1, dark * 1.2);
         dot(x + s * r, y - 9 - c * r, '#ff4030'); dot(x - s * r, y - 9 + c * r, '#40ff70');
@@ -4047,8 +4048,8 @@ export class Game {
     for (const ag of this.agents) { // cars on the village roads
       if ((ag.kind !== 'car' && ag.kind !== 'pickup') || ag.hidden || !this.vis[this.terrain.idx(Math.max(0, Math.min(N - 1, this.terrain.cellOf(ag.x))), Math.max(0, Math.min(N - 1, this.terrain.cellOf(ag.y))))]) continue;
       const [ax, ay] = this.scr(ag), a = ag.heading + YAW;
-      if (WEST) lamp(ax - vx + Math.cos(a) * 4, ay - vy - 4 + Math.sin(a) * 4, 5, 0.5); // a buggy's lantern
-      else beam(ax - vx + Math.cos(a) * 5, ay - vy - 2 + Math.sin(a) * 5, a, 14, 6, 0.22);
+      if (WEST) lamp(ax - vx + dm.cos(a) * 4, ay - vy - 4 + dm.sin(a) * 4, 5, 0.5); // a buggy's lantern
+      else beam(ax - vx + dm.cos(a) * 5, ay - vy - 2 + dm.sin(a) * 5, a, 14, 6, 0.22);
     }
     ctx.lineCap = 'round'; ctx.lineWidth = 2; ctx.strokeStyle = '#ff9a40'; ctx.globalAlpha = Math.min(1, dark * 0.45);
     for (const tr of this.tracers) if (!tr.arrow && this.seenAt(tr.x1, tr.y1)) { // tracers glow as they streak across the dark (arrows don't)
@@ -4075,7 +4076,7 @@ export class Game {
       if (x < -rad || y < -rad || x > this.FW + rad || y > this.FH + rad) return;
       ctx.globalAlpha = Math.min(1, a * s); ctx.drawImage(this.glow, Math.round(x - rad), Math.round(y - rad * 0.75), rad * 2, Math.round(rad * 1.5));
     };
-    for (const bl of this.blds) if (bl.rise >= 1 && bl.dying < 0 && bl.max > 0 && bl.hp / bl.max < 0.3 && (this.friendly(bl.team) || bl.seen)) { const [sx, sy] = toScreen((bl.cx + bl.w / 2) * CELL, (bl.cy + bl.h / 2) * CELL); lamp(sx - vx, sy - vy - 10, 10 + bl.w * 4, 0.3 + 0.12 * Math.sin(this.time * 9 + bl.cx)); }
+    for (const bl of this.blds) if (bl.rise >= 1 && bl.dying < 0 && bl.max > 0 && bl.hp / bl.max < 0.3 && (this.friendly(bl.team) || bl.seen)) { const [sx, sy] = toScreen((bl.cx + bl.w / 2) * CELL, (bl.cy + bl.h / 2) * CELL); lamp(sx - vx, sy - vy - 10, 10 + bl.w * 4, 0.3 + 0.12 * dm.sin(this.time * 9 + bl.cx)); }
     this.flashes((x, y, s, short) => lamp(x - vx, y - vy, short ? 7 + s * 2 : 4, 0.5));
     for (const bl of this.blasts) if (bl.t >= 0 && this.seenAt(bl.x, bl.y)) lamp(bl.x - vx, bl.y - vy, bl.size * 2.6, 0.9 * (1 - bl.t / 0.55));
     ctx.restore();
@@ -4122,8 +4123,8 @@ export class Game {
     const us = d.units.filter((u) => this.alive(u)); if (!us.length) { d.attack = false; return; }
     const cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length;
     let best: [number, number] | null = null, bd = 1e12, aim: Bld | null = null;
-    for (const b of this.blds) if (this.hostile(0, b.team) && b.team !== MARAUDER && b.seen && b.dying < 0 && b.max > 0) { const x = (b.cx + b.w / 2) * CELL, y = (b.cy + b.h / 2) * CELL, dd = Math.hypot(x - cx, y - cy); if (dd < bd) { bd = dd; best = [x, y]; aim = b; } }
-    if (!best) for (const o of this.units) if (this.hostile(0, o.team) && o.team !== MARAUDER && this.spot(o)) { const dd = Math.hypot(o.x - cx, o.y - cy); if (dd < bd) { bd = dd; best = [o.x, o.y]; } }
+    for (const b of this.blds) if (this.hostile(0, b.team) && b.team !== MARAUDER && b.seen && b.dying < 0 && b.max > 0) { const x = (b.cx + b.w / 2) * CELL, y = (b.cy + b.h / 2) * CELL, dd = dm.hypot(x - cx, y - cy); if (dd < bd) { bd = dd; best = [x, y]; aim = b; } }
+    if (!best) for (const o of this.units) if (this.hostile(0, o.team) && o.team !== MARAUDER && this.spot(o)) { const dd = dm.hypot(o.x - cx, o.y - cy); if (dd < bd) { bd = dd; best = [o.x, o.y]; } }
     if (!best) { const foe = this.sides.find((s) => this.hostile(0, s) && !this.out.has(s)); if (foe === undefined) { d.attack = false; return; } const [bx, by] = this.terrain.bases[this.baseOf(foe)]; best = [bx * CELL, by * CELL]; }
     this.orderUnits(us, best[0], best[1], true, true);
     if (aim) for (const u of us) u.strike = aim; // the building it's going for: hit it the moment it's in reach, then press on
@@ -4133,7 +4134,7 @@ export class Game {
     const mid = (d: Division) => [d.units.reduce((s, u) => s + u.x, 0) / d.units.length, d.units.reduce((s, u) => s + u.y, 0) / d.units.length];
     for (const d of this.divisions) { // a division worn below six (not one you formed, nor the one taking new troops) joins the nearest other one
       if (!d || d.feed || !d.units.length || d.units.length >= 6) continue;
-      const [x, y] = mid(d), to = this.divisions.filter((o) => o && o !== d && o.units.length).sort((a, b) => { const [ax, ay] = mid(a!), [bx, by] = mid(b!); return Math.hypot(ax - x, ay - y) - Math.hypot(bx - x, by - y); })[0];
+      const [x, y] = mid(d), to = this.divisions.filter((o) => o && o !== d && o.units.length).sort((a, b) => { const [ax, ay] = mid(a!), [bx, by] = mid(b!); return dm.hypot(ax - x, ay - y) - dm.hypot(bx - x, by - y); })[0];
       if (to) { to.units.push(...d.units); d.units = []; d.fresh = []; d.companies = []; }
     }
     for (const d of this.divisions) if (d) this.tidyCompanies(d);
@@ -4201,7 +4202,7 @@ export class Game {
       const lost = mine.filter((b) => !this.territory.linked.has(b));
       const [bx, by] = this.terrain.bases[this.baseOf(0)];
       const mx = lost.length ? lost.reduce((s, b) => s + b.cx, 0) / lost.length : bx, my = lost.length ? lost.reduce((s, b) => s + b.cy, 0) / lost.length : by;
-      const a = Math.atan2(my - by, mx - bx), dir = ['eastern', 'south-eastern', 'southern', 'south-western', 'western', 'north-western', 'northern', 'north-eastern'][((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
+      const a = dm.atan2(my - by, mx - bx), dir = ['eastern', 'south-eastern', 'southern', 'south-western', 'western', 'north-western', 'northern', 'north-eastern'][((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
       this.warn(hubs < this.lastHubs ? 'A Field Command has fallen! Our network is breaking up.' : `Our ${dir} network has been cut!`, [(mx + 1) * CELL, (my + 1) * CELL]);
       this.cutT = this.time + 15;
     }
@@ -4212,7 +4213,7 @@ export class Game {
   blowUp(gx: number, gy: number, r: number, dmg: number) {
     const [sx, sy] = this.scr({ x: gx, y: gy });
     this.blasts.push({ x: sx, y: sy - 4, t: 0, size: r * 0.7 });
-    this.near(gx, gy, r, (u) => { const d = Math.hypot(u.x - gx, u.y - gy); if (d < r && u.team !== 2) this.damage(u, dmg * (1 - d / r), 2, null as any); });
+    this.near(gx, gy, r, (u) => { const d = dm.hypot(u.x - gx, u.y - gy); if (d < r && u.team !== 2) this.damage(u, dmg * (1 - d / r), 2, null as any); });
     for (const b of [...this.blds]) if (b.max > 0 && b.dying < 0) { const d = this.reach(gx, gy, b); if (d < r * 0.8) this.damage(b, dmg * (1 - d / r), 2, null as any); }
     this.scorch(sx, sy, r * 0.7); this.knockTrees(gx, gy, r);
     this.quake(Math.min(1, r / 100), sx, sy);
@@ -4287,7 +4288,7 @@ export class Game {
     // paint the new water with rounded edges: a pixel is water where the blend of the nearest squares is mostly water
     const wet = (a: number, b: number) => (t.type[Math.max(0, Math.min(N - 1, b)) * N + Math.max(0, Math.min(N - 1, a))] === T.WATER ? 1 : 0);
     for (const k of near) for (let py = ((k / N) | 0) * CELL, y1 = py + CELL; py < y1; py++) for (let px = (k % N) * CELL, x1 = px + CELL; px < x1; px++) {
-      const fx = px / CELL - 0.5 + Math.sin(py * 0.13) * 0.12, fy = py / CELL - 0.5 + Math.sin(px * 0.11) * 0.12, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+      const fx = px / CELL - 0.5 + dm.sin(py * 0.13) * 0.12, fy = py / CELL - 0.5 + dm.sin(px * 0.11) * 0.12, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
       const w = (wet(ix, iy) * (1 - tx) + wet(ix + 1, iy) * tx) * (1 - ty) + (wet(ix, iy + 1) * (1 - tx) + wet(ix + 1, iy + 1) * tx) * ty;
       if (w <= 0.5) continue;
       const h = hash3(px, 51, py), c = w < 0.6 ? (h < 0.5 ? '#c8d8d0' : '#6a8a80') : h < 0.05 ? '#6a909a' : vnoise2(px, py) > 0.5 ? '#26445a' : '#2e5266'; // foam at the edge
@@ -4304,18 +4305,18 @@ export class Game {
   placeMarauders() {
     const t = this.terrain, mid = N / 2, B = MARAUDER;
     const gun = (key: string, x: number, y: number) => (this.autoPlace(key, B, x, y) ? this.blds[this.blds.length - 1] : null);
-    for (const s of this.blds.filter((b) => b.team === 2 && SITE_GUNS[b.type] && (b.type === 'uplink' || Math.hypot(b.cx - mid, b.cy - mid) > t.island + 4))) { // guns round the valuable sites, facing the middle (in the citadel only the uplink has them: its bunkers guard the rest)
-      const flank = t.flanks.some(([fx, fy]) => Math.hypot(s.cx - fx, s.cy - fy) < 8); // a flank compound is one prize: two guns at its depot, so it's worth a real push but not a siege
-      const n = flank ? (s.type === 'fuelDepot' ? 2 : 0) : SITE_GUNS[s.type], cx = s.cx + s.w / 2, cy = s.cy + s.h / 2, a0 = Math.atan2(mid - cy, mid - cx);
-      for (let k = 0; k < n; k++) { const a = a0 + (k - (n - 1) / 2) * 1.5; gun(k === 1 ? 'emplacement' : 'guardTower', Math.round(cx + Math.cos(a) * 4.5 - 0.5), Math.round(cy + Math.sin(a) * 4.5 - 0.5)); }
+    for (const s of this.blds.filter((b) => b.team === 2 && SITE_GUNS[b.type] && (b.type === 'uplink' || dm.hypot(b.cx - mid, b.cy - mid) > t.island + 4))) { // guns round the valuable sites, facing the middle (in the citadel only the uplink has them: its bunkers guard the rest)
+      const flank = t.flanks.some(([fx, fy]) => dm.hypot(s.cx - fx, s.cy - fy) < 8); // a flank compound is one prize: two guns at its depot, so it's worth a real push but not a siege
+      const n = flank ? (s.type === 'fuelDepot' ? 2 : 0) : SITE_GUNS[s.type], cx = s.cx + s.w / 2, cy = s.cy + s.h / 2, a0 = dm.atan2(mid - cy, mid - cx);
+      for (let k = 0; k < n; k++) { const a = a0 + (k - (n - 1) / 2) * 1.5; gun(k === 1 ? 'emplacement' : 'guardTower', Math.round(cx + dm.cos(a) * 4.5 - 0.5), Math.round(cy + dm.sin(a) * 4.5 - 0.5)); }
     }
     // camps: open ground away from bases, the middle and other prizes, near scrap, oil or a river crossing
     const open = (x: number, y: number) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { if (!t.inside(x + dx, y + dy)) return false; const i = t.idx(x + dx, y + dy), ty = t.type[i]; if (t.occupied[i] || t.elev[i] === 1 || (ty !== T.GRASS && ty !== T.DIRT && ty !== T.SCRAP)) return false; } return true; };
     const score = (x: number, y: number) => {
-      if (!open(x, y) || t.bases.some(([bx, by]) => Math.hypot(bx - x, by - y) < 45) || Math.hypot(mid - x, mid - y) < 24 || t.villages.some(([vx, vy]) => Math.hypot(vx - x, vy - y) < 14) || this.blds.some((b) => b.team !== 2 || CAPTURE[b.type] ? Math.hypot(b.cx - x, b.cy - y) < 10 : false) || this.camps.some((c) => Math.hypot(c.x - x, c.y - y) < 30)) return -1;
+      if (!open(x, y) || t.bases.some(([bx, by]) => dm.hypot(bx - x, by - y) < 45) || dm.hypot(mid - x, mid - y) < 24 || t.villages.some(([vx, vy]) => dm.hypot(vx - x, vy - y) < 14) || this.blds.some((b) => b.team !== 2 || CAPTURE[b.type] ? dm.hypot(b.cx - x, b.cy - y) < 10 : false) || this.camps.some((c) => dm.hypot(c.x - x, c.y - y) < 30)) return -1;
       let v = 1;
       for (let dy = -6; dy <= 6; dy += 2) for (let dx = -6; dx <= 6; dx += 2) if (t.inside(x + dx, y + dy)) { const ty = t.type[t.idx(x + dx, y + dy)]; if (ty === T.SCRAP) v += 0.15; if (ty === T.BRIDGE || ty === T.FORD) v += 0.8; }
-      for (const o of t.oil) if (Math.hypot(o.cx - x, o.cy - y) < 10) v += 2;
+      for (const o of t.oil) if (dm.hypot(o.cx - x, o.cy - y) < 10) v += 2;
       return v;
     };
     for (let set = 0; set < 2; set++) {
@@ -4326,7 +4327,7 @@ export class Game {
         const camp = { x: (x + 0.5) * CELL, y: (y + 0.5) * CELL, units: [] as Unit[], blds: [] as Bld[], done: false };
         for (const [k, dx, dy] of [['guardTower', 2, -1], ['emplacement', -3, 1]] as [string, number, number][]) { const b = gun(k, x + dx, y + dy); if (b) camp.blds.push(b); }
         for (const [k, n] of [['rifle', 3], ['rocket', 2], ['scout', 1]] as [string, number][]) for (let i = 0; i < n; i++) {
-          const u = this.addUnit(k, B, camp.x + Math.cos(i * 2.1 + k.length) * 2 * CELL, camp.y + Math.sin(i * 2.1 + k.length) * 2 * CELL);
+          const u = this.addUnit(k, B, camp.x + dm.cos(i * 2.1 + k.length) * 2 * CELL, camp.y + dm.sin(i * 2.1 + k.length) * 2 * CELL);
           u.home = [u.x, u.y]; camp.units.push(u);
         }
         this.camps.push(camp);
@@ -4335,7 +4336,7 @@ export class Game {
   }
   // Twice a second-ish: marauders wander back to their posts; a cleared camp pays its bounty.
   updateMarauders() {
-    for (const u of this.units) if (u.team === MARAUDER && u.home && !u.target && !u.goal && Math.hypot(u.x - u.home[0], u.y - u.home[1]) > 5 * CELL) { u.goal = [u.home[0], u.home[1]]; u.path = this.route(u, u.home[0], u.home[1]); }
+    for (const u of this.units) if (u.team === MARAUDER && u.home && !u.target && !u.goal && dm.hypot(u.x - u.home[0], u.y - u.home[1]) > 5 * CELL) { u.goal = [u.home[0], u.home[1]]; u.path = this.route(u, u.home[0], u.home[1]); }
     for (const c of this.camps) {
       if (c.done || c.units.some((u) => u.hp > 0 && !u.gone) || c.blds.some((b) => b.dying < 0 && !b.gone)) continue;
       c.done = true;
@@ -4366,8 +4367,8 @@ export class Game {
       if (!camo) continue;
       const nearR = (scrub ? HIDE_SEEN : DETECT.near) * CELL;
       let mask = 0; for (const g of groups) if (g !== this.ally[u.team]) mask |= 1 << g;
-      this.near(u.x, u.y, DETECT.scout * CELL, (o) => { if (o.team === 2 || !this.hostile(o.team, u.team)) return; const d = Math.hypot(o.x - u.x, o.y - u.y); if (d < nearR || (o.type === 'scout' && d < DETECT.scout * CELL)) mask &= ~(1 << this.ally[o.team]); });
-      for (const b of eyes) if (this.hostile(b.team, u.team) && Math.hypot((b.cx + b.w / 2) * CELL - u.x, (b.cy + b.h / 2) * CELL - u.y) < DETECT[b.type] * CELL) mask &= ~(1 << this.ally[b.team]);
+      this.near(u.x, u.y, DETECT.scout * CELL, (o) => { if (o.team === 2 || !this.hostile(o.team, u.team)) return; const d = dm.hypot(o.x - u.x, o.y - u.y); if (d < nearR || (o.type === 'scout' && d < DETECT.scout * CELL)) mask &= ~(1 << this.ally[o.team]); });
+      for (const b of eyes) if (this.hostile(b.team, u.team) && dm.hypot((b.cx + b.w / 2) * CELL - u.x, (b.cy + b.h / 2) * CELL - u.y) < DETECT[b.type] * CELL) mask &= ~(1 << this.ally[b.team]);
       u.cloak = mask;
     }
     // anyone aiming at something that just vanished loses it
@@ -4384,7 +4385,7 @@ export class Game {
     const t = this.terrain, spots: [number, number][] = [];
     for (let y = b.cy - 1; y <= b.cy + b.h; y++) for (let x = b.cx - 1; x <= b.cx + b.w; x++)
       if ((x < b.cx || y < b.cy || x >= b.cx + b.w || y >= b.cy + b.h) && t.open(x, y, u.def.crush)) spots.push([(x + 0.5) * CELL, (y + 0.5) * CELL]);
-    spots.sort((p, q) => Math.hypot(p[0] - u.x, p[1] - u.y) - Math.hypot(q[0] - u.x, q[1] - u.y));
+    spots.sort((p, q) => dm.hypot(p[0] - u.x, p[1] - u.y) - dm.hypot(q[0] - u.x, q[1] - u.y));
     u.stuck = 0; u.queue = [];
     if (!spots[0]) return;
     u.goal = spots[0]; u.path = [];
@@ -4393,7 +4394,7 @@ export class Game {
     // could get, so any spot it ends beside will do; the first searches far, the rest only nearby.
     for (let k = 0; k < Math.min(4, spots.length) && pathStats.work < PATH_WORK; k++) {
       const [gx, gy] = spots[k], path = findPath(t, u.x, u.y, gx, gy, u.def.crush, k ? REPLAN : undefined), end = path[path.length - 1];
-      const at = end && spots.find(([sx, sy]) => Math.hypot(end[0] - sx, end[1] - sy) < CELL);
+      const at = end && spots.find(([sx, sy]) => dm.hypot(end[0] - sx, end[1] - sy) < CELL);
       if (at) { u.goal = at; u.path = path; return; }
       if (!k) u.path = path; // none reached: head as near as the first search got
     }
@@ -4422,13 +4423,13 @@ export class Game {
     const b = u.base;
     if (b && this.alive(b) && b.team === u.team && b.rise >= 1 && b.dying < 0) return b;
     let best: Bld | null = null, bd = Infinity;
-    for (const o of this.blds) if (o.team === u.team && o.type === 'fieldCommand' && o.rise >= 1 && o.dying < 0) { const d = Math.hypot(o.cx - u.x / CELL, o.cy - u.y / CELL); if (d < bd) { bd = d; best = o; } }
+    for (const o of this.blds) if (o.team === u.team && o.type === 'fieldCommand' && o.rise >= 1 && o.dying < 0) { const d = dm.hypot(o.cx - u.x / CELL, o.cy - u.y / CELL); if (d < bd) { bd = d; best = o; } }
     return (u.base = best);
   }
   // the Field Command nearest a spot, within r squares
   hubNear(team: number, x: number, y: number, r: number): Bld | null {
     let best: Bld | null = null, bd = r;
-    for (const o of this.blds) if (o.team === team && o.type === 'fieldCommand' && o.rise >= 1 && o.dying < 0) { const d = Math.hypot(o.cx + o.w / 2 - x / CELL, o.cy + o.h / 2 - y / CELL); if (d < bd) { bd = d; best = o; } }
+    for (const o of this.blds) if (o.team === team && o.type === 'fieldCommand' && o.rise >= 1 && o.dying < 0) { const d = dm.hypot(o.cx + o.w / 2 - x / CELL, o.cy + o.h / 2 - y / CELL); if (d < bd) { bd = d; best = o; } }
     return best;
   }
   // A builder ordered with no Field Command picked comes out where it's needed: at the one with the most sites waiting
@@ -4439,12 +4440,12 @@ export class Game {
     for (const f of fs) { const n = q.filter((b) => this.nearHome(b, f)).length - crew.filter((u) => this.homeOf(u) === f).length; if (n > bn) { bn = n; best = f; } }
     return best;
   }
-  nearHome(b: Bld, h: Bld | null) { return !!h && Math.hypot(b.cx + b.w / 2 - (h.cx + h.w / 2), b.cy + b.h / 2 - (h.cy + h.h / 2)) <= HOME_R; }
+  nearHome(b: Bld, h: Bld | null) { return !!h && dm.hypot(b.cx + b.w / 2 - (h.cx + h.w / 2), b.cy + b.h / 2 - (h.cy + h.h / 2)) <= HOME_R; }
   nextJob(u: Unit, q: Bld[][], ai: boolean, near = Infinity) {
     // loyal to its base: it takes jobs round its own Field Command; one out past every base goes to the builders whose base is
     // nearest it (so a far site still gets built), and a site round another base is that base's builders' work
     const home = this.homeOf(u), homes = [...new Set(this.builders(u.team).map((o) => this.homeOf(o)).filter((h): h is Bld => !!h))];
-    const mine = (b: Bld) => { if (!home || this.nearHome(b, home)) return true; if (homes.some((h) => this.nearHome(b, h))) return false; const nh = homes.reduce((p, c) => (Math.hypot(c.cx - b.cx, c.cy - b.cy) < Math.hypot(p.cx - b.cx, p.cy - b.cy) ? c : p)); return nh === home; };
+    const mine = (b: Bld) => { if (!home || this.nearHome(b, home)) return true; if (homes.some((h) => this.nearHome(b, h))) return false; const nh = homes.reduce((p, c) => (dm.hypot(c.cx - b.cx, c.cy - b.cy) < dm.hypot(p.cx - b.cx, p.cy - b.cy) ? c : p)); return nh === home; };
     const on = new Map<Bld, number>(); for (const o of this.units) if (o.buildSite) on.set(o.buildSite, (on.get(o.buildSite) ?? 0) + 1);
     const busy = this.builders(u.team).filter((o) => o !== u && o.buildSite && !o.hold), claimed = new Set<Unit>();
     const doneIn = (o: Unit) => { const b = o.buildSite!; return b.rise < 1 ? ((1 - b.rise) * (DEF[b.type]?.time ?? 10)) / Math.max(1, on.get(b) ?? 1) : 4; }; // seconds till it's free
@@ -4490,7 +4491,7 @@ export class Game {
         }
         if (best) { this.assignSite(u, best); continue; }
         const h = this.homeOf(u); // nothing to do: back to its base, ready for the next job
-        if (h && Math.hypot(u.x / CELL - (h.cx + h.w / 2), u.y / CELL - (h.cy + h.h / 2)) > HOME_R / 2) { const a = Math.atan2(u.y / CELL - (h.cy + 1.5), u.x / CELL - (h.cx + 1.5)), gx = (h.cx + 1.5 + Math.cos(a) * 4) * CELL, gy = (h.cy + 1.5 + Math.sin(a) * 4) * CELL; u.goal = [gx, gy]; u.path = this.route(u, gx, gy); }
+        if (h && dm.hypot(u.x / CELL - (h.cx + h.w / 2), u.y / CELL - (h.cy + h.h / 2)) > HOME_R / 2) { const a = dm.atan2(u.y / CELL - (h.cy + 1.5), u.x / CELL - (h.cx + 1.5)), gx = (h.cx + 1.5 + dm.cos(a) * 4) * CELL, gy = (h.cy + 1.5 + dm.sin(a) * 4) * CELL; u.goal = [gx, gy]; u.path = this.route(u, gx, gy); }
       }
     }
     this.numberQueue();
@@ -4518,12 +4519,12 @@ export class Game {
       const c = crew.reduce((p, q) => (q.t < p.t ? q : p));
       let bi = -1, bs = Infinity;
       const home = this.homeOf(c.u), homes = [...new Set(crew.map((o) => this.homeOf(o.u)).filter((h): h is Bld => !!h))];
-      const mine = (b: Bld) => !home || this.nearHome(b, home) || (!homes.some((h) => this.nearHome(b, h)) && homes.reduce((p, q) => (Math.hypot(q.cx - b.cx, q.cy - b.cy) < Math.hypot(p.cx - b.cx, p.cy - b.cy) ? q : p)) === home); // (as nextJob: its base's jobs)
-      jobs.forEach((j, i) => { if (!mine(j[0])) return; const [x, y] = mid(j[0]), sc = Math.hypot(x - c.x, y - c.y) / CELL + 6 * i; if (sc < bs) { bs = sc; bi = i; } });
+      const mine = (b: Bld) => !home || this.nearHome(b, home) || (!homes.some((h) => this.nearHome(b, h)) && homes.reduce((p, q) => (dm.hypot(q.cx - b.cx, q.cy - b.cy) < dm.hypot(p.cx - b.cx, p.cy - b.cy) ? q : p)) === home); // (as nextJob: its base's jobs)
+      jobs.forEach((j, i) => { if (!mine(j[0])) return; const [x, y] = mid(j[0]), sc = dm.hypot(x - c.x, y - c.y) / CELL + 6 * i; if (sc < bs) { bs = sc; bi = i; } });
       if (bi < 0) { crew.splice(crew.indexOf(c), 1); continue; } // nothing of its base's left: it drops out
       const j = jobs.splice(bi, 1)[0], [x, y] = mid(j[0]);
       this.waitNo.set(j[0], ++n);
-      c.t += Math.hypot(x - c.x, y - c.y) / c.sp + work(j); c.x = x; c.y = y;
+      c.t += dm.hypot(x - c.x, y - c.y) / c.sp + work(j); c.x = x; c.y = y;
     }
   }
   // "2nd in line" and so on
@@ -4537,7 +4538,7 @@ export class Game {
     if (u.type !== 'camp' || u.hp <= 0) return false;
     const c0 = Math.round(u.x / CELL - 1.5), r0 = Math.round(u.y / CELL - 1.5);
     for (let r = 0; r < 4; r++) for (let a = 0; a < 16; a++) {
-      const cx = Math.round(c0 + Math.cos((a / 16) * Math.PI * 2) * r), cy = Math.round(r0 + Math.sin((a / 16) * Math.PI * 2) * r);
+      const cx = Math.round(c0 + dm.cos((a / 16) * Math.PI * 2) * r), cy = Math.round(r0 + dm.sin((a / 16) * Math.PI * 2) * r);
       if (!this.fits('fieldCommand', cx, cy)) continue;
       this.addBld('fieldCommand', u.team, cx, cy, 3, 3, DEF.fieldCommand.name);
       const b = this.blds[this.blds.length - 1]; b.rise = 0; b.camp = 'pitching'; b.hp = Math.max(1, b.max * (u.hp / u.def.hp));
@@ -4602,7 +4603,7 @@ export class Game {
         b.hp = b.max;
         if (b.type === 'bridge') { for (const u of this.units) if (u.buildSite === b) u.buildSite = null; this.mendBridge(b); continue; }
         for (const u of this.units) if (u.buildSite === b) u.buildSite = null;
-        if (b.type === 'scrapyard') { const [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = Math.atan2(oy, ox); } // every scrapyard comes with a salvager
+        if (b.type === 'scrapyard') { const [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = dm.atan2(oy, ox); } // every scrapyard comes with a salvager
         if (team === 0 && b.type !== 'wall') { this.bark = { who: 'Builder', line: `${d.name} complete.`, t: 3 }; audio.fx('built', (b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL); } // (not for every block of a wall)
       }
     }
@@ -4734,7 +4735,7 @@ export class Game {
       if (t.open(t.cellOf(nx), t.cellOf(ny), false)) { add('deer', this.lifeLooks.deer, nx, ny, 8); deer++; }
     }
     if (WEST) { // WILD WEST: buffalo herds drifting across the open plains, far from the bases; coyotes along the scrub; jackrabbits everywhere
-      const far = (x: number, y: number) => this.sides.every((sd) => Math.hypot(x / CELL - t.bases[this.baseOf(sd)][0], y / CELL - t.bases[this.baseOf(sd)][1]) > 26);
+      const far = (x: number, y: number) => this.sides.every((sd) => dm.hypot(x / CELL - t.bases[this.baseOf(sd)][0], y / CELL - t.bases[this.baseOf(sd)][1]) > 26);
       const openAt = (x: number, y: number) => t.inside(t.cellOf(x), t.cellOf(y)) && t.open(t.cellOf(x), t.cellOf(y), false);
       if (this.lifeLooks.buffalo) for (let h = 0, k = 0; h < 6 && k < 300; k++) {
         const hx = rnd(10, N - 10) * CELL, hy = rnd(10, N - 10) * CELL; if (!openAt(hx, hy) || !far(hx, hy) || prairieAt(hx, hy) < 0.6) continue; // (out on the prairie)
@@ -4746,12 +4747,12 @@ export class Game {
     }
     // town traffic: each village's cars live there, driving between its houses, shops and hall
     t.villages.forEach(([vx, vy], vi) => {
-      const road = (x: number, y: number) => Math.hypot(x - vx, y - vy) < 16 && (t.type[t.idx(x, y)] === T.ROAD || t.type[t.idx(x, y)] === T.PAVED);
+      const road = (x: number, y: number) => dm.hypot(x - vx, y - vy) < 16 && (t.type[t.idx(x, y)] === T.ROAD || t.type[t.idx(x, y)] === T.PAVED);
       const doors: [number, number][] = []; // each house's kerb: the road square nearest its door
       for (const b of this.blds) {
-        if (b.team !== 2 || Math.hypot(b.cx + b.w / 2 - vx, b.cy + b.h / 2 - vy) >= 12) continue;
+        if (b.team !== 2 || dm.hypot(b.cx + b.w / 2 - vx, b.cy + b.h / 2 - vy) >= 12) continue;
         let best: [number, number] | null = null, bd = 5;
-        for (let y = b.cy - 4; y < b.cy + b.h + 4; y++) for (let x = b.cx - 4; x < b.cx + b.w + 4; x++) { const d = Math.hypot(x + 0.5 - (b.cx + b.w / 2), y + 0.5 - (b.cy + b.h)); if (d < bd && road(x, y) && t.open(x, y, false)) { bd = d; best = [(x + 0.5) * CELL, (y + 0.5) * CELL]; } }
+        for (let y = b.cy - 4; y < b.cy + b.h + 4; y++) for (let x = b.cx - 4; x < b.cx + b.w + 4; x++) { const d = dm.hypot(x + 0.5 - (b.cx + b.w / 2), y + 0.5 - (b.cy + b.h)); if (d < bd && road(x, y) && t.open(x, y, false)) { bd = d; best = [(x + 0.5) * CELL, (y + 0.5) * CELL]; } }
         if (best && !doors.some(([x, y]) => x === best![0] && y === best![1])) doors.push(best);
       }
       const streets = (ax: number, ay: number, bx: number, by: number) => roadRoute(t, ax, ay, bx, by, road);
@@ -4764,7 +4765,7 @@ export class Game {
     if (WEST && this.lifeLooks.stage0) { // WILD WEST: stagecoaches running the road from town to town, stopping a while at each
       const anyRoad = (x: number, y: number) => t.inside(x, y) && (t.type[t.idx(x, y)] === T.ROAD || t.type[t.idx(x, y)] === T.PAVED);
       const stops: [number, number][] = [];
-      for (const [vx, vy] of t.villages) { let best: [number, number] | null = null, bd = 9; for (let y = Math.round(vy) - 8; y <= vy + 8; y++) for (let x = Math.round(vx) - 8; x <= vx + 8; x++) if (anyRoad(x, y) && t.open(x, y, false) && Math.hypot(x - vx, y - vy) < bd) { bd = Math.hypot(x - vx, y - vy); best = [(x + 0.5) * CELL, (y + 0.5) * CELL]; } if (best) stops.push(best); }
+      for (const [vx, vy] of t.villages) { let best: [number, number] | null = null, bd = 9; for (let y = Math.round(vy) - 8; y <= vy + 8; y++) for (let x = Math.round(vx) - 8; x <= vx + 8; x++) if (anyRoad(x, y) && t.open(x, y, false) && dm.hypot(x - vx, y - vy) < bd) { bd = dm.hypot(x - vx, y - vy); best = [(x + 0.5) * CELL, (y + 0.5) * CELL]; } if (best) stops.push(best); }
       if (stops.length >= 2) for (let i = 0; i < Math.min(3, stops.length); i++) { const [x, y] = stops[(i * 2) % stops.length]; this.agents.push({ kind: 'car', x, y, heading: fx() * 6.28, look: this.lifeLooks['stage' + (i % 4)], speed: 30, home: [x, y], goal: null, wait: 3 + i * 8, scared: 0, route: [], ri: 0, step: 0, doors: stops, streets: (ax: number, ay: number, bx: number, by: number) => roadRoute(t, ax, ay, bx, by, anyRoad), stuckT: 0, tries: 0 }); }
     }
     for (let i = 0; i < 4; i++) this.birds.push({ x: rnd(0, SW), y: rnd(0, SH), vx: rnd(14, 22) * (i % 2 ? 1 : -1), vy: rnd(-6, 6), n: 4 + (i % 4), seed: i * 7 });
@@ -4773,7 +4774,7 @@ export class Game {
   // the door of the nearest house (a village building) within reach
   houseNear(x: number, y: number, r = 140): [number, number] | null {
     let best: [number, number] | null = null, bd = r;
-    for (const b of this.blds) { if (b.team !== 2 || b.max > 0 || CAPTURE[b.type]) continue; const dx = (b.cx + b.w / 2) * CELL, dy = (b.cy + b.h + 0.3) * CELL, d = Math.hypot(dx - x, dy - y); if (d < bd) { bd = d; best = [dx, dy]; } }
+    for (const b of this.blds) { if (b.team !== 2 || b.max > 0 || CAPTURE[b.type]) continue; const dx = (b.cx + b.w / 2) * CELL, dy = (b.cy + b.h + 0.3) * CELL, d = dm.hypot(dx - x, dy - y); if (d < bd) { bd = d; best = [dx, dy]; } }
     return best;
   }
   lifeTick = 0;
@@ -4790,24 +4791,24 @@ export class Game {
     const t = this.terrain;
     this.lifeTick++;
     if (WEST && this.lifeLooks.tumbleweed) { // tumbleweeds bowling along on the wind near where you're looking, bouncing as they go; one gone off far away turns up again upwind
-      const [cx, cy] = toGround(this.vx + this.FW / 2, this.vy + this.FH / 2), wx = Math.cos(WIND), wy = Math.sin(WIND);
+      const [cx, cy] = toGround(this.vx + this.FW / 2, this.vy + this.FH / 2), wx = dm.cos(WIND), wy = dm.sin(WIND);
       while (this.weeds.length < 7) this.weeds.push({ x: 0, y: 0, v: 0, ph: 0, gone: true });
       for (const w of this.weeds) {
-        const far = Math.hypot(w.x - cx, w.y - cy) > 34 * CELL;
+        const far = dm.hypot(w.x - cx, w.y - cy) > 34 * CELL;
         if (w.gone || far) { const side = (fx() - 0.5) * 50 * CELL; w.x = cx - wx * 26 * CELL - wy * side; w.y = cy - wy * 26 * CELL + wx * side; w.v = 22 + fx() * 18; w.ph = fx() * 6; w.gone = !(t.inside(t.cellOf(w.x), t.cellOf(w.y)) && t.open(t.cellOf(w.x), t.cellOf(w.y), false)); continue; }
-        const gust = 0.7 + 0.5 * Math.sin(this.time * 0.7 + w.ph), nx = w.x + wx * w.v * gust * dt, ny = w.y + wy * w.v * gust * dt + Math.sin(this.time * 2 + w.ph) * 6 * dt;
+        const gust = 0.7 + 0.5 * dm.sin(this.time * 0.7 + w.ph), nx = w.x + wx * w.v * gust * dt, ny = w.y + wy * w.v * gust * dt + dm.sin(this.time * 2 + w.ph) * 6 * dt;
         w.ph += w.v * gust * dt * 0.25;
         if (t.inside(t.cellOf(nx), t.cellOf(ny)) && t.open(t.cellOf(nx), t.cellOf(ny), false)) { w.x = nx; w.y = ny; } else w.gone = true; // caught on something: it's done
       }
     }
     if (WEST && (this.pianoT -= dt) <= 0) { // a saloon near the middle of the view: its piano drifts out into the street now and then
       this.pianoT = 9;
-      const [cx, cy] = toGround(this.vx + this.FW / 2, this.vy + this.FH / 2), sal = this.blds.find((b) => b.rise >= 1 && b.dying < 0 && ((b.type === 'barracks' && !this.nations(b.team)) || b.type === 'townhouse') && Math.hypot((b.cx + 1) * CELL - cx, (b.cy + 1) * CELL - cy) < 10 * CELL && this.seenAt((b.cx + 1) * CELL, (b.cy + 1) * CELL));
+      const [cx, cy] = toGround(this.vx + this.FW / 2, this.vy + this.FH / 2), sal = this.blds.find((b) => b.rise >= 1 && b.dying < 0 && ((b.type === 'barracks' && !this.nations(b.team)) || b.type === 'townhouse') && dm.hypot((b.cx + 1) * CELL - cx, (b.cy + 1) * CELL - cy) < 10 * CELL && this.seenAt((b.cx + 1) * CELL, (b.cy + 1) * CELL));
       if (sal) audio.fx('piano', (sal.cx + 1) * CELL, (sal.cy + 1) * CELL);
     }
     for (const h of this.herds) { // grazing their way along, turning off now and then, and away from anything blocking them
       if ((h.t -= dt) <= 0) { h.t = 15 + fx() * 20; h.a += (fx() - 0.5) * 2; }
-      const nx = h.home[0] + Math.cos(h.a) * 3 * dt, ny = h.home[1] + Math.sin(h.a) * 3 * dt;
+      const nx = h.home[0] + dm.cos(h.a) * 3 * dt, ny = h.home[1] + dm.sin(h.a) * 3 * dt;
       if (t.inside(t.cellOf(nx), t.cellOf(ny)) && t.open(t.cellOf(nx), t.cellOf(ny), false) && prairieAt(nx, ny) > 0.4) { h.home[0] = nx; h.home[1] = ny; } else h.a += Math.PI * (0.5 + fx()); // (keeping to the grass)
     }
     for (const a of this.agents) {
@@ -4817,35 +4818,35 @@ export class Game {
       const person = a.kind === 'civilian';
       const wild = a.kind === 'deer' || WILDLIFE.includes(a.kind); let threat: { x: number; y: number } | null = null, td = wild ? 90 : person ? 170 : 46; // (wild animals keep further off, and from anyone)
       if (a.kind !== 'car' && a.kind !== 'pickup' && ((this.lifeTick + a.step) % 3) < 1) { // looked at every few frames, through the unit grid
-        this.near(a.x, a.y, td, (u) => { if (u.team === 2 || (!person && !wild && !u.def.vehicle) || (person && !u.def.weapon && !u.def.vehicle)) return; const d = Math.hypot(u.x - a.x, u.y - a.y); if (d < td) { td = d; threat = u; } });
-        if (this.twister && this.twisterS() > -10) { const [tx, ty] = this.twisterAt(Math.max(0, this.twisterS())); if (Math.hypot(tx - a.x, ty - a.y) < 260) threat = { x: tx, y: ty }; } // (WILD WEST: a twister coming sends everyone running)
-        if (person && !threat) for (const b of [...this.blasts, ...this.tracers.map((r) => ({ x: r.x1, y: r.y1 }))]) { const [gx, gy] = toGround(b.x, b.y); if (Math.hypot(gx - a.x, gy - a.y) < 220) { threat = { x: gx, y: gy }; break; } } // explosions and gunfire nearby
+        this.near(a.x, a.y, td, (u) => { if (u.team === 2 || (!person && !wild && !u.def.vehicle) || (person && !u.def.weapon && !u.def.vehicle)) return; const d = dm.hypot(u.x - a.x, u.y - a.y); if (d < td) { td = d; threat = u; } });
+        if (this.twister && this.twisterS() > -10) { const [tx, ty] = this.twisterAt(Math.max(0, this.twisterS())); if (dm.hypot(tx - a.x, ty - a.y) < 260) threat = { x: tx, y: ty }; } // (WILD WEST: a twister coming sends everyone running)
+        if (person && !threat) for (const b of [...this.blasts, ...this.tracers.map((r) => ({ x: r.x1, y: r.y1 }))]) { const [gx, gy] = toGround(b.x, b.y); if (dm.hypot(gx - a.x, gy - a.y) < 220) { threat = { x: gx, y: gy }; break; } } // explosions and gunfire nearby
       }
       if (a.hidden) { if (threat) a.hidden = 8; else if ((a.hidden -= dt) <= 0) { a.hidden = 0; a.goal = null; } continue; } // indoors: wait for calm
       if (threat) {
         const house = person ? this.houseNear(a.x, a.y) : null;
         if (house) { a.goal = house; a.scared = 3; a.wait = 0; a.shelter = true; }
-        else { const ang = Math.atan2(a.y - threat.y, a.x - threat.x) + (fx() - 0.5) * 0.6; a.goal = [a.x + Math.cos(ang) * 60, a.y + Math.sin(ang) * 60]; a.scared = 2.5; a.wait = 0; }
+        else { const ang = dm.atan2(a.y - threat.y, a.x - threat.x) + (fx() - 0.5) * 0.6; a.goal = [a.x + dm.cos(ang) * 60, a.y + dm.sin(ang) * 60]; a.scared = 2.5; a.wait = 0; }
       }
       if (a.doors) { // a car: errands round its own village, along its streets, parking at a kerb between trips
         if (a.wait > 0) { a.wait -= dt; continue; }
         if (!a.route!.length || a.ri! >= a.route!.length) { // off somewhere new: home now and then, otherwise another door in town
-          const atHome = Math.hypot(a.x - a.home[0], a.y - a.home[1]) < 20, dest = !atHome && fx() < 0.4 ? a.home : a.doors[(fx() * a.doors.length) | 0];
-          if (Math.hypot(dest[0] - a.x, dest[1] - a.y) < 30) { a.wait = 2; continue; }
+          const atHome = dm.hypot(a.x - a.home[0], a.y - a.home[1]) < 20, dest = !atHome && fx() < 0.4 ? a.home : a.doors[(fx() * a.doors.length) | 0];
+          if (dm.hypot(dest[0] - a.x, dest[1] - a.y) < 30) { a.wait = 2; continue; }
           a.route = a.streets!(a.x, a.y, dest[0], dest[1]); a.ri = 0; a.stuckT = 0; a.lx = a.x; a.ly = a.y;
           if (!a.route.length) { a.wait = 3; continue; }
         }
-        const [tx, ty] = a.route![a.ri!], dx = tx - a.x, dy = ty - a.y, d = Math.hypot(dx, dy);
+        const [tx, ty] = a.route![a.ri!], dx = tx - a.x, dy = ty - a.y, d = dm.hypot(dx, dy);
         if (d < 4) { a.ri!++; if (a.ri! >= a.route!.length) { a.route = []; a.tries = 0; a.wait = 6 + fx() * 10; } continue; } // arrived: park a while
-        const want = Math.atan2(dy, dx);
+        const want = dm.atan2(dy, dx);
         a.heading += Math.max(-dt * 3, Math.min(dt * 3, angDiff(a.heading, want)));
-        const ahead = this.units.some((u) => Math.hypot(u.x - (a.x + Math.cos(a.heading) * 16), u.y - (a.y + Math.sin(a.heading) * 16)) < u.def.radius + 8);
+        const ahead = this.units.some((u) => dm.hypot(u.x - (a.x + dm.cos(a.heading) * 16), u.y - (a.y + dm.sin(a.heading) * 16)) < u.def.radius + 8);
         if (!ahead) {
-          const go = Math.max(0.15, Math.cos(angDiff(a.heading, want))), nx = a.x + Math.cos(a.heading) * a.speed * dt * go, ny = a.y + Math.sin(a.heading) * a.speed * dt * go;
+          const go = Math.max(0.15, dm.cos(angDiff(a.heading, want))), nx = a.x + dm.cos(a.heading) * a.speed * dt * go, ny = a.y + dm.sin(a.heading) * a.speed * dt * go;
           if (t.open(t.cellOf(nx), t.cellOf(ny), false)) { a.x = nx; a.y = ny; } // never into water or a building
         }
         if ((a.stuckT! += dt) > 3) { // hardly moved in three seconds: try another trip; after a few, slip back home
-          if (Math.hypot(a.x - a.lx!, a.y - a.ly!) < 8) { a.route = []; if (++a.tries! > 3) { a.x = a.home[0]; a.y = a.home[1]; a.tries = 0; a.wait = 5; } }
+          if (dm.hypot(a.x - a.lx!, a.y - a.ly!) < 8) { a.route = []; if (++a.tries! > 3) { a.x = a.home[0]; a.y = a.home[1]; a.tries = 0; a.wait = 5; } }
           a.stuckT = 0; a.lx = a.x; a.ly = a.y;
         }
         continue;
@@ -4853,14 +4854,14 @@ export class Game {
       if (!a.goal) {
         if ((a.wait -= dt) > 0) continue;
         const r = a.kind === 'cow' ? 40 : a.kind === 'deer' ? 70 : a.kind === 'buffalo' || a.kind === 'buffaloCalf' ? 45 : a.kind === 'coyote' ? 90 : 60, ang = fx() * Math.PI * 2;
-        const gx = a.home[0] + Math.cos(ang) * fx() * r, gy = a.home[1] + Math.sin(ang) * fx() * r;
+        const gx = a.home[0] + dm.cos(ang) * fx() * r, gy = a.home[1] + dm.sin(ang) * fx() * r;
         if (t.open(t.cellOf(gx), t.cellOf(gy), false)) a.goal = [gx, gy];
         a.wait = a.kind === 'cow' || a.kind === 'buffalo' || a.kind === 'buffaloCalf' ? 4 + fx() * 8 : a.kind === 'jackrabbit' ? 0.5 + fx() * 3 : 1 + fx() * 4;
         continue;
       }
-      const dx = a.goal[0] - a.x, dy = a.goal[1] - a.y, d = Math.hypot(dx, dy);
+      const dx = a.goal[0] - a.x, dy = a.goal[1] - a.y, d = dm.hypot(dx, dy);
       if (d < 2) { if (a.shelter) { a.hidden = 8; a.shelter = false; } a.goal = null; continue; } // reached the door: inside
-      a.heading = Math.atan2(dy, dx);
+      a.heading = dm.atan2(dy, dx);
       const sp = a.speed * (a.scared > 0 ? (a.kind === 'cow' ? 2.5 : a.kind === 'buffalo' || a.kind === 'buffaloCalf' ? 4 : 3) : 1) * dt; // (a scared herd thunders off)
       a.scared -= dt;
       const nx = a.x + (dx / d) * sp, ny = a.y + (dy / d) * sp;
@@ -4871,13 +4872,13 @@ export class Game {
   // WILD WEST: vultures gathering over a battlefield: where several fell recently, a few dark birds wheel slowly overhead for a minute or two
   drawVultures(vx: number, vy: number) {
     const ctx = this.ctx, spots: { x: number; y: number; n: number }[] = [];
-    for (const c of this.carrion) { const age = this.time - c.t; if (age < 6 || age > 120) continue; const s = spots.find((p) => Math.hypot(p.x - c.x, p.y - c.y) < 8 * CELL); if (s) s.n++; else spots.push({ x: c.x, y: c.y, n: 1 }); }
+    for (const c of this.carrion) { const age = this.time - c.t; if (age < 6 || age > 120) continue; const s = spots.find((p) => dm.hypot(p.x - c.x, p.y - c.y) < 8 * CELL); if (s) s.n++; else spots.push({ x: c.x, y: c.y, n: 1 }); }
     for (const s of spots) {
       if (s.n < 3 || !this.seenAt(s.x, s.y)) continue;
       const [px, py] = this.scr(s), birds = Math.min(5, 1 + Math.floor(s.n / 3));
       for (let k = 0; k < birds; k++) {
-        const a = this.time * (0.4 + k * 0.05) + k * 2.1 + s.x * 0.01, r = 26 + k * 7, x = Math.round(px - vx + Math.cos(a) * r), y = Math.round(py - vy - 60 - k * 4 + Math.sin(a) * r * 0.4), flap = Math.floor(this.time * 3 + k) % 4 === 0;
-        ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(x - 2, Math.round(py - vy + Math.sin(a) * r * 0.4), 5, 1); // its shadow far below
+        const a = this.time * (0.4 + k * 0.05) + k * 2.1 + s.x * 0.01, r = 26 + k * 7, x = Math.round(px - vx + dm.cos(a) * r), y = Math.round(py - vy - 60 - k * 4 + dm.sin(a) * r * 0.4), flap = Math.floor(this.time * 3 + k) % 4 === 0;
+        ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(x - 2, Math.round(py - vy + dm.sin(a) * r * 0.4), 5, 1); // its shadow far below
         ctx.fillStyle = '#1e1a18'; ctx.fillRect(x - 3, y + (flap ? -1 : 0), 2, 1); ctx.fillRect(x + 2, y + (flap ? -1 : 0), 2, 1); ctx.fillRect(x - 1, y + 1, 3, 1); ctx.fillStyle = '#c8a890'; ctx.fillRect(x, y + 1, 1, 1); // wings spread in a shallow V, the pale head
       }
     }
@@ -4930,8 +4931,8 @@ export class Game {
     for (const b of this.blds) {
       if (b.team === 2 || b.dying >= 0 || b.type === 'wall' || b.type === 'fieldCommand') continue;
       const x = b.cx + b.w / 2, y = b.cy + b.h / 2;
-      if (hubs.some((h) => h.team === b.team && Math.hypot(h.cx + 1.5 - x, h.cy + 1.5 - y) <= TOWN)) this.town.add(b);
-      if (DEFENCE[b.type] && guns.filter((o) => o !== b && o.team === b.team && Math.hypot(o.cx - b.cx, o.cy - b.cy) <= FORT).length >= 2) this.fort.add(b);
+      if (hubs.some((h) => h.team === b.team && dm.hypot(h.cx + 1.5 - x, h.cy + 1.5 - y) <= TOWN)) this.town.add(b);
+      if (DEFENCE[b.type] && guns.filter((o) => o !== b && o.team === b.team && dm.hypot(o.cx - b.cx, o.cy - b.cy) <= FORT).length >= 2) this.fort.add(b);
     }
     // home ground: units inside their own borders, out of the fight, patch themselves up
     for (const u of this.units) if (u.team !== 2 && u.hp > 0 && u.hp < u.def.hp && this.time - u.hitAt > 6 && (land.owner[t.idx(t.cellOf(u.x), t.cellOf(u.y))] === u.team || (this.nations(u.team) && land.owner[t.idx(t.cellOf(u.x), t.cellOf(u.y))] < 0))) u.hp = Math.min(u.def.hp, u.hp + u.def.hp * (land.owner[t.idx(t.cellOf(u.x), t.cellOf(u.y))] === u.team ? 0.02 : 0.005)); // (WILD WEST: the Nations live off the land: open country heals them too, at a quarter of home's pace)
@@ -5022,7 +5023,7 @@ export class Game {
         if (x < 0 || y < 0 || x >= this.FW || y >= this.FH) continue;
         const ph = this.time * 2.3 + ((g[i] * 7 + g[i + 1] * 13) % 97), r = ph - Math.floor(ph / TAU) * TAU;
         if (r < 1.1 || r > 2.04) continue; // (only near the top of its wave can it catch the light: sin is 0.9 at 1.1198 and 2.0218, so these are certainly dark)
-        const s = Math.sin(ph);
+        const s = dm.sin(ph);
         if (s < 0.9) continue;
         ctx.fillStyle = s > 0.985 ? '#f4f8f0' : '#8eb0b4';
         ctx.fillRect(x, y, s > 0.97 ? 2 : 1, 1);
@@ -5077,9 +5078,9 @@ export class Game {
       c.width = w; c.height = h; (c as any).key = key;
       const bctx = c.getContext('2d')!, img = bctx.createImageData(w, h), d = img.data;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const dx = (x - w / 2) / 1.6, dy = y - r, dist = Math.hypot(dx, dy);
+        const dx = (x - w / 2) / 1.6, dy = y - r, dist = dm.hypot(dx, dy);
         if (dist > r || dist < 6) continue;
-        if (!(Math.floor((Math.atan2(dy, dx) / (Math.PI * 2)) * 24 + 24) % 2)) continue;
+        if (!(Math.floor((dm.atan2(dy, dx) / (Math.PI * 2)) * 24 + 24) % 2)) continue;
         const fade = dist / r;
         if ((fade > 0.55 && ((x + y) & 1)) || (fade > 0.8 && ((x | y) & 1))) continue;
         const k = (y * w + x) * 4;
@@ -5162,7 +5163,7 @@ export class Game {
     L.sky.forEach((c, j) => { ctx.fillStyle = c; ctx.fillRect(sx, sy + j * band, sw, band); if (j) { ctx.fillStyle = L.sky[j - 1]; for (let px = sx + (j & 1); px < sx + sw; px += 2) ctx.fillRect(px, sy + j * band, 1, 1); } }); // (a dithered row where bands meet)
     // the picture stands with its front row on the ground line, and the ground runs back to a horizon just behind its
     // back row, so nothing at the back stands in the sky
-    const { img: art, feet } = this.modeArt(k), mx = x + cw / 2, bob = on ? Math.round(Math.sin(t * 3) * 0.6) : 0, front = Math.max(...feet.map((q) => q[1])), back = Math.min(...feet.map((q) => q[1]));
+    const { img: art, feet } = this.modeArt(k), mx = x + cw / 2, bob = on ? Math.round(dm.sin(t * 3) * 0.6) : 0, front = Math.max(...feet.map((q) => q[1])), back = Math.min(...feet.map((q) => q[1]));
     const ax = Math.round(mx - art.width / 2), top = gy + 2 - Math.round(front), hz = Math.max(sy + 12, Math.min(gy - 2, top + Math.round(back) - 5)), my = top + art.height / 2;
     this.modeScene(k, sx, sy, sw, hz, t);
     const glow = ctx.createRadialGradient(mx, my, 4, mx, my, 40); glow.addColorStop(0, L.glow); glow.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = glow; ctx.fillRect(sx, sy, sw, hz - sy); // a backlight to pick it out
@@ -5230,7 +5231,7 @@ export class Game {
     const disc = (c: string, dx: number, dy: number, r: number) => { ctx.fillStyle = c; for (let j = -r; j <= r; j++) { const hw = Math.round(Math.sqrt(r * r - j * j)); ctx.fillRect(Math.round(dx - hw), Math.round(dy + j), hw * 2, 1); } };
     if (k === 'standard' || k === 'west') { // a big low sun and its rays, like the title
       ctx.fillStyle = 'rgba(240,192,48,0.16)';
-      for (let a = 0; a < 12; a++) { const r0 = a / 12 * Math.PI - Math.PI, r1 = r0 + Math.PI / 24; ctx.beginPath(); ctx.moveTo(cx, gy); ctx.lineTo(cx + Math.cos(r0) * 80, gy + Math.sin(r0) * 80); ctx.lineTo(cx + Math.cos(r1) * 80, gy + Math.sin(r1) * 80); ctx.fill(); }
+      for (let a = 0; a < 12; a++) { const r0 = a / 12 * Math.PI - Math.PI, r1 = r0 + Math.PI / 24; ctx.beginPath(); ctx.moveTo(cx, gy); ctx.lineTo(cx + dm.cos(r0) * 80, gy + dm.sin(r0) * 80); ctx.lineTo(cx + dm.cos(r1) * 80, gy + dm.sin(r1) * 80); ctx.fill(); }
       disc('#f0b040', cx, gy, 14); disc('#f8d070', cx, gy, 10);
     } else if (k === 'sandbox' || k === 'autopilot') { // a sunny day: sun and drifting clouds
       disc('#fff0a0', x + w - 16, y + 10, 6); f('#fff8d0', x + w - 18, y + 8, 3, 2);
@@ -5238,7 +5239,7 @@ export class Game {
     } else if (k === 'blitz') { // speed: streaks racing across a hot sky
       for (let j = 0; j < 7; j++) { const ly = y + 4 + ((j * 37) % (gy - y - 8)), len = 10 + ((j * 13) % 14), lx = x + w - ((t * 90 + j * 41) % (w + len)); f(j & 1 ? '#fff4c0' : '#ffd060', lx, ly, len, 1); }
     } else if (k === 'nightmare') { // night: a pale moon, stars, and a red glow where the enemy is
-      for (let j = 0; j < 14; j++) { const s = (j * 2654435761) >>> 0, tw = Math.sin(t * 2 + j) > 0.6; f(tw ? '#ffffff' : '#9a98c0', x + (s % w), y + ((s >> 8) % (gy - y - 14)), 1, 1); }
+      for (let j = 0; j < 14; j++) { const s = (j * 2654435761) >>> 0, tw = dm.sin(t * 2 + j) > 0.6; f(tw ? '#ffffff' : '#9a98c0', x + (s % w), y + ((s >> 8) % (gy - y - 14)), 1, 1); }
       disc('#e8e4d0', x + 16, y + 11, 6); disc(MODE_LOOK.nightmare.sky[0], x + 19, y + 9, 5); // (a crescent)
       ctx.fillStyle = 'rgba(200,40,30,0.35)'; ctx.fillRect(x, gy - 6, w, 6); ctx.fillStyle = 'rgba(200,40,30,0.2)'; ctx.fillRect(x, gy - 12, w, 6);
     }
@@ -5432,8 +5433,8 @@ export class Game {
     }
     ctx.save(); ctx.beginPath(); ctx.rect(mx + 1, my + 1, mm, mm); ctx.clip();
     for (const [ox, oy] of this.oilSpots()) { const [a, b] = flat(ox, oy), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc); ctx.fillStyle = C.gold; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = '#111012'; ctx.fillRect(px - 1, py - 1, 3, 3); } // oil not yet built on
-    if (this.goalAt && this.hints) { const [a, b] = flat(this.goalAt[0], this.goalAt[1]), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 2 + ((this.time * 5) % 4); ctx.fillStyle = C.gold; for (let k = 0; k < 12; k++) ctx.fillRect(Math.round(px + Math.cos(k / 12 * 6.283) * r), Math.round(py + Math.sin(k / 12 * 6.283) * r), 1, 1); ctx.fillRect(px - 1, py - 1, 2, 2); } // the checklist's next place, pulsing gold
-    if (this.prize) { const [a, b] = flat(this.prize.x, this.prize.y), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 3 + ((this.time * 6) % 5); ctx.fillStyle = '#ffe080'; for (let k = 0; k < 14; k++) ctx.fillRect(Math.round(px + Math.cos(k / 14 * 6.283) * r), Math.round(py + Math.sin(k / 14 * 6.283) * r), 1, 1); ctx.fillRect(px - 1, py - 1, 3, 3); } // a supply drop coming: a gold ring on the radar
+    if (this.goalAt && this.hints) { const [a, b] = flat(this.goalAt[0], this.goalAt[1]), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 2 + ((this.time * 5) % 4); ctx.fillStyle = C.gold; for (let k = 0; k < 12; k++) ctx.fillRect(Math.round(px + dm.cos(k / 12 * 6.283) * r), Math.round(py + dm.sin(k / 12 * 6.283) * r), 1, 1); ctx.fillRect(px - 1, py - 1, 2, 2); } // the checklist's next place, pulsing gold
+    if (this.prize) { const [a, b] = flat(this.prize.x, this.prize.y), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 3 + ((this.time * 6) % 5); ctx.fillStyle = '#ffe080'; for (let k = 0; k < 14; k++) ctx.fillRect(Math.round(px + dm.cos(k / 14 * 6.283) * r), Math.round(py + dm.sin(k / 14 * 6.283) * r), 1, 1); ctx.fillRect(px - 1, py - 1, 3, 3); } // a supply drop coming: a gold ring on the radar
     for (const c of this.claims) { const [a, b] = flat(c.x, c.y), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc); ctx.fillStyle = C.ink; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = Math.floor(this.time * 2) % 2 ? C.gold : '#d0a030'; ctx.fillRect(px - 1, py - 1, 3, 3); } // WILD WEST: gold claims still worth working, on the radar
     if (this.twister) { // WILD WEST: a twister's track on the radar, what's left of it, and the funnel itself
       const w = this.twister, s0 = Math.max(0, this.twisterS());
@@ -5444,7 +5445,7 @@ export class Game {
     for (const p of this.pings) if (p.dmg >= 120) { // attack markers: pulsing red rings
       const [a, b] = flat(p.x, p.y), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 3 + ((this.time * 8) % 6);
       ctx.fillStyle = Math.floor(this.time * 4) % 2 ? '#ff3020' : '#ffd040';
-      for (let k = 0; k < 16; k++) ctx.fillRect(Math.round(px + Math.cos(k / 16 * 6.283) * r), Math.round(py + Math.sin(k / 16 * 6.283) * r), 1, 1);
+      for (let k = 0; k < 16; k++) ctx.fillRect(Math.round(px + dm.cos(k / 16 * 6.283) * r), Math.round(py + dm.sin(k / 16 * 6.283) * r), 1, 1);
       ctx.fillRect(px - 1, py - 1, 2, 2);
     }
     const raid = this.raided.get(0) ?? 0, land = Math.round(Math.max(0, (this.territory.area.get(0) ?? 0) - raid) * this.landRate());
@@ -5452,17 +5453,17 @@ export class Game {
     { // your view: the screen's corners on the ground, so a slightly turned box on the squared-up map
       const W = this.worldW(), Hh = this.worldH(), cs = [[0, 0], [W, 0], [W, Hh], [0, Hh]].map(([a, b]) => { return [mx + 1 + (this.vx + a - VIEW.x0) * sc, my + 1 + ((this.vy + b - VIEW.y0) / SQ) * sc]; });
       ctx.fillStyle = C.cream;
-      for (let k = 0; k < 4; k++) { const [ax, ay] = cs[k], [bx, by] = cs[(k + 1) % 4], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay))); for (let j = 0; j <= n; j++) ctx.fillRect(Math.round(ax + ((bx - ax) * j) / n), Math.round(ay + ((by - ay) * j) / n), 1, 1); }
+      for (let k = 0; k < 4; k++) { const [ax, ay] = cs[k], [bx, by] = cs[(k + 1) % 4], n = Math.max(1, Math.ceil(dm.hypot(bx - ax, by - ay))); for (let j = 0; j <= n; j++) ctx.fillRect(Math.round(ax + ((bx - ax) * j) / n), Math.round(ay + ((by - ay) * j) / n), 1, 1); }
     }
     for (const r of this.radars) if (this.friendly(r.team)) { // each radar tower's sweep and reach
       const [a, b] = flat((r.cx + r.w / 2) * CELL, (r.cy + r.h / 2) * CELL), px = mx + 1 + a * sc, py = my + 1 + b * sc, R = RADAR_R * CELL * sc;
       ctx.fillStyle = 'rgba(126,224,138,0.12)'; ctx.beginPath(); ctx.arc(px, py, R, 0, TAU); ctx.fill(); // what it covers
       ctx.fillStyle = 'rgba(126,224,138,0.6)';
-      for (let k = 0; k < 64; k++) if (k % 2) ctx.fillRect(Math.round(px + Math.cos((k / 64) * TAU) * R), Math.round(py + Math.sin((k / 64) * TAU) * R), 1, 1);
+      for (let k = 0; k < 64; k++) if (k % 2) ctx.fillRect(Math.round(px + dm.cos((k / 64) * TAU) * R), Math.round(py + dm.sin((k / 64) * TAU) * R), 1, 1);
       for (let k = 0; k < 8; k++) { // the beam, with a fading trail behind it
         const an = this.time * SWEEP - k * 0.08;
         ctx.fillStyle = `rgba(150,255,160,${1 - k * 0.12})`;
-        for (let d = 1; d < R; d += 1) ctx.fillRect(Math.round(px + Math.cos(an) * d), Math.round(py + Math.sin(an) * d), 1, 1);
+        for (let d = 1; d < R; d += 1) ctx.fillRect(Math.round(px + dm.cos(an) * d), Math.round(py + dm.sin(an) * d), 1, 1);
       }
     }
     for (const [u, b] of this.blips) if (!this.spot(u)) { const f = Math.max(0, 1 - (this.time - b.t) / (TAU / SWEEP)); dot(b.x, b.y, `rgba(8,20,10,${f})`, 4, -1); dot(b.x, b.y, `rgba(126,224,138,${f})`, 2); } // radar contacts
@@ -5668,13 +5669,13 @@ export class Game {
       ctx.fillStyle = on ? '#ff3020' : '#ffd040';
       if (x > 8 && x < W - 8 && y > 8 && y < H - 8) { // in view: a shrinking ring
         const r = 14 - ((this.time * 10) % 8);
-        for (let k = 0; k < 24; k++) ctx.fillRect(Math.round(x + Math.cos(k / 24 * 6.283) * r), Math.round(y + Math.sin(k / 24 * 6.283) * r * 0.75), 1, 1);
+        for (let k = 0; k < 24; k++) ctx.fillRect(Math.round(x + dm.cos(k / 24 * 6.283) * r), Math.round(y + dm.sin(k / 24 * 6.283) * r * 0.75), 1, 1);
         continue;
       }
-      const a = Math.atan2(y - cy, x - cx), t = Math.min((W / 2 - 14) / Math.abs(Math.cos(a) || 1e-6), (H / 2 - 14) / Math.abs(Math.sin(a) || 1e-6));
-      const ax = cx + Math.cos(a) * t, ay = cy + Math.sin(a) * t;
+      const a = dm.atan2(y - cy, x - cx), t = Math.min((W / 2 - 14) / Math.abs(dm.cos(a) || 1e-6), (H / 2 - 14) / Math.abs(dm.sin(a) || 1e-6));
+      const ax = cx + dm.cos(a) * t, ay = cy + dm.sin(a) * t;
       for (let i = 0; i < 13; i++) for (let j = -i; j <= i; j++) { // a chunky arrowhead pointing outward
-        const bx = ax + Math.cos(a) * (13 - i) * 1.1 - Math.sin(a) * j * 0.75, by = ay + Math.sin(a) * (13 - i) * 1.1 + Math.cos(a) * j * 0.75;
+        const bx = ax + dm.cos(a) * (13 - i) * 1.1 - dm.sin(a) * j * 0.75, by = ay + dm.sin(a) * (13 - i) * 1.1 + dm.cos(a) * j * 0.75;
         ctx.fillStyle = Math.abs(j) === i ? C.ink : on ? '#ff3020' : '#ffd040'; ctx.fillRect(Math.round(bx), Math.round(by), 1, 1);
       }
     }
@@ -5701,7 +5702,7 @@ export class Game {
     ['BUILD A VEHICLE DEPOT', () => this.owns('depot')],
     ['CAPTURE A SITE WITH INFANTRY', () => this.blds.some((b) => b.team === 0 && !!CAPTURE[b.type]), () => { // the nearest one still free
       const [hx, hy] = this.terrain.bases[0]; let best: Bld | null = null, bd = 1e9;
-      for (const b of this.blds) if (b.team === 2 && CAPTURE[b.type] && b.dying < 0 && b.type !== 'uplink') { const d = Math.hypot(b.cx - hx, b.cy - hy); if (d < bd) { bd = d; best = b; } }
+      for (const b of this.blds) if (b.team === 2 && CAPTURE[b.type] && b.dying < 0 && b.type !== 'uplink') { const d = dm.hypot(b.cx - hx, b.cy - hy); if (d < bd) { bd = d; best = b; } }
       return best ? [(best.cx + best.w / 2) * CELL, (best.cy + best.h / 2) * CELL] : null;
     }],
     ['TAKE THE ORBITAL UPLINK', () => this.blds.some((b) => b.team === 0 && b.type === 'uplink' && Math.abs(b.cx - N / 2) < 3 && Math.abs(b.cy - N / 2) < 3), () => [(N / 2) * CELL, (N / 2) * CELL]],
@@ -5728,18 +5729,18 @@ export class Game {
   pointAt(at: [number, number], word: string) {
     const ctx = this.ctx, f = this.k / this.kH, W = this.FW - SB, H = this.FH, [sx, sy] = toScreen(at[0], at[1]), x = (sx - Math.round(this.vx)) * f, y = (sy - Math.round(this.vy)) * f, glow = Math.floor(this.time * 3) % 2 ? C.gold : C.goldD;
     if (x > 20 && x < W - 20 && y > 30 && y < H - 20) { // in view: a chevron bobbing over it
-      const by = Math.round(y - 26 - Math.abs(Math.sin(this.time * 4)) * 5);
+      const by = Math.round(y - 26 - Math.abs(dm.sin(this.time * 4)) * 5);
       for (let i = 0; i < 6; i++) { ctx.fillStyle = C.ink; ctx.fillRect(Math.round(x) - 6 + i - 1, by + i - 1, 13 - i * 2 + 2, 3); }
       for (let i = 0; i < 6; i++) { ctx.fillStyle = glow; ctx.fillRect(Math.round(x) - 6 + i, by + i, 13 - i * 2, 1); }
       text(ctx, word, Math.round(x - textWidth(word) / 2), by - 9, C.gold, 1, C.ink);
       return;
     }
-    const cx = W / 2, cy = H / 2, a = Math.atan2(y - cy, x - cx), t = Math.min((W / 2 - 18) / Math.abs(Math.cos(a) || 1e-6), (H / 2 - 18) / Math.abs(Math.sin(a) || 1e-6)), ax = cx + Math.cos(a) * t, ay = cy + Math.sin(a) * t;
+    const cx = W / 2, cy = H / 2, a = dm.atan2(y - cy, x - cx), t = Math.min((W / 2 - 18) / Math.abs(dm.cos(a) || 1e-6), (H / 2 - 18) / Math.abs(dm.sin(a) || 1e-6)), ax = cx + dm.cos(a) * t, ay = cy + dm.sin(a) * t;
     for (let i = 0; i < 11; i++) for (let j = -i; j <= i; j++) { // a gold arrowhead at the edge, pointing the way
-      const bx = ax + Math.cos(a) * (11 - i) * 1.1 - Math.sin(a) * j * 0.75, by2 = ay + Math.sin(a) * (11 - i) * 1.1 + Math.cos(a) * j * 0.75;
+      const bx = ax + dm.cos(a) * (11 - i) * 1.1 - dm.sin(a) * j * 0.75, by2 = ay + dm.sin(a) * (11 - i) * 1.1 + dm.cos(a) * j * 0.75;
       ctx.fillStyle = Math.abs(j) === i ? C.ink : glow; ctx.fillRect(Math.round(bx), Math.round(by2), 1, 1);
     }
-    const lx = Math.round(Math.max(4, Math.min(W - textWidth(word) - 4, ax - Math.cos(a) * 14 - textWidth(word) / 2))), ly = Math.round(Math.max(4, Math.min(H - 10, ay - Math.sin(a) * 14 - 3)));
+    const lx = Math.round(Math.max(4, Math.min(W - textWidth(word) - 4, ax - dm.cos(a) * 14 - textWidth(word) / 2))), ly = Math.round(Math.max(4, Math.min(H - 10, ay - dm.sin(a) * 14 - 3)));
     text(ctx, word, lx, ly, C.gold, 1, C.ink);
   }
   // oil you can build on: while a Derrick is being placed, every strike is pointed out (struck oil is easy to lose track of)
@@ -5761,11 +5762,11 @@ export class Game {
     { say: 'YOUR SOLDIERS ARE ON THE WAY. NEW TROOPS GATHER INTO DIVISIONS ON THEIR OWN: SEE THE CARD ON THE RIGHT.', done: () => this.units.filter((u) => u.team === 0 && u.type === 'rifle').length >= 3 },
     { say: 'SELECT YOUR SOLDIERS: CLICK THEIR DIVISION CARD ON THE RIGHT, OR DRAG A BOX AROUND THEM.', done: () => this.selected().filter((u) => u.type === 'rifle').length >= 2, show: () => ({ button: 'div' + Math.max(0, this.divisions.findIndex((d) => d?.units.some((u) => u.type === 'rifle'))) }) },
     { say: 'SEE THE GOLD ARROW? THAT BUILDING CAN BE TAKEN. WITH YOUR SOLDIERS SELECTED, RIGHT-CLICK IT. (HOLD THE MOUSE OVER ANYTHING TO SEE WHAT IT DOES.)', done: () => this.lesson?.site?.team === 0,
-      start: () => { const [hx, hy] = this.terrain.bases[0]; this.lesson!.site = this.blds.filter((b) => b.team === 2 && CAPTURE[b.type] && !CAPTURE[b.type].garrison && b.type !== 'uplink' && b.dying < 0).sort((a, b) => Math.hypot(a.cx - hx, a.cy - hy) - Math.hypot(b.cx - hx, b.cy - hy))[0]; },
+      start: () => { const [hx, hy] = this.terrain.bases[0]; this.lesson!.site = this.blds.filter((b) => b.team === 2 && CAPTURE[b.type] && !CAPTURE[b.type].garrison && b.type !== 'uplink' && b.dying < 0).sort((a, b) => dm.hypot(a.cx - hx, a.cy - hy) - dm.hypot(b.cx - hx, b.cy - hy))[0]; },
       show: () => { const b = this.lesson?.site; return b ? { at: [(b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL] } : null; } },
     { say: 'ENEMY SOLDIERS! THE BARRACKS IS SENDING 3 MORE RIFLEMEN. SELECT YOUR TROOPS AND RIGHT-CLICK AN ENEMY TO ATTACK IT.', done: () => !!this.lesson?.foes && this.lesson.foes.every((u) => !this.alive(u)),
       start: () => { const b = this.lesson!.site, [hx, hy] = this.terrain.bases[0], t = this.terrain; if (!b) { this.lesson!.foes = []; return; } for (let k = 0; k < 3; k++) this.prod.queues.barracks.push({ def: DEF.rifle, spent: 0 }); // (taking the building used up the soldiers who went in)
-        const a = Math.atan2(b.cy - hy, b.cx - hx), foes: Unit[] = []; for (let k = 0; k < 2; k++) { let x = Math.round(b.cx + Math.cos(a) * 8 + k), y = Math.round(b.cy + Math.sin(a) * 8); for (let r = 0; r < 6 && !t.open(x, y, false); r++) x++; const f = this.addUnit('rifle', 1, (x + 0.5) * CELL, (y + 0.5) * CELL); f.hp = f.def.hp * 0.5; foes.push(f); } this.lesson!.foes = foes; }, // two, wounded: a first fight you win
+        const a = dm.atan2(b.cy - hy, b.cx - hx), foes: Unit[] = []; for (let k = 0; k < 2; k++) { let x = Math.round(b.cx + dm.cos(a) * 8 + k), y = Math.round(b.cy + dm.sin(a) * 8); for (let r = 0; r < 6 && !t.open(x, y, false); r++) x++; const f = this.addUnit('rifle', 1, (x + 0.5) * CELL, (y + 0.5) * CELL); f.hp = f.def.hp * 0.5; foes.push(f); } this.lesson!.foes = foes; }, // two, wounded: a first fight you win
       show: () => { const f = this.lesson?.foes?.filter((u) => this.alive(u)) ?? []; return f.length ? { at: [f[0].x, f[0].y] } : null; } },
     { say: 'WELL DONE: THAT IS THE GAME. BUILD, TRAIN, TAKE GROUND, FIGHT. THE ENEMY ON THE FAR SIDE OF THE MAP IS WAKING UP NOW. GOOD LUCK!', done: () => this.time - (this.lesson?.t ?? 0) > 12 },
   ];
@@ -5912,7 +5913,7 @@ export class Game {
     ctx.drawImage(parts[0].img, ox, oy);
     if (parts[1]) { // a turret sits on its body at the same anchor offset the game uses
       const look = this.looks[d.key + '0'], df = look.def, at = df.turretAt!, ax = at[0] - df.bodyPivot[0], az = at[2] - df.bodyPivot[2], a = Math.PI * 0.25;
-      const tx = ox + parts[0].ax + ax * Math.cos(a) - az * Math.sin(a), tyy = oy + parts[0].ay + ax * Math.sin(a) + az * Math.cos(a) - (at[1] - df.bodyPivot[1]);
+      const tx = ox + parts[0].ax + ax * dm.cos(a) - az * dm.sin(a), tyy = oy + parts[0].ay + ax * dm.sin(a) + az * dm.cos(a) - (at[1] - df.bodyPivot[1]);
       ctx.drawImage(parts[1].img, Math.round(tx - parts[1].ax), Math.round(tyy - parts[1].ay));
     }
   }
@@ -6025,12 +6026,12 @@ export class Game {
     const now = this.stats.time;
     if (this.claims.length && Math.floor(now) % 5 === 0) this.claims = this.claims.filter((c) => this.claimLeft(c) > 0); // (a claim worked out loses its stakes)
     if (!this.prize && now >= this.prizeT) {
-      const t = this.terrain, bases = this.sides.map((s) => t.bases[this.baseOf(s)]), apart = Math.max(...bases.flatMap(([ax, ay]) => bases.map(([bx, by]) => Math.hypot(ax - bx, ay - by))));
+      const t = this.terrain, bases = this.sides.map((s) => t.bases[this.baseOf(s)]), apart = Math.max(...bases.flatMap(([ax, ay]) => bases.map(([bx, by]) => dm.hypot(ax - bx, ay - by))));
       let best: [number, number] | null = null, bs = 1e9;
       for (let k = 0; k < 500; k++) {
         const x = 8 + Math.floor(Math.random() * (N - 16)), y = 8 + Math.floor(Math.random() * (N - 16));
-        if (Math.hypot(x - N / 2, y - N / 2) < 22 || !t.open(x, y, false) || t.type[t.idx(x, y)] > T.DIRT) continue;
-        const ds = bases.map(([bx, by]) => Math.hypot(bx - x, by - y)), near = Math.min(...ds);
+        if (dm.hypot(x - N / 2, y - N / 2) < 22 || !t.open(x, y, false) || t.type[t.idx(x, y)] > T.DIRT) continue;
+        const ds = bases.map(([bx, by]) => dm.hypot(bx - x, by - y)), near = Math.min(...ds);
         if (near < 30 || Math.max(...ds) > apart * 0.62) continue; // (fair, and somewhere the armies go: the far corners are fair too, but nobody drives out there)
         const score = Math.max(...ds) - near + Math.random() * 4; // as fair as it gets, give or take
         if (score < bs) { bs = score; best = [x, y]; }
@@ -6050,7 +6051,7 @@ export class Game {
     if (WEST) { this.strikeGold(p.x, p.y, GOLD_STRIKE[this.prizeN++ % GOLD_STRIKE.length]); this.prize = null; return; }
     const kinds = [['tank', 'tank'], ['tank', 'tank', 'tank', 'tank'], ['colossus']][this.prizeN++ % 3];
     kinds.forEach((k, i) => { const u = this.addUnit(k, 2, p.x + (i - (kinds.length - 1) / 2) * 1.6 * CELL, p.y); u.hp = u.def.hp * 0.4; u.heading = u.tHead = Math.random() * TAU; });
-    for (let i = 0; i < 4; i++) { const a = (i / 4) * TAU + 0.4; this.crates.push({ x: p.x + Math.cos(a) * 3 * CELL, y: p.y + Math.sin(a) * 3 * CELL }); }
+    for (let i = 0; i < 4; i++) { const a = (i / 4) * TAU + 0.4; this.crates.push({ x: p.x + dm.cos(a) * 3 * CELL, y: p.y + dm.sin(a) * 3 * CELL }); }
     const [sx, sy] = this.scr(p); this.quake(0.5, sx, sy); audio.explosion(p.x, p.y, 1);
     this.prize = null;
   }
@@ -6059,7 +6060,7 @@ export class Game {
   // the spot (worth more each rush) for any side's prospectors to dig out, staked and glittering until it's worked out.
   claims: { x: number; y: number }[] = [];
   strikeGold(x: number, y: number, worth: number) {
-    for (let i = 0; i < 4; i++) { const a = (i / 4) * TAU + 0.4; this.crates.push({ x: x + Math.cos(a) * 3 * CELL, y: y + Math.sin(a) * 3 * CELL }); }
+    for (let i = 0; i < 4; i++) { const a = (i / 4) * TAU + 0.4; this.crates.push({ x: x + dm.cos(a) * 3 * CELL, y: y + dm.sin(a) * 3 * CELL }); }
     this.leaveScrap(x, y, worth, CLAIM_R);
     this.claims.push({ x, y });
     audio.fx('crate', x, y);
@@ -6078,8 +6079,8 @@ export class Game {
     const t = this.terrain, C0 = N / 2, TOWN = 9, BY = 15, keep: [number, number, number][] = [...t.villages.map(([x, y]) => [x, y, TOWN] as [number, number, number]), ...t.sites.map((st) => [st.cx + st.w / 2, st.cy + st.h / 2, 4] as [number, number, number]), ...t.bases.map(([x, y]) => [x, y, 14] as [number, number, number]), [C0, C0, t.island + 6]];
     let best: { x0: number; y0: number; dx: number; dy: number; len: number; score: number } | null = null;
     // the lines tried: straight across at random, and past each pair of towns, just to one side of their houses
-    const tries: [number, number, number, number][] = Array.from({ length: 160 }, (_, k) => { const a = hash3(k, 71, N) * Math.PI, off = (hash3(k, 72, N) - 0.5) * N * 0.6; return [Math.cos(a), Math.sin(a), C0 - Math.sin(a) * off, C0 + Math.cos(a) * off]; });
-    t.villages.forEach(([ax, ay], i) => t.villages.slice(i + 1).forEach(([bx, by]) => { const d = Math.hypot(bx - ax, by - ay) || 1, dx = (bx - ax) / d, dy = (by - ay) / d; for (const side of [-1, 1]) tries.push([dx, dy, ax - dy * side * (TOWN + 2), ay + dx * side * (TOWN + 2)]); }));
+    const tries: [number, number, number, number][] = Array.from({ length: 160 }, (_, k) => { const a = hash3(k, 71, N) * Math.PI, off = (hash3(k, 72, N) - 0.5) * N * 0.6; return [dm.cos(a), dm.sin(a), C0 - dm.sin(a) * off, C0 + dm.cos(a) * off]; });
+    t.villages.forEach(([ax, ay], i) => t.villages.slice(i + 1).forEach(([bx, by]) => { const d = dm.hypot(bx - ax, by - ay) || 1, dx = (bx - ax) / d, dy = (by - ay) / d; for (const side of [-1, 1]) tries.push([dx, dy, ax - dy * side * (TOWN + 2), ay + dx * side * (TOWN + 2)]); }));
     for (const [dx, dy, cx, cy] of tries) {
       if (!t.inside(Math.floor(cx), Math.floor(cy))) continue;
       let back = 0, fwd = 0; while (t.inside(Math.floor(cx - dx * (back + 1)), Math.floor(cy - dy * (back + 1)))) back++; while (t.inside(Math.floor(cx + dx * (fwd + 1)), Math.floor(cy + dy * (fwd + 1)))) fwd++;
@@ -6089,9 +6090,9 @@ export class Game {
       for (let s2 = 0; s2 <= len; s2 += 0.5) {
         const x = cx + dx * (s2 - back), y = cy + dy * (s2 - back), i = t.idx(Math.floor(x), Math.floor(y)), ty = t.type[i];
         if (ty === T.WATER) score += 3; else if (ty === T.ROCK) score += 40; if (t.elev[i] !== lastE && lastE >= 0) score += 8; lastE = t.elev[i];
-        for (const [kx, ky, kr] of near) if (Math.hypot(x - kx, y - ky) < kr) score += 25;
+        for (const [kx, ky, kr] of near) if (dm.hypot(x - kx, y - ky) < kr) score += 25;
       }
-      const townD = t.villages.map(([vx, vy]) => { const s2 = Math.max(-back, Math.min(fwd, (vx - cx) * dx + (vy - cy) * dy)); return Math.hypot(vx - cx - dx * s2, vy - cy - dy * s2); }); // (how close it comes to each town)
+      const townD = t.villages.map(([vx, vy]) => { const s2 = Math.max(-back, Math.min(fwd, (vx - cx) * dx + (vy - cy) * dy)); return dm.hypot(vx - cx - dx * s2, vy - cy - dy * s2); }); // (how close it comes to each town)
       score -= townD.filter((d) => d >= TOWN && d < BY).length * 400; // a frontier railroad runs by the towns (they grew up round its stations), just clear of their houses
       score /= len;
       if (!best || score < best.score) best = { x0: (cx - dx * back) * CELL, y0: (cy - dy * back) * CELL, dx, dy, len: len * CELL, score };
@@ -6110,7 +6111,7 @@ export class Game {
   // anything under it is torn at: soldiers and wagons badly, balloons worst, buildings a share of their strength each second,
   // cactus flattened. Townsfolk shelter from it and animals scatter; the computer moves its troops aside (it sees what you see).
   twister: { x0: number; y0: number; dx: number; dy: number; len: number; amp: number; ph: number; at: number } | null = null; twisterT = 360;
-  twisterAt(s: number): [number, number] { const w = this.twister!, wob = Math.sin(s / (9 * CELL) + w.ph) * w.amp; return [w.x0 + w.dx * s - w.dy * wob, w.y0 + w.dy * s + w.dx * wob]; } // a point along its track (a gentle weave, the same for everyone)
+  twisterAt(s: number): [number, number] { const w = this.twister!, wob = dm.sin(s / (9 * CELL) + w.ph) * w.amp; return [w.x0 + w.dx * s - w.dy * wob, w.y0 + w.dy * s + w.dx * wob]; } // a point along its track (a gentle weave, the same for everyone)
   twisterS() { const w = this.twister; return w ? (this.stats.time - w.at) * TWISTER_SPEED : -1; } // how far along its track it is (below 0: not yet down)
   twisterTick(dt: number) {
     const now = this.stats.time, t = this.terrain;
@@ -6119,7 +6120,7 @@ export class Game {
       const bases = this.sides.map((sd) => t.bases[this.baseOf(sd)].map((v) => (v + 0.5) * CELL));
       let best: TwisterPick | null = null;
       for (let k = 0; k < 400; k++) { // a track that passes about as close to every base, near enough to matter, never straight over a heart
-        const cx = (8 + Math.random() * (N - 16)) * CELL, cy = (8 + Math.random() * (N - 16)) * CELL, a = Math.random() * TAU, dx = Math.cos(a), dy = Math.sin(a);
+        const cx = (8 + Math.random() * (N - 16)) * CELL, cy = (8 + Math.random() * (N - 16)) * CELL, a = Math.random() * TAU, dx = dm.cos(a), dy = dm.sin(a);
         if (!t.inside(t.cellOf(cx), t.cellOf(cy))) continue;
         const ds = bases.map(([bx, by]) => Math.abs((bx - cx) * dy - (by - cy) * dx));
         const near = Math.min(...ds), score = Math.max(...ds) - near + Math.abs(near - 22 * CELL) * 0.3;
@@ -6143,7 +6144,7 @@ export class Game {
       const minds = new Set(this.ais.map((a) => a.me)); if (this.R.auto) minds.add(0);
       for (const u of this.units) {
         if (!minds.has(u.team) || u.ride || u.dodgeT > now) continue;
-        const hit = ahead.find(([x, y]) => Math.hypot(u.x - x, u.y - y) < TWISTER_R * 2.2 + u.def.radius); if (!hit) continue;
+        const hit = ahead.find(([x, y]) => dm.hypot(u.x - x, u.y - y) < TWISTER_R * 2.2 + u.def.radius); if (!hit) continue;
         const side = Math.sign((u.x - hit[0]) * -w.dy + (u.y - hit[1]) * w.dx) || 1, gx = u.x - w.dy * side * 6 * CELL, gy = u.y + w.dx * side * 6 * CELL;
         if (this.pathBudget <= 0) break;
         this.pathBudget--; u.dodgeT = now + 8; u.target = null; u.goal = [gx, gy]; u.path = u.def.air ? [] : findPath(t, u.x, u.y, gx, gy, u.def.crush);
@@ -6153,7 +6154,7 @@ export class Game {
     // touched down: everything under it is torn at
     const [x, y] = this.twisterAt(sNow);
     this.near(x, y, TWISTER_R + 30, (u) => {
-      const d = Math.hypot(u.x - x, u.y - y) - u.def.radius; if (d > TWISTER_R) return;
+      const d = dm.hypot(u.x - x, u.y - y) - u.def.radius; if (d > TWISTER_R) return;
       this.storm(u, dt * (u.def.air ? 140 : u.def.vehicle ? (u.type === 'colossus' ? 300 : 110) : 45) * (1 - Math.max(0, d) / TWISTER_R * 0.5));
     });
     for (const b of this.blds) if (b.max > 0 && b.dying < 0 && b.rise >= 1 && this.reach(x, y, b) < TWISTER_R * 0.8) this.storm(b, dt * b.max * (b.type === 'fieldCommand' ? 0.03 : 0.09));
@@ -6177,7 +6178,7 @@ export class Game {
       m.s += STAMPEDE_SPEED * dt;
       const x = m.x0 + m.dx * m.s, y = m.y0 + m.dy * m.s;
       if (m.s < 2 * CELL) continue; // (still leaving its own grounds)
-      this.near(x, y, STAMPEDE_R + 30, (u) => { if (!u.def.air && Math.hypot(u.x - x, u.y - y) - u.def.radius < STAMPEDE_R) { const was = u.hp > 0; this.storm(u, dt * (u.type === 'colossus' ? 400 : u.def.vehicle ? 700 : 500), 'stampede'); if (was && u.hp <= 0 && this.hostile(m.team, u.team)) m.kills = (m.kills ?? 0) + 1; } });
+      this.near(x, y, STAMPEDE_R + 30, (u) => { if (!u.def.air && dm.hypot(u.x - x, u.y - y) - u.def.radius < STAMPEDE_R) { const was = u.hp > 0; this.storm(u, dt * (u.type === 'colossus' ? 400 : u.def.vehicle ? 700 : 500), 'stampede'); if (was && u.hp <= 0 && this.hostile(m.team, u.team)) m.kills = (m.kills ?? 0) + 1; } });
       const wall = this.blds.find((b) => b.max > 0 && b.dying < 0 && b.rise >= 1 && b.team !== m.team && this.reach(x, y, b) < STAMPEDE_R * 0.6 && BREAKS_STAMPEDE.has(b.type));
       for (const b of this.blds) if (b.max > 0 && b.dying < 0 && b.rise >= 1 && b.team !== m.team && this.reach(x, y, b) < STAMPEDE_R * 0.7) { if (b.hp >= b.max && this.hostile(m.team, b.team)) m.hit = (m.hit ?? 0) + 1; this.storm(b, dt * b.max * 0.5, 'stampede'); }
       if (wall) { m.broke = wall.name; m.s = m.len + 1; const [sx, sy] = this.scr({ x, y }); this.quake(0.4, sx, sy); } // broken against it
@@ -6192,7 +6193,7 @@ export class Game {
   // Where a stampede from these grounds toward this spot would run, and where it would break (on a barricade, tower, redoubt
   // or Field Command of theirs that you know of): shown while you aim it.
   stampedeTrack(b: Bld, tx: number, ty: number) {
-    const sx = (b.cx + 1) * CELL, sy = (b.cy + 1) * CELL, d = Math.hypot(tx - sx, ty - sy) || 1, dx = (tx - sx) / d, dy = (ty - sy) / d, len = d + STAMPEDE_RUN * CELL;
+    const sx = (b.cx + 1) * CELL, sy = (b.cy + 1) * CELL, d = dm.hypot(tx - sx, ty - sy) || 1, dx = (tx - sx) / d, dy = (ty - sy) / d, len = d + STAMPEDE_RUN * CELL;
     const lo = (v: number, w: number) => Math.min(v, v + w * len) - 3 * CELL, hi = (v: number, w: number) => Math.max(v, v + w * len) + 3 * CELL;
     const walls = this.blds.filter((o) => BREAKS_STAMPEDE.has(o.type) && o.team !== b.team && o.max > 0 && o.dying < 0 && o.rise >= 1 && (this.friendly(o.team) || o.seen) && (o.cx + o.w) * CELL > lo(sx, dx) && o.cx * CELL < hi(sx, dx) && (o.cy + o.h) * CELL > lo(sy, dy) && o.cy * CELL < hi(sy, dy));
     let end = len, broke: Bld | null = null;
@@ -6204,7 +6205,7 @@ export class Game {
   // squares out to its full run, or to the first building in the way that breaks it (stops(b): what the caller counts as in
   // the way; the computer only counts what it has seen). R: the half-width it tramples.
   stampedeLine(grounds: Bld, tx: number, ty: number, stops: (b: Bld) => boolean) {
-    const sx = (grounds.cx + 1) * CELL, sy = (grounds.cy + 1) * CELL, d = Math.hypot(tx - sx, ty - sy) || 1, dx = (tx - sx) / d, dy = (ty - sy) / d, pts: [number, number][] = [];
+    const sx = (grounds.cx + 1) * CELL, sy = (grounds.cy + 1) * CELL, d = dm.hypot(tx - sx, ty - sy) || 1, dx = (tx - sx) / d, dy = (ty - sy) / d, pts: [number, number][] = [];
     for (let s = 2 * CELL; s <= d + STAMPEDE_RUN * CELL; s += CELL) {
       const x = sx + dx * s, y = sy + dy * s; pts.push([x, y]);
       let hit = false; this.bldsNear(x, y, 4 * CELL, (b) => { if (!hit && b.max > 0 && b.dying < 0 && b.rise >= 1 && b.team !== grounds.team && BREAKS_STAMPEDE.has(b.type) && this.reach(x, y, b) < STAMPEDE_R * 0.6 && stops(b)) hit = true; });
@@ -6305,9 +6306,9 @@ export class Game {
     if (kind === 'reinforce') { const f = this.forwardSite(team); if (f) ['tank', 'tank', 'rifle', 'rifle', 'rocket', 'rocket'].forEach((k, i) => { this.turnOut(DEF[k], team, f, i - 2.5); }); }
     if (kind === 'barrage') { // shells fall over the spot for a few seconds
       const w: Weapon = { ...WEAPONS.howitzer, dmg: { inf: 80, veh: 90, bld: 30 }, splash: 30 };
-      for (let k = 0; k < 18; k++) { const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * 3.5 * CELL, gx = x + Math.cos(a) * r, gy = y + Math.sin(a) * r, [es, esy] = this.scr({ x: gx, y: gy }); this.shells.push({ x: 0, y: 0, sx: es + 60, sy: esy - 420, tx: es, ty: esy - 2, t: -k * 0.18, life: 0.9, w, team, arc: 0, gx, gy, src: home }); }
+      for (let k = 0; k < 18; k++) { const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * 3.5 * CELL, gx = x + dm.cos(a) * r, gy = y + dm.sin(a) * r, [es, esy] = this.scr({ x: gx, y: gy }); this.shells.push({ x: 0, y: 0, sx: es + 60, sy: esy - 420, tx: es, ty: esy - 2, t: -k * 0.18, life: 0.9, w, team, arc: 0, gx, gy, src: home }); }
     }
-    if (kind === 'orbital') { const sx = (home.cx + 1) * CELL, sy = (home.cy + 1) * CELL; this.strikes.push({ team, sx, sy, tx: x, ty: y, t: 0, dur: Math.max(6, Math.hypot(x - sx, y - sy) / 320) }); audio.explosion(sx, sy, 1.6); }
+    if (kind === 'orbital') { const sx = (home.cx + 1) * CELL, sy = (home.cy + 1) * CELL; this.strikes.push({ team, sx, sy, tx: x, ty: y, t: 0, dur: Math.max(6, dm.hypot(x - sx, y - sy) / 320) }); audio.explosion(sx, sy, 1.6); }
     if (team === 0 && kind === 'reinforce') audio.fx('reinforce');
     if (team === 0) this.bark = { who: 'Command', line: kind === 'reinforce' ? 'Reinforcements on the way.' : kind === 'barrage' ? 'Barrage incoming.' : 'Strike called down from orbit.', t: 3 };
     else this.warn(`ENEMY ${c.name}!`, kind === 'reinforce' ? this.posOf(this.forwardSite(team) ?? home) : [x, y]);
@@ -6316,7 +6317,7 @@ export class Game {
   // A new unit comes out of a building (its factory, or a call-in's forward site): to the rally point, into a division.
   turnOut(d: BuildDef, team: number, f: Bld, twin = 0) {
     const [ex, ey, ox, oy] = this.door(f, DEFS[d.key].crush), u = this.addUnit(d.key, team, ex + twin * 0.8 * CELL, ey);
-    u.heading = u.tHead = Math.atan2(oy, ox);
+    u.heading = u.tHead = dm.atan2(oy, ox);
     if (d.key === 'builder') u.base = f; // it works for the Field Command that trained it
     this.stats.built[team]++;
     const r = f.rally ?? [ex + ox * 2 * CELL + (Math.random() - 0.5) * 30, ey + oy * 2 * CELL]; // a couple of squares out from the door
@@ -6344,7 +6345,7 @@ export class Game {
     }
   }
   seepNear(gx: number, gy: number) {
-    return this.terrain.oil.find((o) => o.found && !o.tapped && Math.hypot((o.cx + 0.5) * CELL - gx, (o.cy + 0.5) * CELL - gy) < CELL * 2.5) ?? null;
+    return this.terrain.oil.find((o) => o.found && !o.tapped && dm.hypot((o.cx + 0.5) * CELL - gx, (o.cy + 0.5) * CELL - gy) < CELL * 2.5) ?? null;
   }
 
   // The wildcard: vehicles rolling near hidden oil set off a gusher.
@@ -6359,7 +6360,7 @@ export class Game {
     for (const u of this.units) {
       if (u.team === 2 || !u.def.vehicle) continue;
       const cx = t.cellOf(u.x), cy = t.cellOf(u.y); if (cx >= 0 && cy >= 0 && cx < N && cy < N && !this.wellNear[cy * N + cx]) continue; // (an aircraft off the edge of the grid is simply checked)
-      for (const o of t.oil) if (!o.found && !finders.has(o) && Math.hypot(u.x - (o.cx + 0.5) * CELL, u.y - (o.cy + 0.5) * CELL) < 34) finders.set(o, u);
+      for (const o of t.oil) if (!o.found && !finders.has(o) && dm.hypot(u.x - (o.cx + 0.5) * CELL, u.y - (o.cy + 0.5) * CELL) < 34) finders.set(o, u);
     }
     for (const o of t.oil) {
       if (o.found) continue;
@@ -6506,7 +6507,7 @@ export class Game {
       const d = DEF[key], guns: [number, number, number][] = []; // centre x, y and how far along the line it covers (squares)
       const add = (cx: number, cy: number, w: number, h: number) => { const x = cx + w / 2, y = cy + h / 2, r = this.reachOf(key, team, x * CELL, y * CELL) / CELL; guns.push([x, y, Math.sqrt(Math.max(1, r * r - LINE_DEPTH * LINE_DEPTH))]); };
       for (const b of this.blds) if (b.team === team && b.type === key && b.dying < 0) add(b.cx, b.cy, b.w, b.h);
-      const count = (i: number) => guns.filter(([x, y, r]) => Math.hypot(x - cells[i][0] - 0.5, y - cells[i][1] - 0.5) <= r).length;
+      const count = (i: number) => guns.filter(([x, y, r]) => dm.hypot(x - cells[i][0] - 0.5, y - cells[i][1] - 0.5) <= r).length;
       for (let i = 0; i < cells.length; i++) {
         if (count(i) >= need[key]) continue;
         // the furthest spot along the line that still covers this square: each tower does as much of the line as it can
@@ -6514,7 +6515,7 @@ export class Game {
         let put = false;
         for (let j = Math.min(cells.length - 1, i + Math.ceil(reach) + 1); j >= Math.max(0, i - 2) && !put; j--) {
           const c = cells[j];
-          if (Math.hypot(c[0] + d.w! / 2 - cells[i][0] - 0.5, c[1] + d.h! / 2 - cells[i][1] - 0.5) > reach || !fits(key, c[0], c[1])) continue;
+          if (dm.hypot(c[0] + d.w! / 2 - cells[i][0] - 0.5, c[1] + d.h! / 2 - cells[i][1] - 0.5) > reach || !fits(key, c[0], c[1])) continue;
           for (let y = c[1]; y < c[1] + d.h!; y++) for (let x = c[0]; x < c[0] + d.w!; x++) taken.add(t.idx(x, y));
           towers.push({ key, cx: c[0], cy: c[1], at: j }); add(c[0], c[1], d.w!, d.h!); put = true;
         }
@@ -6587,14 +6588,14 @@ export class Game {
   drawReach(vx: number, vy: number, key: string, cx: number, cy: number, w: number, h: number, planned: boolean) {
     const ctx = this.ctx, gx = (cx + w / 2) * CELL, gy = (cy + h / 2) * CELL, r = this.reachOf(key, 0, gx, gy), lift = this.terrain.lift(gx, gy);
     ctx.beginPath();
-    for (let k = 0; k <= 64; k++) { const a = (k / 64) * Math.PI * 2, [sx, sy] = toScreen(gx + Math.cos(a) * r, gy + Math.sin(a) * r); k ? ctx.lineTo(sx - vx, sy - lift - vy) : ctx.moveTo(sx - vx, sy - lift - vy); }
+    for (let k = 0; k <= 64; k++) { const a = (k / 64) * Math.PI * 2, [sx, sy] = toScreen(gx + dm.cos(a) * r, gy + dm.sin(a) * r); k ? ctx.lineTo(sx - vx, sy - lift - vy) : ctx.moveTo(sx - vx, sy - lift - vy); }
     ctx.fillStyle = planned ? 'rgba(126,224,138,0.12)' : 'rgba(216,212,200,0.08)'; ctx.fill();
     ctx.strokeStyle = planned ? 'rgba(126,224,138,0.9)' : 'rgba(216,212,200,0.45)'; ctx.lineWidth = 1; ctx.stroke();
   }
   // your other defences near where one is being placed: their reach too, to see how the new one overlaps them
   drawNeighbourReach(vx: number, vy: number, key: string, cx: number, cy: number) {
     const far = (RADAR_CANNON * 3) / CELL;
-    for (const o of this.blds) if (o.team === 0 && DEFENCE[o.type] && o.dying < 0 && Math.hypot(o.cx - cx, o.cy - cy) < far) this.drawReach(vx, vy, o.type, o.cx, o.cy, o.w, o.h, false);
+    for (const o of this.blds) if (o.team === 0 && DEFENCE[o.type] && o.dying < 0 && dm.hypot(o.cx - cx, o.cy - cy) < far) this.drawReach(vx, vy, o.type, o.cx, o.cy, o.w, o.h, false);
   }
   drawPlacement(vx: number, vy: number) {
     if (!this.placing || !this.inView(this.mouse.y)) return;
@@ -6634,14 +6635,14 @@ export class Game {
     const mx = cx + d.w! / 2, my = cy + d.h! / 2;
     if (d.key !== 'wall') for (const h of this.blds) {
       if (h.team !== 0 || h.type !== 'fieldCommand' || h.rise < 1 || h.dying >= 0) continue;
-      const hx = h.cx + 1.5, hy = h.cy + 1.5; if (Math.hypot(hx - mx, hy - my) > TOWN + 14) continue;
-      const inside = !DEFENCE[d.key] && Math.hypot(hx - mx, hy - my) <= TOWN;
+      const hx = h.cx + 1.5, hy = h.cy + 1.5; if (dm.hypot(hx - mx, hy - my) > TOWN + 14) continue;
+      const inside = !DEFENCE[d.key] && dm.hypot(hx - mx, hy - my) <= TOWN;
       ctx.fillStyle = inside ? C.gold : 'rgba(216,212,200,0.55)';
-      for (let k = 0; k < 240; k++) { if ((k >> 2) & 1) continue; const a = (k / 240) * Math.PI * 2, gx = (hx + Math.cos(a) * TOWN) * CELL, gy = (hy + Math.sin(a) * TOWN) * CELL, [sx, sy] = toScreen(gx, gy); ctx.fillRect(Math.round(sx - vx), Math.round(sy - t.lift(gx, gy) - vy), 2, 2); }
+      for (let k = 0; k < 240; k++) { if ((k >> 2) & 1) continue; const a = (k / 240) * Math.PI * 2, gx = (hx + dm.cos(a) * TOWN) * CELL, gy = (hy + dm.sin(a) * TOWN) * CELL, [sx, sy] = toScreen(gx, gy); ctx.fillRect(Math.round(sx - vx), Math.round(sy - t.lift(gx, gy) - vy), 2, 2); }
       if (inside) text(ctx, 'IN TOWN: WORKS 25% FASTER', Math.round(toScreen(mx * CELL, cy * CELL)[0] - vx) - 46, Math.round(toScreen(mx * CELL, cy * CELL)[1] - vy) - 34, C.gold, 1, C.ink);
     }
     if (DEFENCE[d.key]) { // the defences it would join in a fortified line
-      const mates = this.blds.filter((o) => o.team === 0 && DEFENCE[o.type] && o.dying < 0 && Math.hypot(o.cx - cx, o.cy - cy) <= FORT);
+      const mates = this.blds.filter((o) => o.team === 0 && DEFENCE[o.type] && o.dying < 0 && dm.hypot(o.cx - cx, o.cy - cy) <= FORT);
       for (const o of mates) { const [sx, sy] = this.scr({ x: (o.cx + o.w / 2) * CELL, y: (o.cy + o.h / 2) * CELL }); ctx.fillStyle = mates.length >= 2 ? C.gold : C.cream; ctx.fillRect(Math.round(sx - vx) - 1, Math.round(sy - vy) - 1, 3, 3); }
       if (mates.length >= 2) text(ctx, 'FORTIFIED LINE', Math.round(toScreen(mx * CELL, cy * CELL)[0] - vx) - 26, Math.round(toScreen(mx * CELL, cy * CELL)[1] - vy) - 34, C.gold, 1, C.ink);
     }
@@ -6673,7 +6674,7 @@ export class Game {
     const t = this.terrain;
     // close enough to the scrap it was heading for: start digging (two salvagers nudging each
     // other off one spot would otherwise never arrive)
-    if (u.goal && !u.unloading && u.cargo < SCRAP_LOAD && !u.forced && t.scrap[t.idx(t.cellOf(u.x), t.cellOf(u.y))] > 0 && Math.hypot(u.goal[0] - u.x, u.goal[1] - u.y) < 16) { u.path = []; u.goal = null; }
+    if (u.goal && !u.unloading && u.cargo < SCRAP_LOAD && !u.forced && t.scrap[t.idx(t.cellOf(u.x), t.cellOf(u.y))] > 0 && dm.hypot(u.goal[0] - u.x, u.goal[1] - u.y) < 16) { u.path = []; u.goal = null; }
     const yards0 = this.blds.filter((b) => b.team === u.team && b.type === 'scrapyard' && b.rise >= 1 && b.dying < 0);
     if (u.cargo >= SCRAP_LOAD && !u.unloading && yards0.some((b) => this.reach(u.x, u.y, b) < 42)) { u.path = []; u.goal = null; u.unloading = true; } // at the yard on any side, within a square and a half (its front could be up a cliff from where it parks: it used to sit there full for good)
     if (u.path.length || u.goal) return; // busy following an order or a route
@@ -6692,7 +6693,7 @@ export class Game {
       const yard = yards.reduce((a, b) => (this.reach(u.x, u.y, a) < this.reach(u.x, u.y, b) ? a : b));
       if (this.pathBudget <= 0 || pathStats.work > PATH_WORK) { u.scan = 0.1; return; } // this frame's route planning is spent: next frame
       const ring: [number, number][] = []; for (let y = yard.cy - 1; y <= yard.cy + yard.h; y++) for (let x = yard.cx - 1; x <= yard.cx + yard.w; x++) if (x < yard.cx || y < yard.cy || x >= yard.cx + yard.w || y >= yard.cy + yard.h) ring.push([x, y]);
-      ring.sort((p, q) => Math.hypot((p[0] + 0.5) * CELL - u.x, (p[1] + 0.5) * CELL - u.y) - Math.hypot((q[0] + 0.5) * CELL - u.x, (q[1] + 0.5) * CELL - u.y));
+      ring.sort((p, q) => dm.hypot((p[0] + 0.5) * CELL - u.x, (p[1] + 0.5) * CELL - u.y) - dm.hypot((q[0] + 0.5) * CELL - u.x, (q[1] + 0.5) * CELL - u.y));
       const side = ring.find(([x, y]) => t.open(x, y, true) && this.room(x, y, true) >= ROOMY) ?? ring[0]; // the nearest side with open ground behind it (not a ledge cut off by a cliff)
       const bx = (side[0] + 0.5) * CELL, by = (side[1] + 0.5) * CELL; this.pathBudget--;
       u.goal = [bx, by]; u.path = findPath(t, u.x, u.y, bx, by, true);
@@ -6719,7 +6720,7 @@ export class Game {
       for (let y = cy0 - r; y <= cy0 + r; y++) for (let x = cx0 - r; x <= cx0 + r; x += y === cy0 - r || y === cy0 + r ? 1 : 2 * r) { // just the ring's edge
         if (!t.inside(x, y)) continue;
         const i = t.idx(x, y);
-        if (t.scrap[i] > 0 && !t.occupied[i] && claimed[i] !== mark && !(u.team !== 2 && this.danger[u.team]?.[i])) { const dd = Math.hypot(x - cx0, y - cy0); if (dd < bd) { bd = dd; best = i; } }
+        if (t.scrap[i] > 0 && !t.occupied[i] && claimed[i] !== mark && !(u.team !== 2 && this.danger[u.team]?.[i])) { const dd = dm.hypot(x - cx0, y - cy0); if (dd < bd) { bd = dd; best = i; } }
       }
       if (best >= 0 && r > skip) {
         if (this.pathBudget <= 0 || pathStats.work > PATH_WORK) { u.scan = 0.1; return; } // this frame's route planning is spent: next frame
@@ -6758,7 +6759,7 @@ function makeClouds() {
   const S = 512, c = document.createElement('canvas');
   c.width = S; c.height = S;
   const ctx = c.getContext('2d')!, img = ctx.createImageData(S, S), d = img.data;
-  const h = (x: number, y: number, s: number) => { x = ((x % s) + s) % s; y = ((y % s) + s) % s; const n = Math.sin(x * 127.1 + y * 311.7 + s) * 43758.5453; return n - Math.floor(n); };
+  const h = (x: number, y: number, s: number) => { x = ((x % s) + s) % s; y = ((y % s) + s) % s; const n = dm.sin(x * 127.1 + y * 311.7 + s) * 43758.5453; return n - Math.floor(n); };
   const vn = (x: number, y: number, cells: number) => {
     const f = S / cells, fx = x / f, fy = y / f, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
     const u = tx * tx * (3 - 2 * tx), v = ty * ty * (3 - 2 * ty);
@@ -6816,20 +6817,20 @@ const nextFrame = () => new Promise<void>((r) => { waiting.push(r); chan.port2.p
 // WILD WEST: a twister's funnel at (x, y) on screen at time T0: a solid dark column, a rope at the ground spreading up into a
 // storm cloud, leaning and snaking, pale streaks spiralling up it, a skirt of dust churning at its foot and debris whirling round
 export function drawTwister(ctx: Paint, x: number, y: number, T0: number) {
-  const H = 104, sway = (h: number) => Math.sin(T0 * 1.1 + h * 0.045) * h * 0.14 + Math.sin(T0 * 2.3) * 2; // the column leans and snakes
-  const dust = (n: number, rx: number, ry: number, oy: number, spin: number, cols: string[]) => { for (let k = 0; k < n; k++) { const a = k * 2.399 + T0 * spin, r = rx * (0.45 + ((k * 7) % 11) / 20); ctx.fillStyle = cols[k % cols.length]; ctx.fillRect(Math.round(x + Math.cos(a) * r), Math.round(y + oy + Math.sin(a) * r * ry), 3, 2); } };
+  const H = 104, sway = (h: number) => dm.sin(T0 * 1.1 + h * 0.045) * h * 0.14 + dm.sin(T0 * 2.3) * 2; // the column leans and snakes
+  const dust = (n: number, rx: number, ry: number, oy: number, spin: number, cols: string[]) => { for (let k = 0; k < n; k++) { const a = k * 2.399 + T0 * spin, r = rx * (0.45 + ((k * 7) % 11) / 20); ctx.fillStyle = cols[k % cols.length]; ctx.fillRect(Math.round(x + dm.cos(a) * r), Math.round(y + oy + dm.sin(a) * r * ry), 3, 2); } };
   dust(110, 32, 0.45, -3, 2.5, ['rgba(150,118,84,0.75)', 'rgba(122,96,70,0.8)', 'rgba(178,148,110,0.6)']); // the dust skirt behind
   for (let h = 0; h < H; h++) { // the column, one row at a time from the ground up
-    const f = h / H, r = 2.5 + Math.pow(f, 1.7) * 30 + Math.sin(h * 0.7 + T0 * 6) * (0.6 + f * 1.5), cx = x + sway(h), cy = y - h;
+    const f = h / H, r = 2.5 + dm.pow(f, 1.7) * 30 + dm.sin(h * 0.7 + T0 * 6) * (0.6 + f * 1.5), cx = x + sway(h), cy = y - h;
     for (let dx = -Math.ceil(r); dx <= Math.ceil(r); dx++) {
       if (Math.abs(dx) > r) continue;
-      const u = dx / r, band = Math.sin(Math.asin(Math.max(-1, Math.min(1, u))) * 2 + h * 0.22 - T0 * 9); // streaks wrapping round it, rising as it turns
+      const u = dx / r, band = dm.sin(dm.asin(Math.max(-1, Math.min(1, u))) * 2 + h * 0.22 - T0 * 9); // streaks wrapping round it, rising as it turns
       const lit = 0.55 - u * 0.25 + (band > 0.55 ? 0.28 : 0) - f * 0.12; // lit from the left, darker up into the cloud
       const v = Math.max(0.18, Math.min(0.85, lit)), c = Math.round(v * 150);
       ctx.fillStyle = `rgb(${c + 18},${c + 6},${c - 8})`; ctx.fillRect(Math.round(cx + dx), cy, 1, 1);
     }
   }
-  for (let k = 0; k < 160; k++) { const a = k * 2.399 + T0 * 0.8, r = 6 + ((k * 13) % 40); ctx.fillStyle = k % 4 === 0 ? 'rgba(104,94,88,0.9)' : k % 2 ? 'rgba(66,58,54,0.9)' : 'rgba(82,72,66,0.9)'; ctx.fillRect(Math.round(x + sway(H) + Math.cos(a) * r * 1.2) - 3, Math.round(y - H - 4 + Math.sin(a) * r * 0.22) - 1, 7, 3); } // the storm cloud it hangs from
+  for (let k = 0; k < 160; k++) { const a = k * 2.399 + T0 * 0.8, r = 6 + ((k * 13) % 40); ctx.fillStyle = k % 4 === 0 ? 'rgba(104,94,88,0.9)' : k % 2 ? 'rgba(66,58,54,0.9)' : 'rgba(82,72,66,0.9)'; ctx.fillRect(Math.round(x + sway(H) + dm.cos(a) * r * 1.2) - 3, Math.round(y - H - 4 + dm.sin(a) * r * 0.22) - 1, 7, 3); } // the storm cloud it hangs from
   dust(60, 28, 0.4, 1, -3.1, ['rgba(160,128,92,0.85)', 'rgba(134,106,76,0.85)']); // the dust skirt in front
-  for (let k = 0; k < 18; k++) { const h = (k * 37 + T0 * 26) % 90, a = k * 1.7 + T0 * 7, r = 8 + h * 0.36; ctx.fillStyle = k % 4 ? '#2e241a' : '#7a5a34'; ctx.fillRect(Math.round(x + sway(h) + Math.cos(a) * r), Math.round(y - h + Math.sin(a) * r * 0.3), k % 3 ? 1 : 2, k % 3 ? 1 : 2); } // boards and brush whirling round it
+  for (let k = 0; k < 18; k++) { const h = (k * 37 + T0 * 26) % 90, a = k * 1.7 + T0 * 7, r = 8 + h * 0.36; ctx.fillStyle = k % 4 ? '#2e241a' : '#7a5a34'; ctx.fillRect(Math.round(x + sway(h) + dm.cos(a) * r), Math.round(y - h + dm.sin(a) * r * 0.3), k % 3 ? 1 : 2, k % 3 ? 1 : 2); } // boards and brush whirling round it
 }

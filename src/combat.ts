@@ -1,3 +1,4 @@
+import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
 import type { Paint } from './sprites';
 // Weapons, damage and the look of combat: tracer rounds, cannon shells, muzzle flashes and
 // pixel-art explosions. Damage depends on what is hit: rifles shred infantry but barely scratch
@@ -58,7 +59,7 @@ export function drawBlast(ctx: Paint, b: Blast, vx: number, vy: number, ring = f
   if (ring && s >= 10 && t > 0.04 && t < 0.32) { // a big blast's shock ring racing out across the ground
     const f = (t - 0.04) / 0.28, R = s * (0.8 + f * 2.2);
     ctx.fillStyle = `rgba(255,244,220,${0.7 * (1 - f)})`;
-    for (let k = 0, n = Math.round(R * 2.4); k < n; k++) { const a = (k / n) * Math.PI * 2; ctx.fillRect(Math.round(x + Math.cos(a) * R), Math.round(y + 3 + Math.sin(a) * R * 0.5), 1, 1); }
+    for (let k = 0, n = Math.round(R * 2.4); k < n; k++) { const a = (k / n) * Math.PI * 2; ctx.fillRect(Math.round(x + dm.cos(a) * R), Math.round(y + 3 + dm.sin(a) * R * 0.5), 1, 1); }
   }
   if (t < 0.08) {
     disc(ctx, x, y, Math.round(s * 0.55), 1, '#fff6d0');
@@ -95,8 +96,8 @@ function disc(ctx: Paint, cx: number, cy: number, r: number, density: number, co
 
 // A shell in flight, with a trail along its arc behind it: rockets leave a long grey smoke trail, shells a short hot streak.
 export function drawShell(ctx: Paint, s: Shell, vx: number, vy: number) { // (WILD WEST: no rockets, so no smoke trails: a buffalo gun's slug streaks like a shell)
-  const at = (f: number) => [Math.round(s.sx + (s.tx - s.sx) * f - vx), Math.round(s.sy + (s.ty - s.sy) * f - Math.sin(f * Math.PI) * s.arc - vy)];
-  const f = s.t / s.life, rocket = (s.w.arc ?? 0.06) < 0.05 && !s.w.stick && !WEST, step = 1.5 / Math.max(1, Math.hypot(s.tx - s.sx, s.ty - s.sy)), n = s.w.stick ? 0 : rocket ? 8 : 4;
+  const at = (f: number) => [Math.round(s.sx + (s.tx - s.sx) * f - vx), Math.round(s.sy + (s.ty - s.sy) * f - dm.sin(f * Math.PI) * s.arc - vy)];
+  const f = s.t / s.life, rocket = (s.w.arc ?? 0.06) < 0.05 && !s.w.stick && !WEST, step = 1.5 / Math.max(1, dm.hypot(s.tx - s.sx, s.ty - s.sy)), n = s.w.stick ? 0 : rocket ? 8 : 4;
   for (let i = n; i >= 1; i--) {
     const g = f - i * step; if (g < 0) continue;
     const [tx, ty] = at(g);
@@ -105,7 +106,7 @@ export function drawShell(ctx: Paint, s: Shell, vx: number, vy: number) { // (WI
   }
   const [px, py] = at(f);
   if (s.arrow) { // WILD WEST: the Plains Nations' arrows: a dark shaft along its flight, a burning tip on a fire arrow
-    const [qx, qy] = at(Math.max(0, f - 0.04)), d = Math.hypot(px - qx, py - qy) || 1, ux = (px - qx) / d, uy = (py - qy) / d;
+    const [qx, qy] = at(Math.max(0, f - 0.04)), d = dm.hypot(px - qx, py - qy) || 1, ux = (px - qx) / d, uy = (py - qy) / d;
     ctx.fillStyle = '#4a3420'; for (let i = 1; i < 4; i++) ctx.fillRect(Math.round(px - ux * i), Math.round(py - uy * i), 1, 1);
     ctx.fillStyle = s.arrow === 2 ? ((Math.floor(s.t * 30) & 1) ? '#ffb040' : '#fff0a0') : '#8a8a90'; ctx.fillRect(px, py, 1, 1);
     return;
@@ -116,7 +117,7 @@ export function drawShell(ctx: Paint, s: Shell, vx: number, vy: number) { // (WI
 
 export function drawTracer(ctx: Paint, tr: Tracer, vx: number, vy: number) {
   if (tr.arrow) { // WILD WEST: an arrow: a dark shaft with a pale fletch, flying across
-    const f = Math.min(1, tr.t / ARROW_T), x = tr.x0 + (tr.x1 - tr.x0) * f, y = tr.y0 + (tr.y1 - tr.y0) * f - Math.sin(f * Math.PI) * 3, d = Math.hypot(tr.x1 - tr.x0, tr.y1 - tr.y0) || 1, ux = (tr.x1 - tr.x0) / d, uy = (tr.y1 - tr.y0) / d;
+    const f = Math.min(1, tr.t / ARROW_T), x = tr.x0 + (tr.x1 - tr.x0) * f, y = tr.y0 + (tr.y1 - tr.y0) * f - dm.sin(f * Math.PI) * 3, d = dm.hypot(tr.x1 - tr.x0, tr.y1 - tr.y0) || 1, ux = (tr.x1 - tr.x0) / d, uy = (tr.y1 - tr.y0) / d;
     ctx.fillStyle = '#4a3420'; for (let i = 0; i < 3; i++) ctx.fillRect(Math.round(x - ux * i - vx), Math.round(y - uy * i - vy), 1, 1);
     ctx.fillStyle = '#e8e0cc'; ctx.fillRect(Math.round(x - ux * 3 - vx), Math.round(y - uy * 3 - vy), 1, 1);
     return;
@@ -124,7 +125,7 @@ export function drawTracer(ctx: Paint, tr: Tracer, vx: number, vy: number) {
   // a short bright streak travelling from gun to target
   const f = Math.min(1, tr.t / 0.07), x0 = tr.x0 + (tr.x1 - tr.x0) * Math.max(0, f - 0.35), y0 = tr.y0 + (tr.y1 - tr.y0) * Math.max(0, f - 0.35);
   const x1 = tr.x0 + (tr.x1 - tr.x0) * f, y1 = tr.y0 + (tr.y1 - tr.y0) * f;
-  const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0)));
+  const n = Math.max(1, Math.round(dm.hypot(x1 - x0, y1 - y0)));
   ctx.fillStyle = '#ffe89a';
   for (let i = 0; i <= n; i++) ctx.fillRect(Math.round(x0 + ((x1 - x0) * i) / n - vx), Math.round(y0 + ((y1 - y0) * i) / n - vy), 1, 1);
 }
