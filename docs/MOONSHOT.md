@@ -35,3 +35,31 @@ How each was checked: every one of the 6,230 pictures of the Wild West game and 
 - **Load under 2 s.** The title waits on the map painters. A follow-up (branch `claude/faster-painter`, merged here) made painting about twice as fast with every pixel the same (`tools/paint-hash.mjs` proves it), but a 512-pixel chunk still takes a few tenths of a second and the opening view needs 16. Load to the title after it was not re-timed on a quiet machine.
 - **Steady 60 fps, proven.** Needs the browser pane shown on a quiet machine to time real frames.
 - **No hitches from baking.** Fewer, but a few background bakes still take 20 to 190 ms in the first seconds after the title. The real fix is baking in a worker.
+
+# Moonshot: huge battles
+
+The goal: tens of thousands of units and hundreds of buildings, with ease. Hard rule as before: pinned simulator matches keep identical fingerprints (checked: the original, each branch and the merge play `sim.mjs` matches bit for bit alike; `sim.mjs --check` passes).
+
+Tools: `node tools/horde.mjs --units 10000` (the rules alone, thousands of extra units marching at each other; `--fp` for a fingerprint) and `tools/horde-bench.js` in the page (drawing cost of a packed crowd; see its header).
+
+## Results (27 November 2026, a loaded 16 GB Mac, CPU timings: the browser pane was hidden)
+
+| | Before | After |
+|---|---|---|
+| Drawing, 30,000 units, ~16,500 on screen (furthest zoom) | 121 ms | ~40 ms |
+| Drawing, 30,000 units, ~6,000 on screen (normal zoom) | ~37 ms | ~20 ms |
+| Rules, one step, 10,000 units fighting | ~67 ms | ~36 ms |
+| Rules steps a second at 60 fps | 60 | 20 (as the simulator always ran them) |
+
+What changed:
+
+1. **Drawing on the graphics card** (`src/sprites.ts`): trees, buildings, units and shadows go in one batch, two calls a frame instead of one per picture. The light of the hour, re-aimed shadows and hit flashes are worked out there. Units, buildings, trees and the panel match the old pictures pixel for pixel (shadows within a shade and a pixel).
+2. **Fixed steps**: the rules run 20 steps a second whatever the screen's rate; each frame draws units slid between their last two steps.
+3. **Drawing bookkeeping**: off-screen units skipped first, depth against nearby buildings only, an exact fast depth sort, the radar's dots in one picture, the side panel asks about every unit once a frame.
+4. **The rules** (helper branch, merged): quicker route search, neighbour loops without callbacks, buckets that know which sides are in them, a flat copy of where everyone stands, all-pairs order checks replaced by nearby-only ones (a 5,000-unit order: 336 ms to 9 ms), and smaller whole-army scans removed.
+
+## Not reached, and why
+
+- **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.
+- **Next steps, biggest first:** run the rules in a worker thread so drawing never waits for them; move units' hot numbers into flat arrays; share routes for armies ordered together (changes behaviour, so the owner's call).
+- **Real frame rate** not measured: needs the browser pane shown on a quiet machine.
