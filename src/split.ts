@@ -29,6 +29,7 @@ export interface Internals { Unit: new (type: string, def: Any, team: number, x:
 // ---- the Game's fields ----
 // The page's own: the camera, input and selection, the menus and settings (both sides apply the same menu clicks), the
 // pictures and anything only drawing keeps. Never sent.
+// (radio: the general's question; its answers' actions stay here, and the page sends back which was picked)
 const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook lifeLooks lifeWalk agents birds hoverBld FW FH k zoomStep vx vy goalX goalY ' +
   'state level mode size money plan hints side foe rules menuRects loadStep loadTotal mouse keys linePath lineCache planFrom placeWhy sellArm sellT placing selBld ' +
   'icons buildTab slots tabs aiming guardFrom fogMini landMini buttons volume brightness menuHot menuOver loadReport workerFirst loadFirst clouds dotLayer ' +
@@ -53,6 +54,7 @@ const DRAWN = ['scorch', 'quake', 'wreck', 'rubble', 'repaintSquares', 'paintFlo
 const DRAWN_T = ['track', 'oilPool', 'scrapGone'];
 const SOUNDS = ['shot', 'explosion', 'thud', 'fx', 'collapse', 'crunch', 'voice', 'click', 'blip', 'bloop', 'fanfare', 'alarm', 'setLevel'];
 // The player's actions: the page sends each to the worker (local: it also runs on the page, for the screen's answer)
+const RELOADS = new Set(['continue', 'loadsave', 'newmap', 'restart', 'quit']); // menu items that start the page afresh
 const CALLS: [string, boolean][] = [['command', true], ['order', true], ['buildClick', true], ['callIn', true], ['guardWith', true], ['launch', true],
   ['orderBlock', true], ['orderWall', true], ['orderLine', true], ['setRally', true], ['pickDivision', true], ['menu', true], ['answer', false], ['saveGame', false]];
 
@@ -161,7 +163,7 @@ export class WorkerSide {
       sink.unshift = () => 0; sink.shift = () => undefined; sink.filter = () => sink;
       Object.defineProperty(G, k, { get: () => sink, set: () => {}, configurable: true });
     }
-    const pass = (o: Any, name: string, tag: string) => { o[name] = (...args: Any[]) => { if (!this.applying) this.out.ev.push([tag, ...args.map((a) => this.enc(a))]); }; };
+    const pass = (o: Any, name: string, tag: string) => { o[name] = (...args: Any[]) => { if (!this.applying || tag === 'handOver') this.out.ev.push([tag, ...args.map((a) => this.enc(a))]); }; }; // (a selection handed over always reaches the page: its own copy of the action handed it to a building that isn't the real one)
     for (const k of DRAWN) pass(G, k, k);
     for (const k of DRAWN_T) pass(G.terrain, k, 't.' + k);
     for (const k of SOUNDS) pass(audio, k, 'a.' + k);
@@ -176,21 +178,19 @@ export class WorkerSide {
   byBid(): Bld[] { const out: Bld[] = []; for (const b of (this.g as Any).blds) out[this.bid(b)] = b; return out; }
   // A player's action from the page: what the page had selected and where it was looking, then the call
   call(name: string, args: Any[], ctx: Any) {
-    const dec = this.decoder();
-    this.context(ctx, dec);
+    if (name === 'menu' && RELOADS.has(args[0])) return; // (the page reloads: nothing for the rules to do)
+    this.context(ctx);
     this.applying = true;
-    try { return (this.g as Any)[name](...dec(args)); }
+    try { return (this.g as Any)[name](...this.decoder()(args)); }
     finally { this.applying = false; this.full = true; } // (and everything goes across next time: the page's copy may have run ahead of what happened here)
   }
-  context(ctx: Any, dec?: (v: Any) => Any) {
+  // (sel and ui come when they changed: the tutorial's checks, run by the rules, read what's selected and what's being placed)
+  context(ctx: Any) {
     const G = this.g as Any;
     for (const k of ['vx', 'vy', 'goalX', 'goalY', 'FW', 'FH']) G[k] = ctx[k];
     if (G.state !== 'won' && G.state !== 'lost') G.state = ctx.state;
-    if (!ctx.sel || !dec) return;
-    const sel = new Set(ctx.sel as number[]);
-    for (const u of G.units) u.selected = sel.has(u.id);
-    const d = dec(ctx.ui);
-    for (const k of Object.keys(d)) G[k] = d[k];
+    if (ctx.sel) { const sel = new Set(ctx.sel as number[]); for (const u of G.units) u.selected = sel.has(u.id); }
+    if (ctx.ui) { const d = this.decoder()(ctx.ui); for (const k of Object.keys(d)) G[k] = d[k]; }
   }
   private decoder() { const G = this.g as Any, units = new Map<number, Unit>(G.units.map((u: Unit) => [u.id, u])), blds = this.byBid(); return decoderFor(this.byConst, this.I.classes, (id) => units.get(id), (b) => blds[b]); }
 
@@ -218,7 +218,7 @@ export class WorkerSide {
     for (const k of this.sentB.keys()) if (!live.has(k)) this.sentB.delete(k);
     // the Game's other fields, each when it changed
     const gs: Any[] = [];
-    const field = (k: string, v: Any) => { dropped = false; const e = enc(v) ?? null; if (dropped && !this.warned.has(k)) { this.warned.add(k); console.warn(`split: Game.${k} holds functions, which stay behind`); } if (!full && same(this.sentG.get(k), e)) return; this.sentG.set(k, e); gs.push(k, e); };
+    const field = (k: string, v: Any) => { dropped = false; const e = enc(v) ?? null; if (dropped && k !== 'radio' && !this.warned.has(k)) { this.warned.add(k); console.warn(`split: Game.${k} holds functions, which stay behind`); } if (!full && same(this.sentG.get(k), e)) return; this.sentG.set(k, e); gs.push(k, e); };
     for (const k of Object.keys(G)) if (!PAGE.has(k) && !RULES.has(k) && !OWN.has(k) && typeof G[k] !== 'function') field(k, G[k]); // (functions: the worker's own stand-ins for drawing, above)
     field('terrain.oil', G.terrain.oil); field('terrain.drained', G.terrain.drained);
     const ais = G.ais.map((x: Any) => ({ me: x.me, role: x.role, stance: x.stance, plan: x.plan, planName: x.planName }));
@@ -242,7 +242,8 @@ export class WorkerSide {
 // ======================================================================= the page's side
 export class MainSide {
   worker: Worker; ready = false; busy = 0; calls = 0; depth = 0; failed = '';
-  private byId: (Unit | undefined)[] = []; private byBid: (Bld | undefined)[] = []; private bidOf = new WeakMap<Bld, number>();
+  private byId: (Unit | undefined)[] = []; private ghosts = new Map<number, WeakRef<Unit>>(); // ghosts: units off the field (gone into a building, dead) that something may still point at
+  private unit(id: number) { return this.byId[id] ?? this.ghosts.get(id)?.deref(); } private byBid: (Bld | undefined)[] = []; private bidOf = new WeakMap<Bld, number>();
   private L; private code; private dec; private enc; private treeAt: Map<number, Any> | null = null; private gridAt = -1; private steps = 0;
   prof: Record<string, number> = {}; // where reading a step goes lately (ms, smoothed)
   lastMs = 0; // how long the page took over the last step it was sent (the reading of it)
@@ -251,7 +252,7 @@ export class MainSide {
     this.L = unitLayout(I.sample()); this.code = unitCode(this.L);
     const { consts, byConst } = G.codec(new Map());
     this.enc = encoderFor(consts, I.classes, (v) => v instanceof I.Unit, (b) => this.bidOf.get(b) ?? -1);
-    this.dec = decoderFor(byConst, I.classes, (id) => this.byId[id], (b) => this.byBid[b]);
+    this.dec = decoderFor(byConst, I.classes, (id) => this.unit(id), (b) => this.byBid[b]);
     this.worker = new Worker(new URL('./rules.worker.ts', import.meta.url), { type: 'module', name: 'rules' });
     this.worker.onmessage = (e) => this.receive(e.data);
     this.worker.onerror = (e) => { this.failed = e.message || 'worker failed'; console.error('rules worker:', e.message ?? e); };
@@ -272,11 +273,13 @@ export class MainSide {
   }
   send(m: Any, moved: Transferable[] = []) { this.worker.postMessage(m, moved); }
   // what the page has selected, where it looks and what it's in the middle of (aiming, placing): what an action reads
-  context(ui: boolean) {
+  private sentSel: number[] = []; private sentUi = '';
+  context(always: boolean) {
     const G = this.g as Any, ctx: Any = { vx: G.vx, vy: G.vy, goalX: G.goalX, goalY: G.goalY, FW: G.FW, FH: G.FH, state: G.state };
-    if (!ui) return ctx;
-    ctx.sel = G.units.filter((u: Unit) => u.selected).map((u: Unit) => u.id);
-    ctx.ui = this.enc({ selBld: G.selBld, placing: G.placing, aiming: G.aiming, guardFrom: G.guardFrom, planFrom: G.planFrom, linePath: G.linePath, buildTab: G.buildTab, hoverBld: G.hoverBld, mouse: { ...G.mouse }, keys: new Set(G.keys), goalDone: G.goalDone });
+    const sel: number[] = []; for (const u of G.units) if (u.selected) sel.push(u.id);
+    if (always || sel.length !== this.sentSel.length || sel.some((id, i) => id !== this.sentSel[i])) ctx.sel = this.sentSel = sel;
+    const ui = this.enc({ selBld: G.selBld, placing: G.placing, aiming: G.aiming, guardFrom: G.guardFrom, planFrom: G.planFrom, linePath: G.linePath, buildTab: G.buildTab, hoverBld: G.hoverBld, mouse: { ...G.mouse }, keys: [...G.keys], goalDone: G.goalDone });
+    const said = JSON.stringify(ui); if (always || said !== this.sentUi) { ctx.ui = ui; this.sentUi = said; if (ui.keys) ui.keys = new Set(ui.keys); }
     return ctx;
   }
   boot(saved: Any) {
@@ -336,10 +339,11 @@ export class MainSide {
     for (let i = 0; i < m.born.length; i += 3) { const [id, type, team] = [m.born[i], m.born[i + 1], m.born[i + 2]]; const u = new I.Unit(type, G.unitDef(type, team), team, 0, 0); u.id = id; this.byId[id] = u; }
     const n = m.ids.length, us: Unit[] = new Array(n);
     for (let i = 0; i < n; i++) us[i] = this.byId[m.ids[i]];
-    const live = new Set(us); for (const u of G.units) if (!live.has(u)) { u.gone = true; if (this.byId[u.id] === u) this.byId[u.id] = undefined; }
+    const live = new Set(us); for (const u of G.units) if (!live.has(u)) { u.gone = true; if (this.byId[u.id] === u) { this.byId[u.id] = undefined; this.ghosts.set(u.id, new WeakRef(u)); } }
+    if (this.steps % 200 === 0) for (const [id, w] of this.ghosts) if (!w.deref()) this.ghosts.delete(id);
     G.units = us;
-    this.code.read(us, m.a, m.c, (v: number) => (v > 0 ? this.byId[v] ?? null : v < 0 ? this.byBid[-v] ?? null : null));
-    for (let i = 0; i < m.rare.length; i += 3) { const u = this.byId[m.rare[i]]; if (u) { const d = dec(m.rare[i + 2]); u[RARE[m.rare[i + 1]]] = d === GONE ? null : d; } }
+    this.code.read(us, m.a, m.c, (v: number) => (v > 0 ? this.unit(v) ?? null : v < 0 ? this.byBid[-v] ?? null : null));
+    for (let i = 0; i < m.rare.length; i += 3) { const u = this.unit(m.rare[i]); if (u) { const d = dec(m.rare[i + 2]); u[RARE[m.rare[i + 1]]] = d === GONE ? null : d; } }
     lap('units');
     for (let i = 0; i < m.bodies.length; i += 2) { const b = this.byBid[m.bodies[i]], body = m.bodies[i + 1]; for (const k of Object.keys(b)) if (!(k in body)) delete b[k]; for (const k of Object.keys(body)) { const d = dec(body[k]); b[k] = d === GONE ? null : d; } }
     lap('blds');
