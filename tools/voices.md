@@ -50,6 +50,7 @@ The Wild West map has its own voices and effects, in `src/west/voice` and `src/w
 - The effects are `tools/voices/sfx_west.py`, the same keys as `sfx.py`.
 - The cast (`CAST` under `SET=west` in `el_bake.py`): War Wagons, Ironclads and the Titan Russel (raw cowboy); cannons and Gatlings David (deep Southern); the pioneer Spuds Oxley again; gunslingers Leo (young cowboy); buffalo gunners John Morgan (gritty); dynamiters, riders and fliers Clifford (cocky); the prospector Rusty Wade; the marshal (Command) Caleb (the sheriff).
 - Run everything with `SET=west` and pack into `src/west/voice` and `src/west/sfx`. Keep the two sets in separate scratch folders, as the bakers skip what's already there.
+- The takes themselves are kept in `~/voicegen/west` and `~/voicegen/nations` (each a scratch folder: `clips/`, `jobs.json`, and for the Nations the voice designs). Work from a copy there, never a temporary folder: packing needs every take, so a lost set means recording it all again. To add lines, run the three steps there; only new lines are recorded.
 
 ### The Plains Nations
 
