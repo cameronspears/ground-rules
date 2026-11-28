@@ -1344,7 +1344,7 @@ export class Game {
     if (list.length) { this.say(list[0], 'select'); audio.click(); }
   }
   say(u: Unit, kind: 'select' | 'move') {
-    if (kind === 'move' && u.def.vehicle) audio.fx(u.type === 'gunship' ? 'rotor' : u.type === 'bomber' ? 'jet' : audio.own('engine', this.nations(u.team)), u.x, u.y);
+    if (kind === 'move' && u.def.vehicle && !this.nations(u.team)) audio.fx(u.type === 'gunship' ? 'rotor' : u.type === 'bomber' ? 'jet' : audio.own('engine', this.nations(u.team)), u.x, u.y); // (WILD WEST: not for the Nations: their ponies' take came out sounding like a woodpecker; silent until it's remade)
     const lines = u.def.barks[kind];
     this.bark = { who: u.def.name, line: pick(u.def.name + kind, lines), t: 3, pri: kind === 'select' ? 0 : 1 };
   }
@@ -2131,7 +2131,7 @@ export class Game {
     else { if (this.pathBudget-- > 0 && pathStats.work < PATH_WORK) { u.path = this.replan(u, u.goal ?? [px, py], REPLAN) ?? []; u.stuck++; } return; }
     if (!u.target) u.tHead = u.heading;
     u.moving = step > 0.01;
-    if (u.moving && u.team === 0 && (u.type === 'builder' || u.type === 'harvester') && this.time - u.revT > 9) { u.revT = this.time; audio.fx(audio.own('engine', this.nations(u.team)), u.x, u.y); }
+    if (u.moving && u.team === 0 && (u.type === 'builder' || u.type === 'harvester') && !this.nations(u.team) && this.time - u.revT > 9) { u.revT = this.time; audio.fx(audio.own('engine', this.nations(u.team)), u.x, u.y); }
     u.bob += dt * 10;
     if (d.track && u.moving) {
       u.trackAcc += step;
