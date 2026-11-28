@@ -1,0 +1,28 @@
+// Stress test for huge battles: the real game with no screen, a normal match started, then thousands of extra
+// units dropped onto the map in armies that march at each other. Prints how long a battle step takes.
+//   node tools/horde.mjs --units 10000 --steps 60
+//   node --cpu-prof --cpu-prof-dir tools/out tools/horde.mjs --units 10000   (then open the .cpuprofile in Chrome)
+// Options: --units N (extra units, split between two sides)  --steps N  --seed 777  --size 362|452  --fp (print a fingerprint)
+import { boot, fingerprint } from './headless.mjs';
+
+const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; };
+const units = Number(opt('units', 10000)), steps = Number(opt('steps', 60)), seed = Number(opt('seed', 777)), size = Number(opt('size', 362));
+const { game: g, match } = await boot({ seed, rseed: 1, size });
+await match.start('armour', 'armour');
+const CELL = 24, N = g.terrain.n ?? Math.round(Math.sqrt(g.terrain.type.length));
+const MIX = ['rifle', 'rifle', 'rifle', 'rocket', 'grenadier', 'tank', 'tank', 'scout', 'artillery', 'quad', 'gunship'];
+// each side's armies stand in blocks on open ground around its half of the map, and are sent at the far half
+let r = 12345; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+const made = [[], []];
+for (let i = 0, tries = 0; i < units && tries < units * 50; tries++) {
+  const team = i % 2, cx = Math.floor(N / 2 + (team ? 1 : -1) * (10 + rnd() * N * 0.3) + (rnd() - 0.5) * 20), cy = Math.floor(N / 2 + (rnd() - 0.5) * N * 0.5);
+  if (!g.terrain.open(cx, cy, false)) continue;
+  const u = g.addUnit(MIX[i % MIX.length], team, (cx + rnd()) * CELL, (cy + rnd()) * CELL);
+  made[team].push(u); i++;
+}
+for (const t of [0, 1]) for (let k = 0; k < made[t].length; k += 40) { const grp = made[t].slice(k, k + 40), x = (N / 2 + (t ? -1 : 1) * N * 0.2) * CELL, y = grp[0].y; g.orderUnits(grp, x, y, true); }
+const times = [];
+for (let s = 0; s < steps; s++) { const t0 = performance.now(); g.step(1 / 20); times.push(performance.now() - t0); }
+const q = (p) => { const a = [...times].sort((x, y) => x - y); return Math.round(a[Math.floor(a.length * p)] * 10) / 10; };
+console.log(JSON.stringify({ units: g.units.length, blds: g.blds.length, stepMs: { median: q(0.5), p90: q(0.9), max: q(0.99) }, ...(args.includes('--fp') ? { fp: fingerprint(g, true) } : {}) }));
+process.exit(0);
