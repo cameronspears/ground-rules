@@ -1,7 +1,9 @@
 // Route-finding on the map's cells. Tanks may plough through forest (at a cost); infantry go around.
 import { Terrain, N, CELL, insideMask } from './terrain';
 
-const g = new Float32Array(N * N), from = new Int32Array(N * N), closed = new Uint8Array(N * N), seen = new Uint32Array(N * N);
+// what the search knows of each square, side by side in one record of four (one trip to memory a square, not four):
+// the search that last saw it, the square it was reached from, whether it's done with, and the cost of the way there
+const rec = new ArrayBuffer(N * N * 16), seen = new Uint32Array(rec), from = new Int32Array(rec), costTo = new Float32Array(rec);
 let gen = 0;
 let heapI = new Int32Array(1 << 14), heapF = new Float64Array(1 << 14); // the search's open list (see push and pop), kept between searches
 function grow() { const i = new Int32Array(heapI.length * 2), f = new Float64Array(heapF.length * 2); i.set(heapI); f.set(heapF); heapI = i; heapF = f; }
@@ -39,7 +41,7 @@ export function findPath(t: Terrain, sx: number, sy: number, tx: number, ty: num
   }
   if (!r) { r = search(t, s, goal, tcx, tcy, crush, maxNodes); cache.set(key, r); }
   else if (verify()) { const f = search(t, s, goal, tcx, tcy, crush, maxNodes); if (f.n !== r.n || f.reached !== r.reached || f.cells.join() !== r.cells.join()) throw new Error(`stale route cache: ${s} -> ${goal}`); } // (every answer kept is the answer a fresh search gives,
-  if (verify() && ++checks % 20 === 0) { const c = codes(t), inside = insideMask(); for (let i = 0; i < N * N; i++) if (c[i] !== codeAt(t, inside, i)) throw new Error(`stale square code: ${i}`); } // and every square's byte is what the map says)
+  if (verify() && ++checks % 20 === 0) { const c = codes(t), inside = insideMask(); for (let i = 0; i < N * N; i++) if (c[i] !== codeAt(t, inside, i) || ways[2 * i] !== waysAt(c, i, false) || ways[2 * i + 1] !== waysAt(c, i, true)) throw new Error(`stale square code: ${i}`); } // and every square's bytes are what the map says)
   pathStats.work += r.n; pathStats.reached = r.reached;
   const pts: [number, number][] = Array.from(r.cells, (c) => [((c % N) + 0.5) * CELL, (((c / N) | 0) + 0.5) * CELL]);
   if (r.reached && pts.length) pts[pts.length - 1] = [tx, ty];
@@ -50,17 +52,32 @@ export function findPath(t: Terrain, sx: number, sy: number, tx: number, ty: num
 // comes from cost five reads): 1 no way in (off the playable ground, rock, water or a building), 2 trees, 4 road or bridge,
 // 8 beside a building, and its height times 16. Made once for a map, then kept up to date from t.changes.
 let code = new Uint8Array(0), codeOf: Terrain | null = null, codeVer = 0, checks = 0;
+// And the ways out of each square, a bit for each of the eight (DX/DY's order), for walkers then for tree-crushers: a step
+// is open onto a way in (off the grid reads undefined) with no trees unless it crushes them, and no more than one step up or
+// down; a diagonal needs both of its sides open too. Kept with the codes, as each depends on its neighbours' codes.
+let ways = new Uint8Array(0);
+function waysAt(c: Uint8Array, i: number, crush: boolean) {
+  const e = c[i] >> 4, step = (j: number) => { const cj = c[j]; return cj !== undefined && !(cj & 1) && (crush || !(cj & 2)) && Math.abs(e - (cj >> 4)) <= 1; };
+  const up = step(i - N), down = step(i + N), left = step(i - 1), right = step(i + 1);
+  return (up && left && step(i - N - 1) ? 1 : 0) | (up ? 2 : 0) | (up && right && step(i - N + 1) ? 4 : 0) | (left ? 8 : 0) | (right ? 16 : 0)
+    | (down && left && step(i + N - 1) ? 32 : 0) | (down ? 64 : 0) | (down && right && step(i + N + 1) ? 128 : 0);
+}
 function codeAt(t: Terrain, inside: Uint8Array, i: number) {
   const ty = t.type[i], occ = t.occupied;
   return (!inside[i] || ty === 6 || ty === 3 || occ[i] ? 1 : 0) | (t.forest[i] ? 2 : 0) | (ty === 7 || ty === 4 ? 4 : 0) | (occ[i + 1] || occ[i - 1] || occ[i + N] || occ[i - N] ? 8 : 0) | (t.elev[i] << 4); // (6 rock, 3 water, 7 road, 4 bridge)
 }
 function codes(t: Terrain) {
   const inside = insideMask(), NN = N * N;
-  if (codeOf !== t) { code = new Uint8Array(NN); for (let i = 0; i < NN; i++) code[i] = codeAt(t, inside, i); codeOf = t; codeVer = t.ver; }
+  if (codeOf !== t) {
+    code = new Uint8Array(NN); for (let i = 0; i < NN; i++) code[i] = codeAt(t, inside, i);
+    ways = new Uint8Array(2 * NN); for (let i = 0; i < NN; i++) { ways[2 * i] = waysAt(code, i, false); ways[2 * i + 1] = waysAt(code, i, true); }
+    codeOf = t; codeVer = t.ver;
+  }
   const ch = t.changes;
   for (let k = codeVer * 4; k < ch.length; k += 4) { // each changed square, and its four neighbours (beside a building or not)
     const x0 = Math.max(0, ch[k]), y0 = Math.max(0, ch[k + 1]), x1 = Math.min(N - 1, ch[k + 2]), y1 = Math.min(N - 1, ch[k + 3]);
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) for (const i of [y * N + x, y * N + x - 1, y * N + x + 1, (y - 1) * N + x, (y + 1) * N + x]) if (i >= 0 && i < NN) code[i] = codeAt(t, inside, i);
+    for (let y = y0 - 2; y <= y1 + 2; y++) for (let i = Math.max(0, y * N + x0 - 2); i <= Math.min(NN - 1, y * N + x1 + 2); i++) { ways[2 * i] = waysAt(code, i, false); ways[2 * i + 1] = waysAt(code, i, true); } // and the ways out of every square two around (along the rows, so a square at a row's end, whose neighbour across the edge is the next row's first, is caught too)
   }
   codeVer = t.ver;
   return code;
@@ -76,20 +93,20 @@ let cacheOf: Terrain | null = null;
 // (it visits millions of squares in a match): the open list is a binary heap, entries moved along a hole; a square's
 // neighbours are taken row above, own row, row below, each left to right (the order breaks ties between equal routes)
 const DX = [-1, 0, 1, -1, 1, -1, 0, 1], DY = [-1, -1, -1, 0, 0, 1, 1, 1];
+// the cost of a step, by its way (DX/DY) and the code of the square it lands on (a table, worked out once: the sums in branches were a fifth of the search):
+// roads are quicker, so routes prefer them; trees cost; and a square beside a building costs a little: routes keep some room from walls, down the middle of a gap
+const STEP_COST = new Float64Array(8 * 16).map((_, k) => { const d = k >> 4, cn = k & 15; return (DX[d] && DY[d] ? 1.414 : 1) * (cn & 4 ? 0.75 : 1) + (cn & 2 ? 3 : 0) + (cn & 8 ? 0.6 : 0); });
 function search(t: Terrain, s: number, goal: number, tcx: number, tcy: number, crush: boolean, maxNodes: number): Found {
   const gn = ++gen;
   const c = codes(t);
   // close to the true distance, so the search heads for the goal without wandering
   const H = (x: number, y: number) => { const dx = Math.abs(x - tcx), dy = Math.abs(y - tcy); return (Math.max(dx, dy) + 0.414 * Math.min(dx, dy)) * 0.95; };
-  // can a unit at height e step onto square i (t.step): a way in (off the grid reads undefined), no trees unless it
-  // crushes them, and no more than one step up or down
-  const step = (e: number, i: number) => { const ci = c[i]; return ci !== undefined && !(ci & 1) && (crush || !(ci & 2)) && Math.abs(e - (ci >> 4)) <= 1; };
+  const cr = crush ? 1 : 0;
   let hI = heapI, hF = heapF, len = 0;
   const scx = s % N, scy = (s / N) | 0;
-  seen[s] = gn; g[s] = 0; from[s] = -1; closed[s] = 0;
+  seen[4 * s] = gn; from[4 * s + 1] = -1; seen[4 * s + 2] = 0; costTo[4 * s + 3] = 0;
   hI[0] = s; hF[0] = H(scx, scy); len = 1;
   let best = s, bestH = 1e9, n = 0, x0 = scx, y0 = scy, x1 = scx, y1 = scy;
-  const ok = [false, false, false, false, false, false, false, false];
   while (len && n < maxNodes) { // a fresh order searches far enough to find the way off a plateau or round a long wall; a quick re-plan on the move searches less
     const cur = hI[0];
     if (--len) { // pop
@@ -98,29 +115,25 @@ function search(t: Terrain, s: number, goal: number, tcx: number, tcy: number, c
       for (;;) { const l = 2 * k + 1, r = l + 1; let m = k, mf = lf; if (l < len && hF[l] < mf) { m = l; mf = hF[l]; } if (r < len && hF[r] < mf) m = r; if (m === k) break; hI[k] = hI[m]; hF[k] = hF[m]; k = m; }
       hI[k] = li; hF[k] = lf;
     }
-    if (closed[cur]) continue;
-    closed[cur] = 1; n++;
+    if (seen[4 * cur + 2]) continue;
+    seen[4 * cur + 2] = 1; n++;
     const cx = cur % N, cy = (cur / N) | 0;
     if (cx < x0) x0 = cx; else if (cx > x1) x1 = cx;
     if (cy < y0) y0 = cy; else if (cy > y1) y1 = cy;
     const h = H(cx, cy);
     if (h < bestH) { bestH = h; best = cur; }
     if (cur === goal) break;
-    // the four straight steps, checked once: a diagonal needs both of its sides open too
-    const e = c[cur] >> 4, up = step(e, cur - N), down = step(e, cur + N), left = step(e, cur - 1), right = step(e, cur + 1);
-    ok[0] = up && left && step(e, cur - N - 1); ok[1] = up; ok[2] = up && right && step(e, cur - N + 1);
-    ok[3] = left; ok[4] = right;
-    ok[5] = down && left && step(e, cur + N - 1); ok[6] = down; ok[7] = down && right && step(e, cur + N + 1);
-    const gc = g[cur];
+    const ok = ways[2 * cur + cr];
+    const gc = costTo[4 * cur + 3];
     for (let d = 0; d < 8; d++) {
-      if (!ok[d]) continue;
-      const dx = DX[d], dy = DY[d], ni = cur + dy * N + dx;
-      if (seen[ni] !== gn) { seen[ni] = gn; g[ni] = 1e9; from[ni] = -1; closed[ni] = 0; }
-      else if (closed[ni]) continue;
-      const cn = c[ni], cost = (dx && dy ? 1.414 : 1) * (cn & 4 ? 0.75 : 1) + (cn & 2 ? 3 : 0) + (cn & 8 ? 0.6 : 0); // roads are quicker, so routes prefer them; trees cost; and a square beside a building costs a little: routes keep some room from walls, down the middle of a gap
-      if (gc + cost < g[ni]) { // push
-        g[ni] = gc + cost; from[ni] = cur;
-        const f = g[ni] + H(cx + dx, cy + dy);
+      if (!((ok >> d) & 1)) continue;
+      const dx = DX[d], dy = DY[d], ni = cur + dy * N + dx, r = 4 * ni;
+      if (seen[r] !== gn) { seen[r] = gn; costTo[r + 3] = 1e9; from[r + 1] = -1; seen[r + 2] = 0; }
+      else if (seen[r + 2]) continue;
+      const cost = STEP_COST[(d << 4) | (c[ni] & 15)];
+      if (gc + cost < costTo[r + 3]) { // push
+        costTo[r + 3] = gc + cost; from[r + 1] = cur;
+        const f = costTo[r + 3] + H(cx + dx, cy + dy);
         if (len === hI.length) { grow(); hI = heapI; hF = heapF; }
         let k = len++;
         while (k > 0) { const p = (k - 1) >> 1; if (hF[p] <= f) break; hI[k] = hI[p]; hF[k] = hF[p]; k = p; }
@@ -129,7 +142,7 @@ function search(t: Terrain, s: number, goal: number, tcx: number, tcy: number, c
     }
   }
   const cells: number[] = [];
-  for (let c = best; c !== s && c !== -1; c = from[c]) cells.push(c);
+  for (let c = best; c !== s && c !== -1; c = from[4 * c + 1]) cells.push(c);
   cells.reverse();
   return { cells: Int32Array.from(cells), n, reached: best === goal, ver: t.ver, x0: x0 - 2, y0: y0 - 2, x1: x1 + 2, y1: y1 + 2 };
 }

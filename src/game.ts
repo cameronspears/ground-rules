@@ -399,7 +399,8 @@ class Unit {
   lx = NaN; ly = NaN; fwd = 0; lurch = 0; lurchV = 0; // vehicles (looks only): where it was last frame, its speed ahead, and the hull rocking on its springs (pixels along its heading)
   cloak = 0; firedAt = -99; // cloak: which alliances can't see it right now (a bit each); firedAt: when it last shot
   face: number | null = null; // the way to turn once it arrives (the front of its formation)
-  xp = 0; reload2 = 0; target2: Unit | Bld | null = null; // veterancy: the damage it has dealt; the second gun
+  xp = 0; reload2 = 0; target2: Unit | Bld | null = null;
+  turret: boolean | null = null; // whether its model has a turret that swings on its own (see turreted) // veterancy: the damage it has dealt; the second gun
   get rank() { if (this.mother) return 0; const m = Math.max(this.def.hp, (DEF[this.type]?.cost ?? 0) * 2); return this.xp >= m * 8 ? 3 : this.xp >= m * 3 ? 2 : this.xp >= m ? 1 : 0; } // a rank for dealing its own health (or its price, if that's more) in damage, then three and eight times it (kills went only to the last hit, so 95% of units never ranked)
   fallBack = false; scouting = false; flankT = 0; // falling back: running home, not shooting, harder to hit; flankT: when 'FLANKED' last showed over it
   target: Unit | Bld | null = null; forced = false; amove = false; reload = 0; scanT = Math.random() * 0.3; chase = 0; chaseTo: [number, number, [number, number] | undefined] | null = null; // combat (chaseTo: the target's spot when its chase route was planned, and that route's end)
@@ -945,7 +946,7 @@ export class Game {
       }
       if (!best) continue;
       const dust = () => { const [sx, sy] = this.scr(u); for (let k = 0; k < 8; k++) this.puffs.push({ x: sx + (fx() - 0.5) * 12, y: sy - 2, vx: (fx() - 0.5) * 16, vy: -6 - fx() * 6, t: 0, life: 0.9, c: '#9a8664', s: 1 }); };
-      dust(); u.x = (best[0] + 0.5) * CELL; u.y = (best[1] + 0.5) * CELL; dust();
+      dust(); u.x = (best[0] + 0.5) * CELL; u.y = (best[1] + 0.5) * CELL; this.placed(u); dust();
       u.path = []; u.stuck = 0; u.progT = 0; u.px0 = u.x; u.py0 = u.y;
       return true;
     }
@@ -1415,12 +1416,15 @@ export class Game {
   }
   // The groups a set of units actually stands in: each unit within `link` of another in its group (a division spread over
   // two fronts is two groups). Orders move each group at its own pace, so one far off doesn't slow the rest to a crawl.
+  // (Each unit's neighbours join in list order, as checking every other unit in turn would take them; found through the squares
+  // round it, not by checking every pair: a computer's army of thousands took a tenth of a second.)
   clusters(us: Unit[], link = 10 * CELL): Unit[][] {
-    const left = new Set(us), out: Unit[][] = [];
-    for (const u0 of us) {
-      if (!left.has(u0)) continue;
-      left.delete(u0); const g = [u0];
-      for (let k = 0; k < g.length; k++) for (const o of left) if (Math.hypot(o.x - g[k].x, o.y - g[k].y) < link) { left.delete(o); g.push(o); } // (deleting from a set while walking it is safe)
+    us = [...new Set(us)];
+    const filed = new Filed(us, link), left = new Uint8Array(us.length).fill(1), out: Unit[][] = [];
+    for (let i = 0; i < us.length; i++) {
+      if (!left[i]) continue;
+      left[i] = 0; const g = [us[i]];
+      for (let k = 0; k < g.length; k++) for (const j of filed.near(g[k].x, g[k].y, (j) => left[j] === 1 && Math.hypot(us[j].x - g[k].x, us[j].y - g[k].y) < link)) { left[j] = 0; g.push(us[j]); }
       out.push(g);
     }
     return out.sort((a, b) => b.length - a.length);
@@ -1764,8 +1768,9 @@ export class Game {
     this.updateFire(dt);
     this.buildGrid(); this.pathBudget = 30; pathStats.work = 0;
     this.updateRadar(dt);
-    for (const u of this.units) this.move(u, dt);
+    for (const u of this.units) { this.move(u, dt); this.placed(u); }
     this.separate();
+    this.checkPlaces();
     this.updateTrees(dt);
     this.updateLife(dt);
     this.updateSites(dt);
@@ -1827,7 +1832,10 @@ export class Game {
     for (const p of this.pings) { p.t += dt; p.dmg *= Math.exp(-dt * 0.1); }
     this.pings = this.pings.filter((p) => p.t < 8); // eight quiet seconds and it's over
     this.markers = this.markers.filter((m) => m.t < 0.6);
+    this.checkPlaces();
   }
+  // the simulator's check (with the route-finder's): the grid's flat copy was kept up to date with every unit's place
+  checkPlaces() { if ((globalThis as { pathVerify?: boolean }).pathVerify) for (const u of this.units) { const k = u.id < this.slot.length ? this.slot[u.id] : -1; if (k >= 0 && this.gid[k] === u.id && (this.gx[k] !== u.x || this.gy[k] !== u.y)) throw new Error(`stale grid place: unit ${u.id}`); } }
 
   move(u: Unit, dt: number) {
     const d = u.def, t = this.terrain;
@@ -1864,7 +1872,7 @@ export class Game {
         } else this.assignSite(u, b);
       }
     }
-    if (!u.path.length && !u.target && this.looks[u.type + u.team]?.turret) {
+    if (!u.path.length && !u.target && this.turreted(u)) {
       // idle tanks look around now and then
       if ((u.scan -= dt) <= 0) { u.scan = 2 + Math.random() * 4; u.scanTo = u.heading + (Math.random() - 0.5) * 2.2; }
       u.tHead += Math.max(-dt * 0.8, Math.min(dt * 0.8, angDiff(u.tHead, u.scanTo)));
@@ -1872,7 +1880,7 @@ export class Game {
     if (!u.path.length && !u.goal && u.face !== null && !u.target) { // arrived: turn to face the front
       const diff = angDiff(u.heading, u.face);
       u.heading += Math.max(-d.turn * dt, Math.min(d.turn * dt, diff));
-      if (this.looks[u.type + u.team]?.turret) u.scanTo = u.heading; else u.tHead = u.heading;
+      if (this.turreted(u)) u.scanTo = u.heading; else u.tHead = u.heading;
       if (Math.abs(diff) < 0.05) u.face = null;
     }
     if (!u.path.length) {
@@ -1924,12 +1932,21 @@ export class Game {
     if (!d.air && !(u.path.length === 1 && dist < 48)) { // (on the last few steps the arriving rules take over)
       const fx = dx / dist, fy = dy / dist, look = d.radius + (u.pace || d.speed) * 0.9 + 16;
       let best: Unit | null = null, bestAhead = 1e9, bestLat = 0;
-      this.near(u.x, u.y, look + 14, (o) => {
-        if (o === u || o.def.air || o.ride) return; // (riders sit on a vehicle: they're not in the way)
-        const rx = o.x - u.x, ry = o.y - u.y, ahead = rx * fx + ry * fy, lat = rx * -fy + ry * fx, room = d.radius + o.def.radius + this.gap(u, o);
-        if (ahead <= 0 || ahead > look || Math.abs(lat) > room || ahead >= bestAhead) return;
+      const S = CELL * 4, r = look + 14, x0 = Math.max(0, Math.floor((u.x - r) / S)), x1 = Math.min(GB - 1, Math.floor((u.x + r) / S)), y0 = Math.max(0, Math.floor((u.y - r) / S)), y1 = Math.min(GB - 1, Math.floor((u.y + r) / S));
+      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) { // (near written out, over the grid's flat copy: every unit, every step)
+        const list = this.grid[by * GB + bx], at = this.gridAt[by * GB + bx];
+        for (let j = 0; j < list.length; j++) {
+        const q = at + j;
+        if (this.gid[q] === u.id || this.gair[q]) continue;
+        const rx = this.gx[q] - u.x, ry = this.gy[q] - u.y, ahead = rx * fx + ry * fy;
+        if (ahead <= 0 || ahead > look || ahead >= bestAhead) continue;
+        const o = list[j];
+        if (o.ride) continue; // (riders sit on a vehicle: they're not in the way)
+        const lat = rx * -fy + ry * fx, room = d.radius + o.def.radius + this.gap(u, o);
+        if (Math.abs(lat) > room) continue;
         best = o; bestAhead = ahead; bestLat = lat;
-      });
+        }
+      }
       if (best) {
         const o: Unit = best, room = d.radius + o.def.radius + this.gap(u, o), sameSpot = !!o.goal && !!u.goal && Math.hypot(o.goal[0] - u.goal[0], o.goal[1] - u.goal[1]) < 30, same = o.moving && !sameSpot && Math.cos(angDiff(o.heading, want)) > 0.6 && (o.pace || o.def.speed) >= (u.pace || d.speed) * 0.85; // two heading for the same spot don't queue politely forever; and a faster unit passes a slower one instead of following it (a whole army on one route used to crawl at the pace of whoever was in front)
         const parked = o.team === u.team && !o.goal && !o.path.length && !o.moving && !o.target && o.type !== 'harvester' && !o.buildSite;
@@ -2043,15 +2060,37 @@ export class Game {
   // at its neighbours (this is what lets thousands of units run smoothly)
   grid: Unit[][] = Array.from({ length: GB * GB }, () => []);
   buildGrid() { // (only the buckets filled last time are emptied: most of the map's thousands are empty, and clearing them all was a fifth of a battle's time)
-    for (const i of this.gridUsed) this.grid[i].length = 0;
+    for (const i of this.gridUsed) { this.grid[i].length = 0; this.gridTeams[i] = 0; }
     this.gridUsed.length = 0;
-    for (const u of this.units) { const i = this.bucket(u.x, u.y), g = this.grid[i]; if (!g.length) this.gridUsed.push(i); g.push(u); }
+    this.gridR = 0;
+    for (const u of this.units) { const i = this.bucket(u.x, u.y), g = this.grid[i]; if (!g.length) this.gridUsed.push(i); g.push(u); this.gridTeams[i] |= 1 << u.team; if (u.def.radius > this.gridR) this.gridR = u.def.radius; }
+    this.teamsOk = true;
+    const n = this.units.length;
+    if (this.gx.length < n) { const m = Math.max(n, this.gx.length * 2); this.gx = new Float64Array(m); this.gy = new Float64Array(m); this.gid = new Float64Array(m); this.gair = new Uint8Array(m); }
+    let k = 0;
+    for (const i of this.gridUsed) {
+      this.gridAt[i] = k;
+      for (const u of this.grid[i]) {
+        if (u.id >= this.slot.length) { const m = new Int32Array(Math.max(u.id + 1, this.slot.length * 2)); m.set(this.slot); this.slot = m; }
+        this.gx[k] = u.x; this.gy[k] = u.y; this.gid[k] = u.id; this.gair[k] = u.def.air ? 1 : 0; this.slot[u.id] = k++;
+      }
+    }
     for (const i of this.bgridUsed) this.bgrid[i].length = 0; // buildings that can be shot, by bucket of their middle
     this.bgridUsed.length = 0;
     for (const b of this.blds) if (b.max > 0 && b.dying < 0) { const i = this.bucket((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL), g = this.bgrid[i]; if (!g.length) this.bgridUsed.push(i); g.push(b); }
     this.eyesStale = true;
   }
   gridUsed: number[] = []; bgridUsed: number[] = [];
+  // The grid's flat copy: where each unit in it stands, its id and whether it flies, bucket by bucket in the grid's order (gridAt: where
+  // each bucket starts; slot: where each id is). Most units in reach of a bucket are too far off to matter, and passing over them this
+  // way reads no unit at all. Kept up to date wherever a unit moves (see placed; the route-finder's check proves it in the simulator).
+  gx = new Float64Array(0); gy = new Float64Array(0); gid = new Float64Array(0); gair = new Uint8Array(0); gridAt = new Int32Array(GB * GB); slot = new Int32Array(0);
+  placed(u: Unit) { const k = u.id < this.slot.length ? this.slot[u.id] : -1; if (k >= 0 && this.gid[k] === u.id) { this.gx[k] = u.x; this.gy[k] = u.y; } } // (one made since the sort isn't in it)
+  // which sides have units in each bucket, a bit each, so a look for enemies (or friends) passes over buckets with none;
+  // until the next sort, once a unit changes sides (a claimed machine), every bucket might hold anyone
+  gridTeams = new Int32Array(GB * GB); teamsOk = false;
+  gridR = 0; // the biggest unit in the grid (separate passes over anyone further off than the widest berth it could need)
+  teamsWhere(f: (t: number) => boolean) { let m = 0; for (let t = 0; t < 6; t++) if (f(t)) m |= 1 << t; return m; }
   // each alliance's buildings, for seenBy (it looked through every building on the map, the towns' houses and every wall block too);
   // made again when first asked after anything is built, lost or changes hands, so it always matches the full list
   eyes = new Map<number, Bld[]>(); eyesStale = true;
@@ -2068,23 +2107,35 @@ export class Game {
     const S = CELL * 4, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S));
     for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) for (const u of this.grid[by * GB + bx]) if (f(u)) return;
   }
-  separate() {
-    for (const a of this.units) this.near(a.x, a.y, a.def.radius + 30, (b) => {
-      if (b.id <= a.id || !!a.def.air !== !!b.def.air || a.ride || b.ride) return; // (riders sit on their vehicle)
-      const tight = (a.squeeze ?? 0) > this.time || (b.squeeze ?? 0) > this.time, dx = b.x - a.x, dy = b.y - a.y, min = tight ? (a.def.radius + b.def.radius) * 0.4 : a.def.radius + b.def.radius + this.gap(a, b); // squeezing through a gap, they brush past
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= min * min || d2 < 0.01) return;
-      const d = Math.sqrt(d2), push = (min - d) * 0.4; // everyone keeps a little personal space
-      const wa = a.unloading ? 0 : b.unloading ? 1 : a.moving && !b.moving ? 0.3 : b.moving && !a.moving ? 0.7 : 0.5; // a salvager unloading holds its spot
-      this.nudge(a, (-dx / d) * push * wa * 2, (-dy / d) * push * wa * 2);
-      this.nudge(b, (dx / d) * push * (1 - wa) * 2, (dy / d) * push * (1 - wa) * 2);
-    });
+  separate() { // (near written out, over the grid's flat copy: it's every pair of neighbours, every step)
+    const S = CELL * 4, grid = this.grid, X = this.gx, Y = this.gy, ID = this.gid, AIR = this.gair;
+    for (const a of this.units) {
+      if (a.ride) continue; // (riders sit on their vehicle)
+      const r = a.def.radius + 30, air = a.def.air ? 1 : 0, lim = a.def.radius + this.gridR + 4, far = lim * lim, x0 = Math.max(0, Math.floor((a.x - r) / S)), x1 = Math.min(GB - 1, Math.floor((a.x + r) / S)), y0 = Math.max(0, Math.floor((a.y - r) / S)), y1 = Math.min(GB - 1, Math.floor((a.y + r) / S));
+      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) {
+        const list = grid[by * GB + bx], at = this.gridAt[by * GB + bx];
+        for (let j = 0; j < list.length; j++) {
+          const q = at + j;
+          if (ID[q] <= a.id || AIR[q] !== air) continue; // (each pair once, and only two on the same level)
+          const dx = X[q] - a.x, dy = Y[q] - a.y, d2 = dx * dx + dy * dy;
+          if (d2 >= far) continue; // further off than the widest berth it could need
+          const b = list[j];
+          if (b.ride) continue;
+          const tight = (a.squeeze ?? 0) > this.time || (b.squeeze ?? 0) > this.time, min = tight ? (a.def.radius + b.def.radius) * 0.4 : a.def.radius + b.def.radius + this.gap(a, b); // squeezing through a gap, they brush past
+          if (d2 >= min * min || d2 < 0.01) continue;
+          const d = Math.sqrt(d2), push = (min - d) * 0.4; // everyone keeps a little personal space
+          const wa = a.unloading ? 0 : b.unloading ? 1 : a.moving && !b.moving ? 0.3 : b.moving && !a.moving ? 0.7 : 0.5; // a salvager unloading holds its spot
+          this.nudge(a, (-dx / d) * push * wa * 2, (-dy / d) * push * wa * 2);
+          this.nudge(b, (dx / d) * push * (1 - wa) * 2, (dy / d) * push * (1 - wa) * 2);
+        }
+      }
+    }
   }
   gap(a: Unit, b: Unit) { return a.def.vehicle && b.def.vehicle ? 4 : a.def.vehicle || b.def.vehicle ? 3 : 1.5; } // the room people leave: more between vehicles
   nudge(u: Unit, dx: number, dy: number) {
-    if (u.def.air) { u.x += dx; u.y += dy; return; }
+    if (u.def.air) { u.x += dx; u.y += dy; this.placed(u); return; }
     const t = this.terrain, ax = t.cellOf(u.x), ay = t.cellOf(u.y), bx = t.cellOf(u.x + dx), by = t.cellOf(u.y + dy);
-    if ((ax === bx && ay === by) || t.step(ax, ay, bx, by, u.def.crush)) { u.x += dx; u.y += dy; }
+    if ((ax === bx && ay === by) || t.step(ax, ay, bx, by, u.def.crush)) { u.x += dx; u.y += dy; this.placed(u); }
   }
 
   // ------------------------------------------------------------------ drawing
@@ -2523,6 +2574,8 @@ export class Game {
   role(key: string, team: number) { return (this.nations(team) && NATION_ROLE[key]) || (this.swarm(team) && SWARM_ROLE[key]) || ROLE[key] || ''; } // what a piece is for: a side's own strengths are its own
   vs(key: string, team: number) { return (this.swarm(team) && SWARM_VS[key]) || VS[key]; }
   builds(team: number) { return this.swarm(team) ? SBUILDS : BUILDS; } // the build menu, in its order
+  // whether a unit's model has a turret (it swings that to aim, not the hull): asked of its look once, then kept (every unit asks every step)
+  turreted(u: Unit) { return (u.turret ??= !!this.looks[u.type + u.team]?.turret); }
   hostile(a: number, b: number) { return a !== b && a !== 2 && b !== 2 && this.ally[a] !== this.ally[b]; }
   // distance from a point to a unit's edge or a building's footprint
   reach(x: number, y: number, t: Unit | Bld) {
@@ -2541,9 +2594,16 @@ export class Game {
   nearestEnemy(team: number, x: number, y: number, range: number, min = 0, w?: Weapon): Unit | Bld | null {
     let best: Unit | Bld | null = null, bd = range;
     const far = range > 150; // long guns: only what that side can actually see, or has on radar (the computer plays by your rules)
-    this.near(x, y, range + 12, (u) => { if (!this.hostile(team, u.team)) return; const d = this.reach(x, y, u); if (!(d < bd && d >= min)) return; if (!this.hid(u, team) && (!w || this.canHit(w, u)) && ((far && this.onRadar(team, u.x, u.y)) || (this.friendly(team) ? this.sees(u.x, u.y) : !far || this.seenBy(team, u.x, u.y)))) { bd = d; best = u; } }); // (nearer than the best so far before the costly can-they-see-it: the same answer, as none of it changes anything)
+    const foes = this.teamsOk ? this.teamsWhere((t) => this.hostile(team, t)) : -1, S = CELL * 4, ru = range + 12, ux0 = Math.max(0, Math.floor((x - ru) / S)), ux1 = Math.min(GB - 1, Math.floor((x + ru) / S)), uy0 = Math.max(0, Math.floor((y - ru) / S)), uy1 = Math.min(GB - 1, Math.floor((y + ru) / S));
+    for (let gy = uy0; gy <= uy1; gy++) for (let gx = ux0; gx <= ux1; gx++) if (this.gridTeams[gy * GB + gx] & foes) for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx]; j < list.length; j++) { // (near written out, over the grid's flat copy: every gun looks round every few frames)
+      if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) - this.gridR >= bd) continue; // (no nearer than the best so far, however big it is: not even read)
+      const u = list[j];
+      if (!this.hostile(team, u.team)) continue;
+      const d = this.reach(x, y, u); if (!(d < bd && d >= min)) continue;
+      if (!this.hid(u, team) && (!w || this.canHit(w, u)) && ((far && this.onRadar(team, u.x, u.y)) || (this.friendly(team) ? this.sees(u.x, u.y) : !far || this.seenBy(team, u.x, u.y)))) { bd = d; best = u; } // (nearer than the best so far before the costly can-they-see-it: the same answer, as none of it changes anything)
+    }
     if (best || w?.airOnly) return best; // soldiers and vehicles first, buildings after (flak never shoots buildings)
-    const S = CELL * 4, r = range + 3 * CELL, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S));
+    const r = range + 3 * CELL, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S));
     for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) for (const b of this.bgrid[gy * GB + gx]) if (b.dying < 0 && b.type !== 'dam' && this.hostile(team, b.team)) { const d = this.reach(x, y, b); if (d < bd) { bd = d; best = b; } } // (a dam is only ever blown on purpose)
     return best;
   }
@@ -2589,9 +2649,13 @@ export class Game {
 
   // whether a side has eyes on a spot (yours uses the fog; the computer's is worked out the same way)
   seenBy(team: number, x: number, y: number) {
-    let seen = false;
-    this.near(x, y, 16 * CELL, (o) => (seen = o.team !== 2 && this.ally[o.team] === this.ally[team] && Math.hypot(o.x - x, o.y - y) < this.sightOf(o.type) * CELL));
-    if (seen) return true;
+    const S = CELL * 4, r = 16 * CELL, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S)), a = this.ally[team];
+    const ours = this.teamsOk ? this.teamsWhere((t) => t !== 2 && this.ally[t] === a) : -1;
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) if (this.gridTeams[gy * GB + gx] & ours) for (let j = 0, list = this.grid[gy * GB + gx], at = this.gridAt[gy * GB + gx]; j < list.length; j++) { // (near written out, over the grid's flat copy)
+      if (Math.hypot(this.gx[at + j] - x, this.gy[at + j] - y) >= 24 * CELL) continue; // (further than anyone sees: not even read)
+      const o = list[j];
+      if (o.team !== 2 && this.ally[o.team] === a && Math.hypot(o.x - x, o.y - y) < this.sightOf(o.type) * CELL) return true;
+    }
     for (const b of this.eyesNow().get(this.ally[team]) ?? []) { const dx = (b.cx + b.w / 2) * CELL - x, dy = (b.cy + b.h / 2) * CELL - y; if (dx > 25 * CELL || dx < -25 * CELL || dy > 25 * CELL || dy < -25 * CELL) continue; if (b.team !== 2 && this.ally[b.team] === this.ally[team] && b.dying < 0 && Math.hypot(dx, dy) < this.bldSight(b) * CELL) return true; } // nothing sees further than 24 squares
     return false;
   }
@@ -2672,13 +2736,13 @@ export class Game {
   fight(u: Unit, dt: number) {
     if (u.ride || u.stun > this.time) return; // no shooting from the back of a moving vehicle, or while an EMP holds it
     if (u.def.weapon2) this.fight2(u, dt);
-    if (u.rank && u.hp < u.def.hp) u.hp = Math.min(u.def.hp, u.hp + Math.min(u.def.hp * 0.004, 2) * u.rank * dt); // veterans patch themselves up
+    if (u.hp < u.def.hp && u.rank) u.hp = Math.min(u.def.hp, u.hp + Math.min(u.def.hp * 0.004, 2) * u.rank * dt); // veterans patch themselves up
     if (u.fallBack) { if (!u.goal && !u.path.length) u.fallBack = false; else { u.target = null; return; } } // running home: no stopping to fight
     if (u.scouting) { u.target = null; return; } // out scouting: it looks, it doesn't fight
     const w0 = u.def.weapon ? WEAPONS[u.def.weapon] : null;
     if (!w0) return;
     const w = !u.def.air && this.high(u.x, u.y) ? HIGH[u.def.weapon!] : w0; // on a plateau it sees and shoots further
-    const turret = !!this.looks[u.type + u.team]?.turret, moving = !!u.goal && !u.amove && !u.forced; // moving: on a plain move order
+    const turret = this.turreted(u), moving = !!u.goal && !u.amove && !u.forced; // moving: on a plain move order
     u.reload -= dt;
     if (u.target && !this.alive(u.target)) { // what it was sent at is gone
       u.target = null; u.forced = false;
@@ -2743,6 +2807,7 @@ export class Game {
   // SWARM: drones fall with their carrier (a drone truck or the Hive), keep within its tether of it, and fly home and
   // settle into it when there's nothing left to fight; it makes a new one every so often for each lost (NESTS)
   updateDrones(dt: number) {
+    if (!this.factions.includes('swarm')) return; // (only the Swarm has drones)
     const out = new Map<Unit, number>();
     for (const d of this.units) {
       const m = d.mother; if (!m) continue;
@@ -3018,7 +3083,7 @@ export class Game {
       this.near(d.x, d.y, 30, (o) => { if (o.team !== 2 && !o.def.air && Math.hypot(o.x - d.x, o.y - d.y) < 26) { by = o; return true; } });
       if (!by) continue;
       const who = (by as Unit).team;
-      d.team = who; d.hp = d.def.hp * 0.6;
+      d.team = who; d.hp = d.def.hp * 0.6; d.turret = null; this.teamsOk = false;
       if (who === 0) { this.bark = { who: d.def.name, line: 'Abandoned machine claimed. Back in the fight.', t: 3 }; }
     }
     // crates: first come, first paid
@@ -3148,15 +3213,18 @@ export class Game {
   sees(x: number, y: number) { const t = this.terrain, cx = t.cellOf(x), cy = t.cellOf(y); return t.inside(cx, cy) && this.vis[t.idx(cx, cy)] === 2; }
   bldSight(b: Bld) { return b.rise < 1 ? Math.min(2, this.sightOf(b.type)) : this.sightOf(b.type, b.garrison); } // a site under construction sees only its own ground: a radar sees nothing until it stands
   sightOf(type: string, garrison = 0) { const s = type === 'bunker' ? (garrison ? 6 : 0) : SIGHT[type] ?? 5; return Math.min(24, Math.round(s * SIGHT_SCALE)); } // a little wider than the table, for everyone; nothing sees past 24
+  fogAt = new Uint32Array(N * N); fogWide = new Uint8Array(N * N); fogMark = 0;
   updateFog() {
     const v = this.vis, t = this.terrain, lit = this.lit, inside = insideMask();
     if (this.litOf === v) for (const i of lit) v[i] = 1; // what was in sight is now only seen before (just the squares lit last time: going over the whole map four times a second was a tenth of a match)
     else for (let i = 0; i < v.length; i++) if (v[i] === 2) v[i] = 1;
     lit.length = 0; this.litOf = v;
     let explored = false; // new ground uncovered? only then do the fog pictures need redrawing
-    const done = new Set<number>(); // (a crowd standing on one square with the same sight lights the same circle: once is enough)
+    // a crowd standing on one square lights the same circles: each square's widest so far this time (with this look's number) is enough
+    const mark = ++this.fogMark, at = this.fogAt, wide = this.fogWide;
     const reveal = (x: number, y: number, r: number) => {
       const cx = t.cellOf(x), cy = t.cellOf(y);
+      if (cx >= 0 && cy >= 0 && cx < N && cy < N) { const c = cy * N + cx; if (at[c] === mark && wide[c] >= r) return; at[c] = mark; wide[c] = r; }
       const disc = (DISCS[r] ??= discOf(r));
       for (let k = 0; k < disc.length; k += 2) {
         const x = cx + disc[k], y = cy + disc[k + 1];
@@ -3269,7 +3337,8 @@ export class Game {
     const feet = us.filter((u) => !u.def.vehicle && !u.def.air && u.def.weapon && !u.enter), cars = us.filter((u) => this.seats(u) && !u.def.air);
     if (!feet.length || !cars.length) return null;
     const free = new Map(cars.map((c) => [c, this.seats(c) - c.riders.length])), riders: Unit[] = [];
-    const pairs: [number, Unit, Unit][] = []; for (const u of feet) for (const c of cars) { const d = Math.hypot(c.x - u.x, c.y - u.y); if (d < 10 * CELL) pairs.push([d, u, c]); }
+    const pairs: [number, Unit, Unit][] = [], filed = new Filed(cars, 10 * CELL); // (each soldier's cars within reach, in the list's order, found through the squares round it)
+    for (const u of feet) for (const j of filed.near(u.x, u.y, (j) => Math.hypot(cars[j].x - u.x, cars[j].y - u.y) < 10 * CELL)) pairs.push([Math.hypot(cars[j].x - u.x, cars[j].y - u.y), u, cars[j]]);
     pairs.sort((a, b) => a[0] - b[0]); // nearest seats fill first
     for (const [, u, c] of pairs) if (!u.ride && free.get(c)! > 0) { u.ride = c; u.seat = c.riders.length; c.riders.push(u); free.set(c, free.get(c)! - 1); u.spot = null; u.goal = null; u.path = []; u.queue = []; u.target = null; u.forced = false; riders.push(u); }
     return riders.length ? { riders, walking: feet.length - riders.length } : null;
@@ -3283,7 +3352,7 @@ export class Game {
     u.ride = null; c.riders = c.riders.filter((o) => o !== u);
     if (u.team === 0) audio.fx(audio.own('door', this.nations(0)), c.x, c.y);
     const a = c.heading + Math.PI / 2 + (u.seat % 2 ? Math.PI : 0) + (u.seat >> 1) * 0.5, t = this.terrain;
-    for (const r of [16, 10, 0]) { const x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r; if (t.open(t.cellOf(x), t.cellOf(y), false)) { u.x = x; u.y = y; break; } }
+    for (const r of [16, 10, 0]) { const x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r; if (t.open(t.cellOf(x), t.cellOf(y), false)) { u.x = x; u.y = y; this.placed(u); break; } }
     u.goal = null; u.path = []; u.stuck = 0; u.pace = 0;
     if (c.goal && !c.gone) { const g: [number, number] = [c.goal[0] + (u.x - c.x), c.goal[1] + (u.y - c.y)]; u.goal = g; u.amove = true; u.path = this.route(u, g[0], g[1]); } // off early (a fight on the way): on foot the rest of the way
     else if (u.spot && !hurt && Math.hypot(u.spot[0] - c.x, u.spot[1] - c.y) < 12 * CELL) { u.goal = u.spot; u.face = c.face ?? c.heading; u.path = this.route(u, u.spot[0], u.spot[1]); } // there: into its own place in the soldiers' row
@@ -4206,15 +4275,16 @@ export class Game {
   }
   // Builders at a site spend credits and raise the building; up to three can work together.
   updateConstruction(dt: number) {
+    const crews = this.units.filter((u) => u.buildSite); // (only these can be at a site: nothing below sends anyone to one, so the few are looked through, not every unit for every site)
     for (const b of this.blds) {
       if (b.dying >= 0 || b.max <= 0) continue;
       if (b.camp) { this.campStep(b, dt); continue; } // (WILD WEST: a camp packing or setting up does it itself)
       const d = DEF[b.type];
       if (!d) { b.rise = 1; continue; }
       if (b.rise >= 1 && b.hp >= b.max) continue;
-      const crew = this.units.filter((u) => u.buildSite === b && this.reach(u.x, u.y, b) < (b.type === 'bridge' ? 80 : 36)).length;
+      const crew = crews.filter((u) => u.buildSite === b && this.reach(u.x, u.y, b) < (b.type === 'bridge' ? 80 : 36)).length;
       if (!crew) { // a site waits its turn in the queue, but one nobody has started in five minutes is forgotten or out of reach: it's cleared away (it cost nothing yet)
-        if (this.units.some((u) => u.buildSite && u.buildSite.job === b.job)) { b.idle = 0; continue; } // (its wall line is being laid: it's just next)
+        if (crews.some((u) => u.buildSite && u.buildSite.job === b.job)) { b.idle = 0; continue; } // (its wall line is being laid: it's just next)
         if (b.rise === 0 && (b.idle = (b.idle ?? 0) + dt) > 300) {
           if (b.team === 0) { this.bark = { who: 'Builder', line: `${b.type === 'wall' ? 'Sandbags' : b.name} site cleared: nobody got to it in five minutes.`, t: 3.5 }; this.alertAt = [(b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL]; }
           this.cancelSite(b);
@@ -5956,15 +6026,25 @@ export class Game {
   }
 
   // The wildcard: vehicles rolling near hidden oil set off a gusher.
+  wellsOf: object | null = null; wellNear: Uint8Array | null = null;
   prospect(dt: number) {
     const t = this.terrain;
-    let rolling: Unit[] | null = null; // (the vehicles, in order, once a frame: not every unit for every hidden well)
+    // each hidden well's finder: the first vehicle (in order) within 34 pixels. One pass over the vehicles, each glancing at a
+    // table of the squares round a hidden well (not every vehicle for every well); the table is made again once one's found
+    if (this.wellsOf !== t.oil) { this.wellsOf = t.oil; this.wellNear = null; }
+    if (!this.wellNear) { const m = (this.wellNear = new Uint8Array(N * N)); for (const o of t.oil) if (!o.found) for (let y = o.cy - 2; y <= o.cy + 2; y++) for (let x = o.cx - 2; x <= o.cx + 2; x++) if (x >= 0 && y >= 0 && x < N && y < N) m[y * N + x] = 1; }
+    const finders = new Map<object, Unit>();
+    for (const u of this.units) {
+      if (u.team === 2 || !u.def.vehicle) continue;
+      const cx = t.cellOf(u.x), cy = t.cellOf(u.y); if (cx >= 0 && cy >= 0 && cx < N && cy < N && !this.wellNear[cy * N + cx]) continue; // (an aircraft off the edge of the grid is simply checked)
+      for (const o of t.oil) if (!o.found && !finders.has(o) && Math.hypot(u.x - (o.cx + 0.5) * CELL, u.y - (o.cy + 0.5) * CELL) < 34) finders.set(o, u);
+    }
     for (const o of t.oil) {
       if (o.found) continue;
       const ox = (o.cx + 0.5) * CELL, oy = (o.cy + 0.5) * CELL;
-      rolling ??= this.units.filter((u) => u.team !== 2 && u.def.vehicle);
-      const finder = rolling.find((u) => Math.hypot(u.x - ox, u.y - oy) < 34);
+      const finder = finders.get(o);
       if (!finder) continue;
+      this.wellNear = null;
       o.found = true;
       t.occupied[t.idx(o.cx, o.cy)] = 1; t.changedAt(t.idx(o.cx, o.cy)); // nothing else may be built on a well
       t.oilPool(o.cx, o.cy, o.big);
@@ -6266,6 +6346,7 @@ export class Game {
   }
 
   // Salvagers work on their own: find scrap, fill up, haul it to the nearest scrapyard, unload.
+  claimed = new Uint32Array(N * N); claimMark = 0;
   salvage(u: Unit, dt: number) {
     const t = this.terrain;
     // close enough to the scrap it was heading for: start digging (two salvagers nudging each
@@ -6307,15 +6388,16 @@ export class Game {
     // nearest scrap no other salvager is heading for, searching outward ring by ring (once a second at most)
     if ((u.scan -= dt) > 0) return;
     u.scan = 1;
-    const cx0 = t.cellOf(u.x), cy0 = t.cellOf(u.y), claimed = new Set<number>(), skip = Math.min(u.avoid, 6) * 3; // after giving up, look a little further afield
+    const cx0 = t.cellOf(u.x), cy0 = t.cellOf(u.y), skip = Math.min(u.avoid, 6) * 3; // after giving up, look a little further afield
     if (u.avoid && Math.random() < 0.02) u.avoid--;
-    for (const o of this.units) if (o !== u && !o.def.air && !o.ride) { claimed.add(t.idx(t.cellOf(o.x), t.cellOf(o.y))); if (o.type === 'harvester' && o.goal) claimed.add(t.idx(t.cellOf(o.goal[0]), t.cellOf(o.goal[1]))); } // scrap another salvager is heading for, or anyone is standing on (a soldier standing on the nearest patch used to stop a salvager beside it for good)
+    const claimed = this.claimed, mark = ++this.claimMark; // (squares marked with this look's number: a table, not a set of thousands)
+    for (const o of this.units) if (o !== u && !o.def.air && !o.ride) { claimed[t.idx(t.cellOf(o.x), t.cellOf(o.y))] = mark; if (o.type === 'harvester' && o.goal) claimed[t.idx(t.cellOf(o.goal[0]), t.cellOf(o.goal[1]))] = mark; } // scrap another salvager is heading for, or anyone is standing on (a soldier standing on the nearest patch used to stop a salvager beside it for good)
     for (let r = 1; r < N; r++) {
       let best = -1, bd = 1e9;
       for (let y = cy0 - r; y <= cy0 + r; y++) for (let x = cx0 - r; x <= cx0 + r; x += y === cy0 - r || y === cy0 + r ? 1 : 2 * r) { // just the ring's edge
         if (!t.inside(x, y)) continue;
         const i = t.idx(x, y);
-        if (t.scrap[i] > 0 && !t.occupied[i] && !claimed.has(i) && !(u.team !== 2 && this.danger[u.team]?.[i])) { const dd = Math.hypot(x - cx0, y - cy0); if (dd < bd) { bd = dd; best = i; } }
+        if (t.scrap[i] > 0 && !t.occupied[i] && claimed[i] !== mark && !(u.team !== 2 && this.danger[u.team]?.[i])) { const dd = Math.hypot(x - cx0, y - cy0); if (dd < bd) { bd = dd; best = i; } }
       }
       if (best >= 0 && r > skip) {
         if (this.pathBudget <= 0 || pathStats.work > PATH_WORK) { u.scan = 0.1; return; } // this frame's route planning is spent: next frame
@@ -6371,6 +6453,18 @@ function makeClouds() {
 }
 
 
+// A list's units filed by square of side L (by their places in the list), to find those within L of a point without checking every one:
+// near gives the places that pass a test among the nine squares round it, in list order (as going down the whole list would)
+class Filed {
+  cells = new Map<number, number[]>();
+  constructor(us: Unit[], private L: number) { us.forEach((u, i) => { const k = this.key(Math.floor(u.x / L), Math.floor(u.y / L)), l = this.cells.get(k); if (l) l.push(i); else this.cells.set(k, [i]); }); }
+  key(cx: number, cy: number) { return (cx + 4096) * 8192 + cy + 4096; }
+  near(x: number, y: number, ok: (i: number) => boolean) {
+    const cx = Math.floor(x / this.L), cy = Math.floor(y / this.L), out: number[] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const i of this.cells.get(this.key(cx + dx, cy + dy)) ?? []) if (ok(i)) out.push(i);
+    return out.sort((a, b) => a - b);
+  }
+}
 function angDiff(a: number, b: number) {
   let d = (b - a) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
