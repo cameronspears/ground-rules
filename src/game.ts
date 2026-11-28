@@ -399,7 +399,7 @@ class Unit {
   strike: Unit | Bld | null = null; // marching on this target, to hit it once there
   spot: [number, number] | null = null; // riding: its own place at the end of the march (once off, it walks there, into the soldiers' row)
   ride: Unit | null = null; seat = 0; riders: Unit[] = []; wave: { members: Unit[]; first: number } | null = null; mopUp: [number, number] | null = null; gather: { members: Unit[]; first: number; go: [number, number]; released: boolean } | null = null; // infantry riding on a vehicle for a long march (and the vehicle's passengers)
-  buildSite: Bld | null = null; hold = false; rest = 0; // builders: the construction site they're working on; hold: sent somewhere by you, so it rests there a while (until rest) before taking the next job // waypoints still to visit; group pace (0 = own speed)
+  buildSite: Bld | null = null; hold = false; rest = 0; moved = false; // builders: the construction site they're working on; hold: sent somewhere by you, so it rests there a while (until rest) before taking the next job // waypoints still to visit; group pace (0 = own speed)
   flashAt = -99; stepN = 0; dodgeT = 0; // when a blast last hit it (it flashes white); the Colossus's footstep count; (WILD WEST) until when it's stepping out of a twister's way
   px = NaN; py = NaN; qx = NaN; qy = NaN; // where it stood when the last two steps finished (drawn sliding from one to the other: see render)
   lx = NaN; ly = NaN; fwd = 0; lurch = 0; lurchV = 0; // vehicles (looks only): where it was last frame, its speed ahead, and the hull rocking on its springs (pixels along its heading)
@@ -1384,6 +1384,7 @@ export class Game {
     }
     for (const u of sel) { u.enter = null; u.face = null; }
     const crew = sel.filter((u) => u.type === 'builder');
+    for (const u of crew) u.moved = true; // sent somewhere by you: once free, it works for the Field Command nearest there (see builderHelp)
     if (site && (kind === 'build' || kind === 'repair')) { for (const u of crew) this.assignSite(u, site); this.say(crew[0], 'move'); return; }
     if (kind === 'rebuild') { const f = this.fallenAt(wx, gy); if (f) { this.rebuildBridge(f, 0, crew); this.bark = { who: 'Builder', line: `Rebuilding the bridge: $${DEF.bridge.cost} as we go.`, t: 3 }; } return; }
     for (const u of crew) { u.buildSite = null; u.hold = true; u.rest = 0; } // sent somewhere on purpose: it rests there a while before going back to the queue
@@ -4408,6 +4409,20 @@ export class Game {
     for (const o of this.blds) if (o.team === u.team && o.type === 'fieldCommand' && o.rise >= 1 && o.dying < 0) { const d = Math.hypot(o.cx - u.x / CELL, o.cy - u.y / CELL); if (d < bd) { bd = d; best = o; } }
     return (u.base = best);
   }
+  // the Field Command nearest a spot, within r squares
+  hubNear(team: number, x: number, y: number, r: number): Bld | null {
+    let best: Bld | null = null, bd = r;
+    for (const o of this.blds) if (o.team === team && o.type === 'fieldCommand' && o.rise >= 1 && o.dying < 0) { const d = Math.hypot(o.cx + o.w / 2 - x / CELL, o.cy + o.h / 2 - y / CELL); if (d < bd) { bd = d; best = o; } }
+    return best;
+  }
+  // A builder ordered with no Field Command picked comes out where it's needed: at the one with the most sites waiting
+  // round it for each builder it has (it used to be any of them, often across the map from the work)
+  neediest(team: number, fs: Bld[]): Bld | null {
+    const q = this.queueOf(team).flat(), crew = this.builders(team);
+    let best: Bld | null = null, bn = 0;
+    for (const f of fs) { const n = q.filter((b) => this.nearHome(b, f)).length - crew.filter((u) => this.homeOf(u) === f).length; if (n > bn) { bn = n; best = f; } }
+    return best;
+  }
   nearHome(b: Bld, h: Bld | null) { return !!h && Math.hypot(b.cx + b.w / 2 - (h.cx + h.w / 2), b.cy + b.h / 2 - (h.cy + h.h / 2)) <= HOME_R; }
   nextJob(u: Unit, q: Bld[][], ai: boolean, near = Infinity) {
     // loyal to its base: it takes jobs round its own Field Command; one out past every base goes to the builders whose base is
@@ -4446,6 +4461,7 @@ export class Game {
       if (ai) q.sort((a, b) => (a[0].type === 'wall' ? 1 : 0) - (b[0].type === 'wall' ? 1 : 0)); // the computer lays its sandbags last: buildings (a new Field Command above all) come first (since walls became sites, its builders spent the game on sandbags and it stopped spreading)
       for (const u of this.builders(team)) {
         if (u.buildSite || u.goal || u.path.length) continue;
+        if (u.moved) { u.moved = false; const h = this.hubNear(team, u.x, u.y, HOME_R); if (h) u.base = h; } // you moved it here: its work is here now, not back where it was trained
         if (u.hold) { u.hold = false; u.rest = this.time + 15; }
         const resting = this.time < u.rest, next = this.nextJob(u, q, ai, resting ? 5 : Infinity);
         if (next) { this.assignSite(u, next); continue; }
@@ -5955,7 +5971,7 @@ export class Game {
       const speed = this.powerEff(team) * (team === 0 ? this.R.build ?? 1 : 1);
       for (const job of this.prods[team].tick(dt, speed, (k) => this.blds.reduce((n, b) => n + (b.team === team && b.type === k && b.rise >= 1 && b.dying < 0 ? this.link(b) : 0), 0))) { // a cut-off factory works at half speed
         const d = job.def, at = job.at as Bld | undefined, fs = this.blds.filter((b) => b.team === team && b.type === d.from && b.rise >= 1 && b.dying < 0);
-        const f = at && fs.includes(at) ? at : fs[(Math.random() * fs.length) | 0]; // out of the factory it was ordered from (a selected one), else any of yours
+        const f = at && fs.includes(at) ? at : (d.key === 'builder' && this.neediest(team, fs)) || fs[(Math.random() * fs.length) | 0]; // out of the factory it was ordered from (a selected one), else any of yours (a builder: where work waits for one)
         if (!f) continue;
         this.turnOut(d, team, f);
       }
