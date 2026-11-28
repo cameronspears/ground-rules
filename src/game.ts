@@ -2172,6 +2172,18 @@ export class Game {
     if (!this.treeAt) { const t = this.terrain, a = (this.treeAt = new Float64Array(t.trees.length * 2)); t.trees.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); a[i * 2] = sx; a[i * 2 + 1] = sy - t.lift(x, y); }); }
     return this.treeAt;
   }
+  // the map's trees sorted by depth (where each stands on screen, y), each with its row; ties in row order, then the row's own:
+  // the order sorting them with everything else, a frame at a time, gave. Made again when a row changes (trees felled for good)
+  private treeSort: { rows: Tree[][]; lens: number[]; list: { tr: Tree; y: number; r: number; j: number }[] } | null = null;
+  sortedTrees() {
+    const rows = this.trees, c = this.treeSort;
+    if (c && c.rows.length === rows.length && c.rows.every((row, r) => row === rows[r] && row.length === c.lens[r])) return c.list;
+    const TP = this.treeSpots(), list: { tr: Tree; y: number; r: number; j: number }[] = [];
+    rows.forEach((row, r) => row.forEach((tr, j) => list.push({ tr, y: TP[tr.i * 2 + 1], r, j })));
+    list.sort((a, b) => a.y - b.y); // (a stable sort: equals stay in row order)
+    this.treeSort = { rows: [...rows], lens: rows.map((row) => row.length), list };
+    return list;
+  }
   dropTrees(ids: number[]) { const gone = new Set(ids); for (let r = 0; r < N; r++) if (this.trees[r].some((tr) => gone.has(tr.i))) this.trees[r] = this.trees[r].filter((tr) => !gone.has(tr.i)); this.treeCells = null; } // (trees a flood took, on the page: see split.ts)
   fallingRows = new Set<number>(); // rows with a tree on its way down (only those are looked at each tick, not the whole wood)
   treeFalls(tr: { y: number; fall: number }) { tr.fall = 0; this.fallingRows.add(Math.floor(tr.y / CELL)); }
@@ -2339,7 +2351,7 @@ export class Game {
     // What's drawn, nearest last. Most things (trees, people and animals, units) are plain records, drawn by the code after the
     // sort: with tens of thousands, making two little functions for each, every frame, was a large part of the drawing. The rest
     // bring their own draw and shadow. (sp at sx, sy: what casts a shadow under a flare.)
-    type Item = { y: number; draw?: () => void; shadow?: () => void; sp?: Sprite; sx?: number; sy?: number; u?: Unit; body?: Sprite; look?: Look; gy?: number };
+    type Item = { y: number; draw?: () => void; shadow?: () => void; sp?: Sprite; sx?: number; sy?: number; u?: Unit; body?: Sprite; look?: Look; gy?: number; r?: number; j?: number }; // (r, j: a tree's row, and its place in it)
     const items: Item[] = [];
     // everything standing and its shadow goes to the graphics card in one batch (see sprites.ts): W paints like ctx
     const W = S;
@@ -2354,13 +2366,22 @@ export class Game {
     // the view covers a turned rectangle of ground: walk the ground rows it touches
     let gy0 = 1e9, gy1 = -1e9;
     for (const [cx, cy] of [[vx - 40, vy - 40], [vx + this.FW + 40, vy - 40], [vx - 40, vy + this.FH + 60], [vx + this.FW + 40, vy + this.FH + 60]]) { const g = toGround(cx, cy)[1]; gy0 = Math.min(gy0, g); gy1 = Math.max(gy1, g); }
-    const r0 = Math.max(0, Math.floor(gy0 / CELL)), r1 = Math.min(N - 1, Math.floor(gy1 / CELL)), TP = this.treeSpots();
-    for (let r = r0; r <= r1; r++) for (const tr of this.trees[r]) {
-      const x = TP[tr.i * 2] - vx, y = TP[tr.i * 2 + 1] - vy;
+    // the trees in view, from the map's trees sorted once by depth (thousands at the furthest zoom: they're merged with the rest as
+    // they're drawn, not sorted with it every frame); in the very order sorting them with the rest gave, ties and all
+    const r0 = Math.max(0, Math.floor(gy0 / CELL)), r1 = Math.min(N - 1, Math.floor(gy1 / CELL)), TP = this.treeSpots(), TL = this.sortedTrees(), trees: Item[] = [];
+    let lo = 0, hi = TL.length; while (lo < hi) { const m = (lo + hi) >> 1; if (TL[m].y < vy - 60) lo = m + 1; else hi = m; }
+    for (let k = lo; k < TL.length && TL[k].y <= vy + this.FH + 40; k++) {
+      const e = TL[k], tr = e.tr; if (e.r < r0 || e.r > r1) continue;
+      const x = TP[tr.i * 2] - vx, y = e.y - vy;
       if (x < -30 || x > this.FW + 30 || y < -60 || y > this.FH + 40) continue;
       const look = this.treeLooks[tr.v];
       const s = tr.fall < 0 ? look.stand : look.fall[tr.dir][Math.min(2, Math.floor(tr.fall / 0.17))];
-      items.push({ y: y + vy, sp: s, sx: x, sy: y }); // (a plain picture: see Item)
+      trees.push({ y: y + vy, sp: s, sx: x, sy: y, r: e.r, j: e.j }); // (a plain picture: see Item; its depth worked out as it always was)
+    }
+    for (let a = 0; a < trees.length; ) { // depths that came out equal that way: in row order, as sorting them with the rest kept them
+      let b = a + 1; while (b < trees.length && trees[b].y === trees[a].y) b++;
+      if (b - a > 1) { const run = trees.slice(a, b).sort((p, q) => p.r! - q.r! || p.j! - q.j!); for (let k = a; k < b; k++) trees[k] = run[k - a]; }
+      a = b;
     }
     for (const m of this.mountains) { const x = m.x - vx, y = m.y - vy; if (x > this.FW || y > this.FH || x + m.img.width < 0 || y + m.img.height < 0) continue; items.push({ y: m.sortY, shadow: () => {}, draw: () => { W.lit(m.imgs, li0, li1, lt, x, y); } }); } // (a mountain's three lights blend like a building's)
     for (const b of this.blds) {
@@ -2523,11 +2544,18 @@ export class Game {
         if (flash) W.whiteOf(ts.img, Math.round(tx - ts.ax), Math.round(ty - ts.ay));
       }
     };
-    if (day.alpha > 0) for (const it of order) { // (all shadows go on one layer, laid down once: overlapping shadows never stack up darker)
+    const merged = (f: (it: Item) => void) => { // the trees and the rest together, nearest last (a tree first of equals: they were listed first)
+      let a = 0, b = 0;
+      while (a < trees.length || b < order.length) {
+        const oy = b < order.length ? (order[b].y === order[b].y ? order[b].y : Infinity) : Infinity;
+        if (a < trees.length && trees[a].y <= oy) f(trees[a++]); else f(order[b++]);
+      }
+    };
+    if (day.alpha > 0) merged((it) => { // (all shadows go on one layer, laid down once: overlapping shadows never stack up darker)
       if (it.shadow) it.shadow(); else if (it.u) { if (!it.u.ride) shadow(it.body!, it.sx!, it.gy!); } else shadow(it.sp!, it.sx!, it.sy!);
-    }
+    });
     W.layShadows(day.alpha);
-    for (const it of order) { if (it.draw) it.draw(); else if (it.u) drawUnit(it); else sprite(it.sp!, it.sx!, it.sy!); }
+    merged((it) => { if (it.draw) it.draw(); else if (it.u) drawUnit(it); else sprite(it.sp!, it.sx!, it.sy!); });
     // dust and smoke: pixel puffs that thin out as they rise (in the batch too: a big battle raises tens of thousands)
     if (this.puffs instanceof Puffs) {
       const P = this.puffs;
@@ -2544,7 +2572,7 @@ export class Game {
     for (let y = (oy > 0 ? oy - cw : oy); y < this.FH; y += cw) for (let x = (ox > 0 ? ox - cw : ox); x < this.FW; x += cw) ctx.drawImage(this.clouds, x, y);
     this.drawBirds(vx, vy);
     if (WEST) this.drawVultures(vx, vy);
-    if (this.state !== 'title') this.drawDaylight(vx, vy, items); // the time of day: one tint over the world, then lights glowing through the dark
+    if (this.state !== 'title') this.drawDaylight(vx, vy, trees.length ? items.concat(trees) : items); // the time of day: one tint over the world, then lights glowing through the dark
     const X = S; // (shots and blasts: a big battle has thousands at once, each dozens of pixels)
     for (const tr of this.tracers) if (this.seenAt(tr.x1, tr.y1)) drawTracer(X, tr, vx, vy);
     for (const s of this.shells) if (s.t >= 0 && this.seenAt(s.tx, s.ty)) drawShell(X, s, vx, vy); // (bombs in a stick wait their turn)
