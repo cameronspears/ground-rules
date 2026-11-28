@@ -33,7 +33,7 @@ export interface Internals { Unit: new (type: string, def: Any, team: number, x:
 const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook lifeLooks lifeWalk agents birds hoverBld FW FH k zoomStep vx vy goalX goalY ' +
   'state level mode size money plan hints side foe rules menuRects loadStep loadTotal mouse keys linePath lineCache planFrom placeWhy sellArm sellT placing selBld ' +
   'icons buildTab slots tabs aiming guardFrom fogMini landMini buttons volume brightness menuHot menuOver loadReport workerFirst loadFirst clouds dotLayer ' +
-  'batch iconBatch fxBatch barBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +
+  'over overCtx surface iconBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +
   'frame drawLag lightLayer lctx objLayer octx hillR hillH hillMax shadeMap shadeImg shadeRow shadeWant shadeShown shadeD flareGlow lightCache beam glow ' +
   'borderVer borderHash borderSeen borderTiles modeArts cardRow hudTips hoverOn hoverT hoverSlot chips mm pickCtx stages depthBlocks mountains fogMask ' +
   'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed players ground0 lessonSteps goals goalDone shadeWorker treeAt unitLooks').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)

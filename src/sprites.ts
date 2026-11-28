@@ -12,11 +12,11 @@
 // What the drawing code needs from a canvas: the same names, so it can draw on either
 export interface Paint { fillStyle: string | CanvasGradient | CanvasPattern; globalAlpha: number; imageSmoothingEnabled: boolean; fillRect(x: number, y: number, w: number, h: number): void; drawImage(img: HTMLCanvasElement, x: number, y: number): void }
 
-type Img = HTMLCanvasElement;
-interface Slot { layer: number; x: number; y: number; w: number; h: number; gen: number }
+export type Img = HTMLCanvasElement;
+export interface Slot { layer: number; x: number; y: number; w: number; h: number; gen: number }
 
-const S = 2048, MAX_LAYERS = 16; // sheet size; at most 16 sheets (256 MB) before they're emptied and refilled
-const F = 24; // numbers per picture drawn: the six fours the vertex shader reads (dst, inv, org, srcA, srcB, col)
+export const S = 2048; const MAX_LAYERS = 16; // sheet size; at most 16 sheets (256 MB) before they're emptied and refilled
+export const F = 24; // numbers per picture drawn: the six fours the vertex shader reads (dst, inv, org, srcA, srcB, col)
 
 const VS = `#version 300 es
 layout(location=0) in vec2 corner;
@@ -77,25 +77,26 @@ function quick(c: string): [number, number, number, number] | null {
 }
 
 export class SpriteBatch implements Paint {
-  canvas = document.createElement('canvas');
+  canvas: HTMLCanvasElement;
   gl: WebGL2RenderingContext;
   fillStyle: string | CanvasGradient | CanvasPattern = '#000';
   globalAlpha = 1;
   imageSmoothingEnabled = false; // (always: pixel art)
-  private prog!: WebGLProgram; private prog2!: WebGLProgram; private vao!: WebGLVertexArrayObject; private quad!: WebGLVertexArrayObject; private inst!: WebGLBuffer;
-  private tex: WebGLTexture | null = null; private layers = 0; private gen = 0;
+  protected prog!: WebGLProgram; protected prog2!: WebGLProgram; protected vao!: WebGLVertexArrayObject; protected quad!: WebGLVertexArrayObject; protected inst!: WebGLBuffer;
+  protected tex: WebGLTexture | null = null; private layers = 0; private gen = 0;
   private slots = new WeakMap<Img, Slot>();
   private shelves: { layer: number; y: number; h: number; x: number }[] = []; private nextY: number[] = [];
-  private fbo!: WebGLFramebuffer; private fboTex!: WebGLTexture; private fboW = 0; private fboH = 0;
-  private shadows = new Float32Array(F * 1024); private ns = 0;
-  private items = new Float32Array(F * 1024); private ni = 0;
+  protected fbo!: WebGLFramebuffer; protected fboTex!: WebGLTexture; protected fboW = 0; protected fboH = 0;
+  protected shadows = new Float32Array(F * 1024); protected ns = 0;
+  protected items = new Float32Array(F * 1024); protected ni = 0;
   private colours = new Map<string, [number, number, number, number]>();
   private full = false; // the sheets ran out mid-frame: empty them before the next
-  private white!: Slot;
-  private w = 0; private h = 0;
+  protected white!: Slot;
+  protected w = 0; protected h = 0;
 
-  constructor() {
-    const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false });
+  constructor(canvas = document.createElement('canvas'), opaque = false) {
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl2', { alpha: !opaque, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false });
     if (!gl) throw new Error('WebGL2 is needed to draw the battlefield');
     this.gl = gl;
     this.canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
@@ -103,7 +104,7 @@ export class SpriteBatch implements Paint {
     this.setup();
   }
 
-  private setup() {
+  protected setup() {
     const gl = this.gl;
     const compile = (vs: string, fs: string) => {
       const p = gl.createProgram()!;
@@ -155,7 +156,7 @@ export class SpriteBatch implements Paint {
   }
 
   // a spot on a sheet for this picture, copying it there the first time
-  private place(img: Img): Slot | null {
+  protected place(img: Img): Slot | null {
     const s = this.slots.get(img);
     if (s && s.gen === this.gen) return s;
     const w = img.width, h = img.height;
@@ -177,7 +178,7 @@ export class SpriteBatch implements Paint {
     return slot;
   }
 
-  private rgba(c: string): [number, number, number, number] {
+  protected rgba(c: string): [number, number, number, number] {
     let v = this.colours.get(c);
     if (!v && (v = quick(c))) { if (this.colours.size > 4000) this.colours.clear(); this.colours.set(c, v); }
     if (!v) {
@@ -198,14 +199,14 @@ export class SpriteBatch implements Paint {
   }
 
   // where the next picture's numbers go in its list (shadows or everything else), the list grown as needed
-  private next(shadow: boolean) {
+  protected next(shadow: boolean) {
     const n = shadow ? this.ns++ : this.ni++, a = shadow ? this.shadows : this.items;
     if ((n + 1) * F > a.length) { const b = new Float32Array(a.length * 2); b.set(a); if (shadow) this.shadows = b; else this.items = b; }
     return n * F;
   }
 
   // a picture at whole pixel (x, y), its top left; t > 0 blends towards picture b (the next light of the day)
-  private put(s: Slot, x: number, y: number, b: Slot | null, t: number, white = false) {
+  protected put(s: Slot, x: number, y: number, b: Slot | null, t: number, white = false) {
     const o = this.next(false), a = this.items, al = this.globalAlpha;
     a[o] = x; a[o + 1] = y; a[o + 2] = s.w; a[o + 3] = s.h;
     a[o + 4] = 1; a[o + 5] = 0; a[o + 6] = 0; a[o + 7] = 1;
@@ -291,7 +292,7 @@ export class SpriteBatch implements Paint {
     return this.canvas;
   }
 
-  private drawList(a: Float32Array, n: number) {
+  protected drawList(a: Float32Array, n: number) {
     if (!n) return;
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.inst);

@@ -19,6 +19,7 @@ import { Territory } from './territory';
 import { audio, pick, useSide, type Pri } from './audio';
 import { text, textWidth } from './font';
 import { SpriteBatch, type Paint } from './sprites';
+import { Surface, touch } from './surface';
 import { setWords, ownWords } from './west/words';
 import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
@@ -488,8 +489,10 @@ function byDepth<T extends { y: number }>(items: T[]): T[] {
 }
 
 export class Game {
-  canvas = document.createElement('canvas');
-  ctx = this.canvas.getContext('2d')!;
+  canvas = document.createElement('canvas'); // the battlefield (a WebGL surface: see drawFrame)
+  over = document.createElement('canvas'); overCtx = this.over.getContext('2d')!; // a clear canvas laid over it, for what's drawn after the fog
+  surface: Surface | null = null; // (made at the first frame drawn: the simulator draws none)
+  ctx: CanvasRenderingContext2D = this.overCtx; // what the drawing code draws on just now: the surface, the canvas over it, or the side panel (see withHud)
   // the interface has its own layer and pixel size, independent of the battlefield's zoom
   hud = document.createElement('canvas');
   hctx = this.hud.getContext('2d')!;
@@ -648,13 +651,13 @@ export class Game {
   clouds: HTMLCanvasElement | ImageBitmap = makeClouds();
   dotLayer = pixelLayer();
   split: MainSide | null = null; // the rules' own thread, when they run on one
-  batch: SpriteBatch | null = null; iconBatch: SpriteBatch | null = null; fxBatch: SpriteBatch | null = null; barBatch: SpriteBatch | null = null; // (made at the first frame drawn: the simulator draws none)
+  iconBatch: SpriteBatch | null = null; // (made at the first frame drawn: the simulator draws none)
 
   // opts.worker: the battle's rules run on a thread of their own (see split.ts); this Game then only draws and listens
   constructor(host: HTMLElement, opts: { worker?: boolean } = {}) {
     if (opts.worker && typeof Worker !== 'undefined') this.split = new MainSide(this, internals(), audio);
-    host.append(this.canvas, this.hud);
-    Object.assign(this.hud.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none' });
+    host.append(this.canvas, this.over, this.hud);
+    for (const c of [this.over, this.hud]) Object.assign(c.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none' });
     this.resize();
     addEventListener('resize', () => this.resize());
     this.bindInput();
@@ -662,7 +665,7 @@ export class Game {
     this.load();
     (window as any).game = this;
     // the pictures drawn many times a frame, kept on the graphics card: drawn from a canvas, each draw copied its pixels over again
-    if (typeof createImageBitmap === 'function') for (const k of ['clouds', 'glow', 'beam'] as const) createImageBitmap(this[k]).then((b) => { this[k] = b; }, () => {});
+    if (typeof createImageBitmap === 'function') for (const k of ['clouds', 'glow', 'beam'] as const) createImageBitmap(this[k], { premultiplyAlpha: 'premultiply' }).then((b) => { this[k] = b; }, () => {});
   }
 
   // ------------------------------------------------------------------ loading
@@ -1097,7 +1100,8 @@ export class Game {
     this.canvas.width = this.FW; this.canvas.height = this.FH;
     this.canvas.style.width = (this.FW * this.k) / dpr + 'px'; setFilter(this.canvas, exposure(BRIGHTS[this.brightness][1])); audio.setLevel(VOLUMES[this.volume][1]);
     this.canvas.style.height = (this.FH * this.k) / dpr + 'px';
-    this.ctx.imageSmoothingEnabled = false;
+    this.sizeOver(); setFilter(this.over, exposure(BRIGHTS[this.brightness][1]));
+    this.overCtx.imageSmoothingEnabled = false;
     this.kH = Math.max(2, Math.round(dw / 720) - 1);
     this.HW = Math.floor(dw / this.kH); this.HH = Math.floor(dh / this.kH);
     this.hud.width = this.HW; this.hud.height = this.HH;
@@ -1284,7 +1288,7 @@ export class Game {
       try { localStorage.setItem('conquer-level', this.level); } catch {}
     }
     if (id === 'sound') { this.volume = (this.volume + 1) % VOLUMES.length; this.store('volume', String(this.volume)); audio.setLevel(VOLUMES[this.volume][1]); }
-    if (id === 'brightness') { this.brightness = (this.brightness + 1) % BRIGHTS.length; this.store('brightness', String(this.brightness)); setFilter(this.canvas, exposure(BRIGHTS[this.brightness][1])); }
+    if (id === 'brightness') { this.brightness = (this.brightness + 1) % BRIGHTS.length; this.store('brightness', String(this.brightness)); setFilter(this.canvas, exposure(BRIGHTS[this.brightness][1])); setFilter(this.over, exposure(BRIGHTS[this.brightness][1])); }
     if (id === 'resume') this.state = 'play';
     if (id === 'save') void this.saveGame('save');
     if (id === 'continue' || id === 'loadsave') { // a save is loaded into a fresh page: its own map, made again from its seed
@@ -2250,6 +2254,7 @@ export class Game {
   // What a frame asks about every unit again and again (who's selected; have you a builder?) is worked out once for it:
   // with tens of thousands of units, the side panel asking dozens of times was a quarter of the frame
   frame: { selected: Unit[]; builder: boolean; shown: [Unit, number, number][] } | null = null; // (only while a frame is drawn; shown: the units the battlefield drew, at their screen points)
+  sizeOver() { const o = this.over, c = this.canvas; if (o.width !== this.FW || o.height !== this.FH) { o.width = this.FW; o.height = this.FH; this.overCtx.imageSmoothingEnabled = false; } o.style.width = c.style.width; o.style.height = c.style.height; }
   // Drawn a moment behind the rules, between their last two finished steps, so movement is smooth at any frame rate and a
   // step part-done (see update) never shows: each unit slid from where it stood one step to the next, the clock and shots
   // in flight set back to match. All put back exactly after (the rules read them).
@@ -2274,9 +2279,12 @@ export class Game {
   }
   drawFrame() {
     const q = this.shakeAt, shx = q > 0 ? Math.round((fx() - 0.5) * q * 10) : 0, shy = q > 0 ? Math.round((fx() - 0.5) * q * 7) : 0; // blasts shake the view (see quake)
-    const ctx = this.ctx, vx = Math.round(this.vx) + shx, vy = Math.round(this.vy) + shy, M = this.mouse;
+    // the battlefield on one WebGL surface (see surface.ts; it paints like the canvas it replaced), up to the fog; what's
+    // drawn over it after (routes, selection, words, placing a building) on a clear 2D canvas laid over it (see over)
+    const S = (this.surface ??= new Surface(this.canvas)); S.begin(this.FW, this.FH); this.ctx = S as unknown as CanvasRenderingContext2D;
+    let ctx = this.ctx; const vx = Math.round(this.vx) + shx, vy = Math.round(this.vy) + shy, M = this.mouse;
     ctx.fillStyle = C.ink; ctx.fillRect(0, 0, this.FW, this.FH);
-    if (this.state === 'loading') { this.hctx.clearRect(0, 0, this.HW, this.HH); this.withHud(() => this.drawLoading()); return; }
+    if (this.state === 'loading') { S.end(); this.hctx.clearRect(0, 0, this.HW, this.HH); this.withHud(() => this.drawLoading()); return; }
     this.terrain.draw(ctx, vx, vy, this.FW, this.FH);
     const day = this.sunNow();
     if (this.state !== 'title') { this.updateHillShade(day); this.drawHillShade(vx, vy, day); } // the land's own shadows: hills and mountains darken the ground away from the sun
@@ -2301,7 +2309,7 @@ export class Game {
     type Item = { y: number; draw?: () => void; shadow?: () => void; sp?: Sprite; sx?: number; sy?: number; u?: Unit; body?: Sprite; look?: Look; gy?: number };
     const items: Item[] = [];
     // everything standing and its shadow goes to the graphics card in one batch (see sprites.ts): W paints like ctx
-    const W = (this.batch ??= new SpriteBatch()); W.begin(this.FW, this.FH);
+    const W = S;
     // the light of the hour: art that was baked under the day's suns blends the two nearest, and every
     // shadow is re-aimed from where it was baked to where the sun is now
     const [li0, li1, lt] = day.mix, side = day.a < 0.5 ? 0 : 1, mBaked = this.aim(BAKED, day), mLit = this.aim(LIT_FALL[side], day);
@@ -2485,6 +2493,7 @@ export class Game {
     if (day.alpha > 0) for (const it of order) { // (all shadows go on one layer, laid down once: overlapping shadows never stack up darker)
       if (it.shadow) it.shadow(); else if (it.u) { if (!it.u.ride) shadow(it.body!, it.sx!, it.gy!); } else shadow(it.sp!, it.sx!, it.sy!);
     }
+    W.layShadows(day.alpha);
     for (const it of order) { if (it.draw) it.draw(); else if (it.u) drawUnit(it); else sprite(it.sp!, it.sx!, it.sy!); }
     // dust and smoke: pixel puffs that thin out as they rise (in the batch too: a big battle raises tens of thousands)
     for (const p of this.puffs) {
@@ -2494,21 +2503,21 @@ export class Game {
       if (!this.seenAt(p.x, p.y + 10)) continue; // smoke in the fog would give the enemy away
       W.fillStyle = p.c; W.fillRect(x, y, p.s + (f > 0.4 ? 1 : 0), p.s);
     }
-    ctx.drawImage(W.end(day.alpha), 0, 0);
     // cloud shadows drifting over everything
     const cw = this.clouds.width, ox = Math.round(this.time * 7 - vx) % cw, oy = Math.round(this.time * 3 - vy) % cw;
     for (let y = (oy > 0 ? oy - cw : oy); y < this.FH; y += cw) for (let x = (ox > 0 ? ox - cw : ox); x < this.FW; x += cw) ctx.drawImage(this.clouds, x, y);
     this.drawBirds(vx, vy);
     if (WEST) this.drawVultures(vx, vy);
     if (this.state !== 'title') this.drawDaylight(vx, vy, items); // the time of day: one tint over the world, then lights glowing through the dark
-    const X = (this.fxBatch ??= new SpriteBatch()); X.begin(this.FW, this.FH); // shots and blasts: a big battle has thousands at once, each dozens of pixels
+    const X = S; // (shots and blasts: a big battle has thousands at once, each dozens of pixels)
     for (const tr of this.tracers) if (this.seenAt(tr.x1, tr.y1)) drawTracer(X, tr, vx, vy);
     for (const s of this.shells) if (s.t >= 0 && this.seenAt(s.tx, s.ty)) drawShell(X, s, vx, vy); // (bombs in a stick wait their turn)
     for (const b of this.blasts) if (this.seenAt(b.x, b.y)) drawBlast(X, b, vx, vy, LOOK.ring);
-    if (!X.empty) ctx.drawImage(X.end(0), 0, 0); // (nothing in flight: nothing to lay over the screen)
-    if (this.state !== 'title') { this.drawGlows(vx, vy, LOOK.glow * (1 - this.darkness())); grade(ctx, this.FW, this.FH, this.worldW(), this.darkness(), exposure(BRIGHTS[this.brightness][1])); } // (by night, drawDaylight already lit these)
+    if (this.state !== 'title') { this.drawGlows(vx, vy, LOOK.glow * (1 - this.darkness())); grade(S, this.FW, this.FH, this.worldW(), this.darkness(), exposure(BRIGHTS[this.brightness][1]), this.over); } // (by night, drawDaylight already lit these)
     this.drawDamage(vx, vy);
     if (this.state !== 'title') { this.drawFog(vx, vy); this.drawBlips(vx, vy); }
+    S.end(); // the battlefield on screen; the rest goes on the clear canvas over it
+    const o = this.overCtx; this.sizeOver(); o.clearRect(0, 0, this.FW, this.FH); this.ctx = ctx = o;
     // routes of selected units: a dotted line through each waypoint, with a small diamond at each stop
     for (const u of this.units) {
       if (!u.selected || u.team !== 0 || (!u.goal && !u.queue.length)) continue;
@@ -3321,7 +3330,7 @@ export class Game {
 
   // Damaged buildings smoke, badly damaged ones burn; health shows on anything hurt.
   drawDamage(vx: number, vy: number) { // (through a batch of its own: in a big battle thousands are hurt at once)
-    const ctx = (this.barBatch ??= new SpriteBatch()); ctx.begin(this.FW, this.FH);
+    const ctx = this.ctx;
     for (const b of this.blds) {
       if (b.max <= 0 || b.dying >= 0) continue;
       const f = b.hp / b.max, [sx, sy] = toScreen((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL), x = Math.round(sx - vx), y = Math.round(sy - vy);
@@ -3336,7 +3345,6 @@ export class Game {
       if (x < -20 || x > this.FW + 20 || y < -20 || y > this.FH + 20) continue;
       bar(ctx, x - r + 1, y - (u.def.vehicle ? r + 10 : 15), r * 2 - 1, u.hp / u.def.hp);
     }
-    if (!ctx.empty) this.ctx.drawImage(ctx.end(0), 0, 0); // (no one hurt: nothing to lay over the screen)
   }
 
   // ---- fog of war ----
@@ -3409,7 +3417,7 @@ export class Game {
     }
     const ctx = m.getContext('2d')!, img = ctx.createImageData(N, N), d = img.data;
     for (let i = 0; i < N * N; i++) { d[i * 4] = 13; d[i * 4 + 1] = 12; d[i * 4 + 2] = 11; d[i * 4 + 3] = Math.round(Math.min(1, a[i] * 1.6) * 255); }
-    ctx.putImageData(img, 0, 0);
+    ctx.putImageData(img, 0, 0); touch(m); // (the battlefield copies it to the graphics card again)
   }
   drawFog(vx: number, vy: number) {
     const ctx = this.ctx;
@@ -3747,7 +3755,7 @@ export class Game {
     lc.setTransform(1, 0, 0, 1, 0, 0); lc.globalAlpha = 1;
     for (const it of near) { const sp = it.sp!, X = Math.round(it.sx! - sp.ax), Y = Math.round(it.sy! - sp.ay); lc.drawImage(sp.img, X, Y); oc.drawImage(sp.img, X, Y); } // (no ground light where they stand; their outlines go on their own layer)
     oc.globalCompositeOperation = 'source-in'; pool(oc); // the flare's light, only on them
-    ctx.globalAlpha = Math.min(1, dark * 0.7); ctx.drawImage(L, bx0, by0, bw, bh, bx0, by0, bw, bh); ctx.drawImage(O, bx0, by0, bw, bh, bx0, by0, bw, bh); // (the caller has 'lighter' on: the light adds to the night)
+    touch(L); touch(O); ctx.globalAlpha = Math.min(1, dark * 0.7); ctx.drawImage(L, bx0, by0, bw, bh, bx0, by0, bw, bh); ctx.drawImage(O, bx0, by0, bw, bh, bx0, by0, bw, bh); // (the caller has 'lighter' on: the light adds to the night)
     for (const F of lit) { // the flare itself, burning white high above
       const fx = F.x - vx, fy = F.y - vy - F.h;
       ctx.globalAlpha = Math.min(1, F.burn * 1.2); ctx.fillStyle = '#fffbea'; ctx.fillRect(Math.round(fx) - 1, Math.round(fy) - 1, 2, 2);
@@ -3799,7 +3807,7 @@ export class Game {
       const tx = CELL / R; this.shadeD = [(YC * day.ux + YS * day.uy / SQ) / tx, (-YS * day.ux + YC * day.uy / SQ) / tx]; // ground texels per pixel of height
       if (this.shadeWorker === undefined) try { // off the page: it was a millisecond and a half of every frame for a second each time the sun moved
         const w = (this.shadeWorker = new Worker(new URL('./hills.worker.ts', import.meta.url), { type: 'module', name: 'hills' }));
-        w.onmessage = (e) => { if (e.data.step !== this.shadeWant) return; this.shadeImg!.data.set(e.data.px); this.shadeMap.getContext('2d')!.putImageData(this.shadeImg!, 0, 0); this.shadeShown = this.shadeWant; };
+        w.onmessage = (e) => { if (e.data.step !== this.shadeWant) return; this.shadeImg!.data.set(e.data.px); this.shadeMap.getContext('2d')!.putImageData(this.shadeImg!, 0, 0); touch(this.shadeMap); this.shadeShown = this.shadeWant; };
         w.postMessage({ H, M, top: this.hillMax });
       } catch { this.shadeWorker = null; }
       if (this.shadeWorker) { this.shadeWorker.postMessage({ d: this.shadeD, step: day.step }); this.shadeRow = M; return; }
@@ -3808,7 +3816,7 @@ export class Game {
     const end = Math.min(M, this.shadeRow + Math.ceil(M / 60)); // (no workers: done in about a second, a sliver each frame)
     hillRows(H, M, this.hillMax, this.shadeD[0], this.shadeD[1], this.shadeRow, end, this.shadeImg.data);
     this.shadeRow = end;
-    if (end >= M) { this.shadeMap.getContext('2d')!.putImageData(this.shadeImg, 0, 0); this.shadeShown = this.shadeWant; }
+    if (end >= M) { this.shadeMap.getContext('2d')!.putImageData(this.shadeImg, 0, 0); touch(this.shadeMap); this.shadeShown = this.shadeWant; }
   }
   shadeWorker: Worker | null | undefined = undefined;
   drawHillShade(vx: number, vy: number, day: { alpha: number }) {
@@ -4853,6 +4861,7 @@ export class Game {
         }
       }
     }
+    if (ctx) touch(cv!); // (redrawn: the battlefield copies it to the card again)
     return ctx ? cv : null;
   }
   drawGlints(vx: number, vy: number) {

@@ -47,7 +47,7 @@ export function bench(f = 100, play = true) {
   const up = [], dr = [];
   for (let i = 0; i < f; i++) {
     let t = performance.now(); if (play) g.update(1 / 60); up.push(performance.now() - t);
-    t = performance.now(); g.render(); g.ctx.getImageData(0, 0, 1, 1); dr.push(performance.now() - t);
+    t = performance.now(); g.render(); (g.surface ?? g.ctx).getImageData(0, 0, 1, 1); dr.push(performance.now() - t);
   }
   const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return Math.round(s[Math.floor(s.length * p)] * 10) / 10; };
   return { units: g.units.length, blds: g.blds.length, update: [q(up, 0.5), q(up, 0.9)], render: [q(dr, 0.5), q(dr, 0.9)] };

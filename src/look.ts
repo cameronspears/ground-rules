@@ -1,3 +1,4 @@
+import type { Surface } from './surface';
 // The game's finish: a light colour grade, a little sun warmth, a soft bloom off bright things and a
 // faint vignette, laid over the world after the time of day and before health bars, words and the fog.
 // Each piece is one number here (0, or false, turns it off) so any of them can go without the others.
@@ -36,36 +37,18 @@ export function exposure(a: number) {
 const filters = new WeakMap<HTMLCanvasElement, string>();
 export function setFilter(c: HTMLCanvasElement, f: string) { if (filters.get(c) !== f) { filters.set(c, f); c.style.filter = f; } }
 
-let vig: HTMLCanvasElement | null = null, bloomC: HTMLCanvasElement | null = null;
 // VW: the width the battlefield shows in, left of the side panel (the vignette centres on it); dark: 0 by day, 1 at night;
-// lift: the player's BRIGHTNESS setting, a filter added after the grade (setting the filter apart, the grade wrote over it)
-export function grade(ctx: CanvasRenderingContext2D, W: number, H: number, VW: number, dark: number, lift = '') {
-  const c = ctx.canvas, L = LOOK;
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
-  if (L.bloom > 0) { // bright parts only, shrunk to an eighth, then stretched back soft and added on
-    const bw = Math.ceil(W / 8), bh = Math.ceil(H / 8);
-    if (!bloomC) bloomC = document.createElement('canvas');
-    if (bloomC.width !== bw || bloomC.height !== bh) { bloomC.width = bw; bloomC.height = bh; }
-    const b = bloomC.getContext('2d')!;
-    b.globalCompositeOperation = 'copy'; b.imageSmoothingEnabled = true; b.filter = 'brightness(0.5) contrast(4)'; // (only what's near white survives)
-    b.drawImage(c, 0, 0, W, H, 0, 0, bw, bh); b.filter = 'none';
-    ctx.imageSmoothingEnabled = true; ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = L.bloom;
-    ctx.drawImage(bloomC, 0, 0, bw, bh, -4, -4, W + 8, H + 8);
-    ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
-  }
+// lift: the player's BRIGHTNESS setting, a filter added after the grade (setting the filter apart, the grade wrote over it);
+// also: canvases laid over the battlefield, graded the same
+export function grade(s: Surface, W: number, H: number, VW: number, dark: number, lift = '', ...also: HTMLCanvasElement[]) {
+  const L = LOOK;
+  if (L.bloom > 0) s.bloom(L.bloom); // bright parts only, shrunk to an eighth, then stretched back soft and added on
   // the grade itself is left to the browser as it puts the picture on screen: free there, where
   // redrawing the picture through a filter cost more than everything else here put together
   const f = `contrast(${L.contrast}) saturate(${L.saturate}) brightness(${L.bright}) ${lift}`.trim();
-  setFilter(c, f);
+  for (const c of [s.canvas, ...also]) setFilter(c, f);
   const warm = L.warm * (1 - dark); // (the warmth is the sun's: it goes with the light)
-  if (warm > 0.01) { ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = `rgba(255,178,102,${warm})`; ctx.fillRect(0, 0, W, H); }
-  if (L.vignette > 0) {
-    if (!vig || vig.width !== W || vig.height !== H || vig.dataset.vw !== String(VW)) {
-      vig = document.createElement('canvas'); vig.width = W; vig.height = H; vig.dataset.vw = String(VW);
-      const g = vig.getContext('2d')!, r = g.createRadialGradient(VW / 2, H / 2, Math.min(VW, H) * 0.35, VW / 2, H / 2, Math.hypot(VW, H) * 0.55);
-      r.addColorStop(0, '#fff'); r.addColorStop(1, '#464050'); g.fillStyle = r; g.fillRect(0, 0, W, H);
-    }
-    ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = L.vignette; ctx.drawImage(vig, 0, 0); ctx.globalAlpha = 1;
-  }
-  ctx.restore();
+  if (warm > 0.01) s.softLight(`rgba(255,178,102,${warm})`);
+  if (L.vignette > 0) s.vignette(VW / 2, H / 2, Math.min(VW, H) * 0.35, Math.hypot(VW, H) * 0.55, '#464050', L.vignette);
+  void W;
 }

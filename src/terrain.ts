@@ -4,6 +4,7 @@
 // pixel by pixel into big canvases once at load, with ragged natural edges, and then marked as
 // the battle goes on: tank tracks, stumps, fallen trees.
 import { hash3 } from './hash';
+import { touch } from './surface';
 
 // The map's size (in cells) is picked on the title screen and stored; the background painters are
 // told it through their worker name, since they can't read storage.
@@ -352,7 +353,7 @@ export class Terrain {
     const c = document.createElement('canvas');
     c.width = CH; c.height = CH;
     c.getContext('2d')!.putImageData(new ImageData(d as Uint8ClampedArray<ArrayBuffer>, CH, CH), 0, 0);
-    if (this.chunks[i]) this.chunks[i].getContext('2d')!.drawImage(c, 0, 0);
+    if (this.chunks[i]) { this.chunks[i].getContext('2d')!.drawImage(c, 0, 0); touch(this.chunks[i]); }
     else this.later(i, (ctx) => ctx.drawImage(c, 0, 0)); // (a loaded save's changes can come back before the map itself is painted there)
   }
   cw = Math.ceil(SW / CH); chh = Math.ceil((SH - OY) / CH);
@@ -1596,7 +1597,7 @@ export class Terrain {
   putChunk(i: number, d: Uint8ClampedArray, glints: number[]) {
     const c = document.createElement('canvas');
     c.width = CH; c.height = CH;
-    c.getContext('2d')!.putImageData(new ImageData(d as Uint8ClampedArray<ArrayBuffer>, CH, CH), 0, 0);
+    c.getContext('2d', { willReadFrequently: true })!.putImageData(new ImageData(d as Uint8ClampedArray<ArrayBuffer>, CH, CH), 0, 0); // (kept in plain memory: the battlefield copies a tile to the graphics card again each time it's marked, and reading one back off the card is slow)
     this.chunks[i] = c;
     if (glints.length) this.glints[i] = glints;
     const later = this.pending.get(i); // anything drawn here before it was painted
@@ -1653,7 +1654,7 @@ export class Terrain {
     if (cx < 0 || cx >= this.cw || cy < 0) return;
     const k = cy * this.cw + cx, ch = this.chunks[k]; if (!ch) { const x = sx - cx * CH, y = sy - OY - cy * CH, col = c; this.later(k, (g) => { g.fillStyle = col; g.fillRect(x, y, 1, 1); }); return; }
     let ctx = this.dotCtx[k]; if (!ctx || ctx.canvas !== ch) ctx = this.dotCtx[k] = ch.getContext('2d')!; // chunks can be repainted
-    ctx.fillStyle = c; ctx.fillRect(sx - cx * CH, sy - OY - cy * CH, 1, 1);
+    ctx.fillStyle = c; ctx.fillRect(sx - cx * CH, sy - OY - cy * CH, 1, 1); touch(ch);
   }
   // reach: how far the mark spreads from (sx, sy), in pixels (only the chunks it overlaps are drawn on; most marks touch one)
   stamp(sx: number, sy: number, fn: (ctx: CanvasRenderingContext2D, x: number, y: number) => void, reach = CH) {
@@ -1663,7 +1664,7 @@ export class Terrain {
       if (Math.floor((sx + dx * reach) / CH) !== cx + dx && dx || Math.floor((sy - OY + dy * reach) / CH) !== cy + dy && dy) continue; // (a neighbour the mark doesn't reach)
       const k = (cy + dy) * this.cw + cx + dx, c = this.chunks[k], x = sx - (cx + dx) * CH, y = sy - OY - (cy + dy) * CH;
       if (!c) { if (k < this.cw * this.chh) this.later(k, (g) => fn(g, x, y)); continue; } // not painted yet: done when it is
-      fn(c.getContext('2d')!, x, y);
+      fn(c.getContext('2d')!, x, y); touch(c); // (the battlefield copies it to the card again)
     }
   }
 
