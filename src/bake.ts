@@ -296,7 +296,7 @@ function finish(src: Uint8Array, AW: number, AH: number, cx: number, cy: number,
 function crop(src: Uint8Array, AW: number, AH: number, cx: number, cy: number, b: Box, dither: boolean, edge: boolean) {
   const c = document.createElement('canvas');
   c.width = b.w; c.height = b.h;
-  const ctx = c.getContext('2d')!, d = ctx.createImageData(b.w, b.h);
+  const ctx = c.getContext('2d', { willReadFrequently: true })!, d = ctx.createImageData(b.w, b.h); // (kept in plain memory, not on the graphics card: the battlefield's batch copies it to its own sheets, and reading one back off the card took half a millisecond)
   for (let y = 0; y < b.h; y++) { const i = ((AH - 1 - cy - b.y - y) * AW + cx + b.x) * 4; d.data.set(src.subarray(i, i + b.w * 4), y * b.w * 4); }
   if (!dither) edges(d.data, b.w, b.h, edge);
   ctx.putImageData(d, 0, 0);

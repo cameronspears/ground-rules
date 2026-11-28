@@ -43,9 +43,96 @@ export function findPath(t: Terrain, sx: number, sy: number, tx: number, ty: num
   else if (verify()) { const f = search(t, s, goal, tcx, tcy, crush, maxNodes); if (f.n !== r.n || f.reached !== r.reached || f.cells.join() !== r.cells.join()) throw new Error(`stale route cache: ${s} -> ${goal}`); } // (every answer kept is the answer a fresh search gives,
   if (verify() && ++checks % 20 === 0) { const c = codes(t), inside = insideMask(); for (let i = 0; i < N * N; i++) if (c[i] !== codeAt(t, inside, i) || ways[2 * i] !== waysAt(c, i, false) || ways[2 * i + 1] !== waysAt(c, i, true)) throw new Error(`stale square code: ${i}`); } // and every square's bytes are what the map says)
   pathStats.work += r.n; pathStats.reached = r.reached;
-  const pts: [number, number][] = Array.from(r.cells, (c) => [((c % N) + 0.5) * CELL, (((c / N) | 0) + 0.5) * CELL]);
-  if (r.reached && pts.length) pts[pts.length - 1] = [tx, ty];
+  return points(t, sx, sy, r.cells, r.reached, tx, ty, crush);
+}
+// a route's squares as points to drive to (the last one the exact spot, if it got there), with the corners it can cut cut
+function points(t: Terrain, sx: number, sy: number, cells: Int32Array, reached: boolean, tx: number, ty: number, crush: boolean) {
+  const pts: [number, number][] = Array.from(cells, (c) => [((c % N) + 0.5) * CELL, (((c / N) | 0) + 0.5) * CELL]);
+  if (reached && pts.length) pts[pts.length - 1] = [tx, ty];
   return smooth(t, sx, sy, pts, crush);
+}
+
+// SHARED ROUTES. In a crush thousands of units are jostled off their routes, and each used to search the whole way to its
+// destination again (a big battle filled its route budget every step with them). Instead a distance map is worked out
+// outward from the destination, once, only as far as anyone has needed so far, and kept: a unit anywhere it covers reads
+// its way there off the map. A unit's own spot in its group differs from its neighbours', so the map is for the area round
+// it (a block of AREA by AREA squares: a group shares a map or two); the last stretch is the unit's own. Same costs and steps as the search above, so the same
+// kinds of routes: by road where it's quicker, round trees unless it crushes them, off the walls.
+const AREA = 8, FIELDS = 24, CROWD = 8; // CROWD: asks for an area before it gets a map (fewer are searched the old way)
+const demand = new Map<number, number>(); // asks so far for each area without a map
+type Field = { goal: number; cr: number; ver: number; dist: Float32Array; next: Int32Array; closed: Uint8Array; hI: Int32Array; hF: Float64Array; len: number; x0: number; y0: number; x1: number; y1: number; used: number; done: boolean };
+const fields = new Map<number, Field>(), spare: Field[] = [];
+let fieldsOf: Terrain | null = null, fieldUse = 0;
+// The area a destination belongs to: the middle square of its block, if anything can stand there, else the spot's own square
+export function areaOf(t: Terrain, gx: number, gy: number, crush: boolean) {
+  const cx = Math.floor(gx / CELL), cy = Math.floor(gy / CELL), ax = Math.min(N - 1, cx - (cx % AREA) + (AREA >> 1)), ay = Math.min(N - 1, cy - (cy % AREA) + (AREA >> 1));
+  return t.open(ax, ay, crush) ? ay * N + ax : cy * N + cx;
+}
+// The way from (sx, sy) to the area round (gx, gy), as points ending at (gx, gy); 'wait' if the map hasn't reached it within
+// the work allowed (it carries on from there next time); null if the area has no map yet or the map can't reach it (search the old way)
+export function sharedPath(t: Terrain, sx: number, sy: number, gx: number, gy: number, crush: boolean, work: number): [number, number][] | 'wait' | null {
+  const c = codes(t), s = Math.floor(sy / CELL) * N + Math.floor(sx / CELL), goal = areaOf(t, gx, gy, crush), cr = crush ? 1 : 0;
+  if (fieldsOf !== t) { fields.clear(); demand.clear(); fieldsOf = t; }
+  let f = fields.get(goal * 2 + cr);
+  if (f && f.ver !== t.ver) { // the ground has changed since: the map stands unless ground it has read got harder to cross (trees
+    // knocked flat, which battles do all the time, only open new ways: its routes are still good, if not always the shortest)
+    for (let k = hard.length - 5; k >= 0 && hard[k + 4] >= f.ver; k -= 5) if (hard[k] <= f.x1 && hard[k + 2] >= f.x0 && hard[k + 1] <= f.y1 && hard[k + 3] >= f.y0) { fields.delete(goal * 2 + cr); spare.push(f); f = undefined; break; }
+    if (f) f.ver = t.ver;
+  }
+  if (!f) { // a map only pays where many are headed: spreading out every way costs more than one search heading straight there
+    const k = goal * 2 + cr, n = (demand.get(k) ?? 0) + 1;
+    if (demand.size > 1000) demand.clear();
+    demand.set(k, n);
+    if (n < CROWD) return null;
+    f = newField(t, goal, cr);
+  }
+  f.used = ++fieldUse;
+  if (!f.closed[s]) pathStats.work += settle(f, c, s, work);
+  if (!f.closed[s]) { if (f.done) return null; return 'wait'; }
+  if (verify()) for (let k = s; k !== goal; k = f.next[k]) { const n = f.next[k], d = DX.findIndex((dx, j) => k + DY[j] * N + dx === n); if (d < 0 || !((ways[2 * k + cr] >> d) & 1)) throw new Error(`shared route through blocked ground: ${s} -> ${goal}`); } // (every step of a kept map's route can still be taken)
+  let steps = 0;
+  for (let k = s; k !== goal; k = f.next[k]) steps++;
+  const cells = new Int32Array(steps);
+  for (let k = f.next[s], i = 0; i < steps; k = f.next[k], i++) cells[i] = k;
+  pathStats.reached = true;
+  const pts = points(t, sx, sy, cells, false, gx, gy, crush);
+  pts.push([gx, gy]); // (then on to its own spot)
+  return pts;
+}
+function newField(t: Terrain, goal: number, cr: number, keep = true): Field {
+  if (keep && fields.size >= FIELDS) { let old: Field | null = null; for (const f of fields.values()) if (!old || f.used < old.used) old = f; fields.delete(old!.goal * 2 + old!.cr); spare.push(old!); } // (the one used longest ago makes way)
+  const NN = N * N, f = (keep && spare.pop()) || { goal, cr, ver: 0, dist: new Float32Array(NN), next: new Int32Array(NN), closed: new Uint8Array(NN), hI: new Int32Array(1 << 12), hF: new Float64Array(1 << 12), len: 0, x0: 0, y0: 0, x1: 0, y1: 0, used: 0, done: false };
+  f.goal = goal; f.cr = cr; f.ver = t.ver; f.dist.fill(Infinity); f.closed.fill(0); f.done = false;
+  f.dist[goal] = 0; f.next[goal] = -1; f.hI[0] = goal; f.hF[0] = 0; f.len = 1;
+  const gx = goal % N, gy = (goal / N) | 0; f.x0 = gx - 2; f.x1 = gx + 2; f.y0 = gy - 2; f.y1 = gy + 2;
+  if (keep) fields.set(goal * 2 + cr, f);
+  return f;
+}
+// Works the map outward (cheapest first) until square s is settled, the work runs out, or there's nowhere left to go;
+// returns the squares settled. A square's way onward is the neighbour it was reached from (the step a unit takes from it).
+function settle(f: Field, c: Uint8Array, s: number, work: number) {
+  const { dist, next, closed } = f; let hI = f.hI, hF = f.hF, len = f.len, n = 0;
+  while (len && !closed[s] && n < work) {
+    const cur = hI[0];
+    if (--len) { const li = hI[len], lf = hF[len]; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k, mf = lf; if (l < len && hF[l] < mf) { m = l; mf = hF[l]; } if (r < len && hF[r] < mf) m = r; if (m === k) break; hI[k] = hI[m]; hF[k] = hF[m]; k = m; } hI[k] = li; hF[k] = lf; }
+    if (closed[cur]) continue;
+    closed[cur] = 1; n++;
+    const cx = cur % N, cy = (cur / N) | 0;
+    if (cx - 2 < f.x0) f.x0 = cx - 2; if (cx + 2 > f.x1) f.x1 = cx + 2; if (cy - 2 < f.y0) f.y0 = cy - 2; if (cy + 2 > f.y1) f.y1 = cy + 2; // (what it has read: its neighbours, and theirs)
+    const dc = dist[cur], land = c[cur] & 15;
+    for (let d = 0; d < 8; d++) { // each square that could step here: the step from a to cur goes way d
+      const ax = cx - DX[d], ay = cy - DY[d]; if (ax < 0 || ay < 0 || ax >= N || ay >= N) continue;
+      const a = ay * N + ax; if (closed[a] || !((ways[2 * a + f.cr] >> d) & 1)) continue;
+      const nd = dc + STEP_COST[(d << 4) | land];
+      if (nd < dist[a]) {
+        dist[a] = nd; next[a] = cur;
+        if (len === hI.length) { const i2 = new Int32Array(len * 2), f2 = new Float64Array(len * 2); i2.set(hI); f2.set(hF); hI = f.hI = i2; hF = f.hF = f2; }
+        let k = len++; while (k > 0) { const p = (k - 1) >> 1; if (hF[p] <= nd) break; hI[k] = hI[p]; hF[k] = hF[p]; k = p; } hI[k] = a; hF[k] = nd;
+      }
+    }
+  }
+  f.len = len; if (!len) f.done = true;
+  return n;
 }
 
 // What a search needs to know about each square, in one byte (read eight times a square visited; the five tables it
@@ -56,6 +143,7 @@ let code = new Uint8Array(0), codeOf: Terrain | null = null, codeVer = 0, checks
 // is open onto a way in (off the grid reads undefined) with no trees unless it crushes them, and no more than one step up or
 // down; a diagonal needs both of its sides open too. Kept with the codes, as each depends on its neighbours' codes.
 let ways = new Uint8Array(0);
+let hard: number[] = []; // changes that made ground harder to cross: x0, y0, x1, y1 and the change's number, five each (see sharedPath)
 function waysAt(c: Uint8Array, i: number, crush: boolean) {
   const e = c[i] >> 4, step = (j: number) => { const cj = c[j]; return cj !== undefined && !(cj & 1) && (crush || !(cj & 2)) && Math.abs(e - (cj >> 4)) <= 1; };
   const up = step(i - N), down = step(i + N), left = step(i - 1), right = step(i + 1);
@@ -71,12 +159,17 @@ function codes(t: Terrain) {
   if (codeOf !== t) {
     code = new Uint8Array(NN); for (let i = 0; i < NN; i++) code[i] = codeAt(t, inside, i);
     ways = new Uint8Array(2 * NN); for (let i = 0; i < NN; i++) { ways[2 * i] = waysAt(code, i, false); ways[2 * i + 1] = waysAt(code, i, true); }
-    codeOf = t; codeVer = t.ver;
+    codeOf = t; codeVer = t.ver; hard = [];
   }
   const ch = t.changes;
   for (let k = codeVer * 4; k < ch.length; k += 4) { // each changed square, and its four neighbours (beside a building or not)
     const x0 = Math.max(0, ch[k]), y0 = Math.max(0, ch[k + 1]), x1 = Math.min(N - 1, ch[k + 2]), y1 = Math.min(N - 1, ch[k + 3]);
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) for (const i of [y * N + x, y * N + x - 1, y * N + x + 1, (y - 1) * N + x, (y + 1) * N + x]) if (i >= 0 && i < NN) code[i] = codeAt(t, inside, i);
+    let harder = false; // (for the shared maps: only ground that got harder to cross spoils one)
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) for (const i of [y * N + x, y * N + x - 1, y * N + x + 1, (y - 1) * N + x, (y + 1) * N + x]) if (i >= 0 && i < NN) {
+      const was = code[i], now = codeAt(t, inside, i); code[i] = now;
+      if (now !== was && ((now & 1 && !(was & 1)) || (now & 2 && !(was & 2)) || (was & 4 && !(now & 4)) || (now & 8 && !(was & 8)) || now >> 4 !== was >> 4)) harder = true; // walled off, trees grown, road lost, a building beside, a height changed
+    }
+    if (harder) hard.push(x0, y0, x1, y1, k / 4);
     for (let y = y0 - 2; y <= y1 + 2; y++) for (let i = Math.max(0, y * N + x0 - 2); i <= Math.min(NN - 1, y * N + x1 + 2); i++) { ways[2 * i] = waysAt(code, i, false); ways[2 * i + 1] = waysAt(code, i, true); } // and the ways out of every square two around (along the rows, so a square at a row's end, whose neighbour across the edge is the next row's first, is caught too)
   }
   codeVer = t.ver;

@@ -84,11 +84,27 @@ What a packed 10,000-unit step spends: about a third re-planning routes (units j
 The flat-data unit core proposed after round two doesn't pay for itself on this profile: the hottest loops already read flat copies, and what's left is logic and the route budget. The two levers left:
 
 - **Rules on their own thread.** Drawing and rules stop taking turns: at 3,000 units that alone is 60 fps (drawing about 15 ms). Play stays identical: the rules thread runs the simulator's code unchanged. The work is in the plumbing: the screen reads about 120 kinds of game state, and the player's orders must go to the rules thread as messages applied between steps.
-- **Shared routes in a crush** (route repair or flow fields): a jostled unit rejoins its group's route instead of searching the field again. Most of a third of a big step. It changes how units move, slightly, so matches won't replay bit for bit; it would be checked over many simulated matches for the same results.
+- **Shared routes in a crush**: done in the fourth round.
 
-## Fourth round: the rules on their own thread
+## Fourth round: shared routes (the owner agreed to a change in how units move)
 
-10. **The battle's rules run in a Web Worker** (`src/rules.worker.ts`, `src/split.ts`). The worker runs the real game exactly as the simulator does (`tools/headless-core.js`: no pictures, no painting), so play there is the simulator's play: pinned matches and the horde keep their fingerprints, `sim.mjs --check` passes. The page keeps a Game only to draw and to listen. After each step the worker sends what the screen reads: every unit's numbers in one typed array and who it points at in another, its route and waypoints when they change, each building and each other Game field when it changed, and only-drawn things as news (new smoke, blasts, shells, sounds, marks pressed into the ground, trees starting to fall, changed squares, the fog and borders when worked out again). Every player action goes across as a message applied between steps, and also runs on the page at once so the click answers straight away; the next step overwrites whatever the page's copy made of it. `?oneThread` in the address runs everything on one thread as before (so do the simulator and tools). `tools/split-probe.js` checks the page's copy against the worker's: identical after 8 minutes of AUTOPILOT, 4 of Standard against the Swarm, Wild West on both sides and BLITZ, through saving and loading, the camp's pack and pitch, and the tutorial's first nine steps.
+10. **Shared routes in a crowd** (`sharedPath` in `src/path.ts`): a unit far from where it's going that needs a new route, and a group order, read it off a distance map worked out once outward from the destination's area (8 by 8 squares), only as far as anyone has needed, and kept until the ground it covers gets harder to cross (felled trees don't count). An area gets a map only once 8 units have asked for it; fewer are searched as before (a map spreads every way, so for a few units it costs more than one search heading straight there).
+
+| | Before | After |
+|---|---|---|
+| Route planning, packed 10,000-unit battle | about 22 ms a step | 1-2 ms |
+| Whole step, same battle (alternated runs) | about 40 ms | about 31 ms |
+| Route planning, a normal 25-minute match | about 10% of it | about 10% |
+
+Matches no longer replay bit for bit against the old code (they still repeat exactly against themselves: `sim --check` passes, and checks every kept route can still be walked). The same game, by 24 matches each way (maps 777, 4242, 1234, 5555, 25 minutes): armies, fights, towns and land alike at every checkpoint; old 15 blue ahead, 1 even, 8 red; new 9 blue, 3 even, 12 red (one twelve-match set leaned each way; the other matched).
+
+11. **Baked pictures kept in plain memory**: copying one to the batch's sheets read it back off the graphics card first (half a millisecond each), so a big army's pictures appearing at once froze the screen about a second. Now free.
+
+Frame work in the browser after round four (furthest zoom, 3024x1890 frame; processor time a frame, the pane hidden so no real frame count): 3,000 units, the opening clash about 25 ms a frame (worst 41), 20 seconds on about 10; 10,000 units, the opening clash about 90 ms (a rules step there is about 120 ms in the browser against about 30 in Node: tens of thousands of smoke puffs and the clean-up of so many short-lived objects; worth a look next).
+
+## Fifth round: the rules on their own thread
+
+12. **The battle's rules run in a Web Worker** (`src/rules.worker.ts`, `src/split.ts`). The worker runs the real game exactly as the simulator does (`tools/headless-core.js`: no pictures, no painting), so play there is the simulator's play: pinned matches and the horde keep their fingerprints, `sim.mjs --check` passes. The page keeps a Game only to draw and to listen. After each step the worker sends what the screen reads: every unit's numbers in one typed array and who it points at in another, its route and waypoints when they change, each building and each other Game field when it changed, and only-drawn things as news (new smoke, blasts, shells, sounds, marks pressed into the ground, trees starting to fall, changed squares, the fog and borders when worked out again). Every player action goes across as a message applied between steps, and also runs on the page at once so the click answers straight away; the next step overwrites whatever the page's copy made of it. `?oneThread` in the address runs everything on one thread as before (so do the simulator and tools). `tools/split-probe.js` checks the page's copy against the worker's: identical after 8 minutes of AUTOPILOT, 4 of Standard against the Swarm, Wild West on both sides and BLITZ, through saving and loading, the camp's pack and pitch, and the tutorial's first nine steps.
 
 Measured 27 November 2026 at the furthest zoom, 1512x945 view (3024x1890 frame). The Mac was busy with other sessions' simulators the whole time (load average about 12), so absolute numbers are low; the two ways were measured back to back on the same battle:
 
@@ -105,16 +121,16 @@ Not reached: **60 frames a second at 3,000 measured.** On this loaded machine dr
 
 What's left, biggest first:
 - **Drawing** is now nearly all of the page's frame. The levers are the ones from round two (fewer, bigger batches; less per unit at the furthest zoom).
-- **The worker's step at 10,000** is the route-finding backlog and the crush: shared routes for a crowd (round three's second lever).
+- **The worker's step at 10,000** was the route-finding backlog and the crush (measured before round four's shared routes were merged in, which take most of the route planning out of a packed step).
 - **Packing a step** (5 ms at 3,000) could send units' numbers as 32-bit and skip unchanged ones; reading it on the page is already small.
 
-## Fifth round: the drawing itself
+## Sixth round: the drawing itself
 
 Measured on `tools/draw-check.html`: one fixed battle frame (the real game, dice pinned, 2,300 units fighting at the furthest zoom, 3024x1890), drawn by the browser's own loop with nothing read back, and its every pixel hashed. Day and night frames hash the same before and after: nothing on screen changed.
 
-11. **Trees keep their screen spots** (about 6,800 are in view at the furthest zoom, three times the units), **glints skip the sine** for sparkles that can't be lit this frame, **each unit kind's look is remembered** (asking the lazy-baking proxy for every unit, every frame, cost), the batch **writes a rectangle's record directly** (12,000 smoke puffs a frame), and **the radar's dots go to the graphics card only when one moved**.
-12. **The hills' shadows are worked out in a worker of their own** (`src/hills.ts`, `src/hills.worker.ts`) when the sun moves on a step: before, that was 1.5 ms of every frame for a second at a time, about half of all frames in play. The same code still runs on the page where there are no workers.
-13. **Clouds, glows and headlight beams are ImageBitmaps**, and empty shot and health-bar layers aren't laid over the screen.
+13. **Trees keep their screen spots** (about 6,800 are in view at the furthest zoom, three times the units), **glints skip the sine** for sparkles that can't be lit this frame, **each unit kind's look is remembered** (asking the lazy-baking proxy for every unit, every frame, cost), the batch **writes a rectangle's record directly** (12,000 smoke puffs a frame), and **the radar's dots go to the graphics card only when one moved**.
+14. **The hills' shadows are worked out in a worker of their own** (`src/hills.ts`, `src/hills.worker.ts`) when the sun moves on a step: before, that was 1.5 ms of every frame for a second at a time, about half of all frames in play. The same code still runs on the page where there are no workers.
+15. **Clouds, glows and headlight beams are ImageBitmaps**, and empty shot and health-bar layers aren't laid over the screen.
 
 | The fixed 2,300-unit frame (best of several runs, the old and new code taking turns) | Before | After |
 |---|---|---|
