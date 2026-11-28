@@ -50,8 +50,9 @@ export const NATION_BARKS_CUED: Record<string, Barks> = {
     attack: [['Stampede!', 'shouting'], ['Let them run!', 'shouting'], ['Tatanka, go!', 'shouting'], ['Thunder!', 'shouting']],
   },
   builder: { // Lodge Builders: a warm, no-nonsense grandmother who has raised a hundred lodges, and owns every one of them
-    select: [['Poles and covers ready.', 'cheerful'], ['Where shall we camp?', 'cheerful'], ['I have raised a hundred lodges. Yours too.', 'proud'], ['Show me the ground.', 'folksy'], ['My lodge has a better view than their fort.', 'chuckles'], ['Ready to build.', 'cheerful']],
-    move: [['Packing up.', 'cheerful'], ['The horse knows the way.', 'folksy'], ['Moving camp.', 'cheerful'], ['On my way.', 'cheerful'], ['Coming.', 'folksy']],
+    select: [['Poles and covers ready.', 'cheerful'], ['Where shall we camp?', 'cheerful'], ['I have raised a hundred lodges. Yours too.', 'proud'], ['Show me the ground.', 'folksy'], ['My lodge has a better view than their fort.', 'chuckles'], ['Ready to build.', 'cheerful'],
+      ['Hau, grandchild. What are we raising today?', 'warm'], ['Point to the ground. I\'ll do the rest.', 'cheerful'], ['Another lodge? Good. I like a busy day.', 'delighted'], ['My hands are ready. So is my tea.', 'chuckles']],
+    move: [['Packing up.', 'cheerful'], ['The horse knows the way.', 'folksy'], ['Moving camp.', 'cheerful'], ['On my way.', 'cheerful'], ['Coming.', 'folksy'], ['Off we go, horse. Don\'t argue.', 'chuckles'], ['I\'ll be there before the dust settles.', 'cheerful']],
   },
   harvester: { // Traders: shrewd and friendly
     select: [['Good trade today.', 'cheerful'], ['Gold buys much.', 'folksy'], ['Where are the diggings?', 'cheerful'], ['The pack horse is ready.', 'folksy'], ['I know a fair price. Theirs is not it.', 'smug'], ['Hau. Trader here.', 'cheerful']],
@@ -79,9 +80,10 @@ export const NATION_LINES_CUED: Record<string, L> = {
   'Orbital strike destroyed in flight!': ['Their lightning was caught!', 'calm'], 'Barrage incoming.': ['Arrows falling.', 'calm'], 'Understood.': ['Understood.', 'calm'],
 };
 export const NATION_BUILDER_CUED: Record<string, L[]> = {
-  place: [['Breaking ground.', 'cheerful'], ['A good spot.', 'folksy'], ['Leave it with me.', 'folksy'], ['I can do that.', 'cheerful'], ['Measure twice, cut once.', 'folksy']],
-  complete: [['The lodge stands.', 'proud'], ['Washte. Built well.', 'proud'], ['There. A fine lodge.', 'proud'], ['Done, and done right.', 'proud']],
-  queued: [['Leave it with me.', 'folksy'], ['I can do that.', 'cheerful'], ['A good spot.', 'folksy']], // (a site waiting its turn: she's glad of the work, never put out by it. These were 'Patience.', 'Wait your turn.')
+  place: [['Breaking ground.', 'cheerful'], ['A good spot.', 'folksy'], ['Leave it with me.', 'folksy'], ['I can do that.', 'cheerful'], ['Measure twice, cut once.', 'folksy'],
+    ['Oh, I like this spot.', 'delighted'], ['A fine choice. The wind agrees.', 'warm'], ['Consider it raised.', 'proud'], ['I was hoping you\'d ask.', 'warm']],
+  complete: [['The lodge stands.', 'proud'], ['Washte. Built well.', 'proud'], ['There. A fine lodge.', 'proud'], ['Done, and done right.', 'proud'], ['Up it goes. Come and look!', 'delighted'], ['Strong poles, good covers. Washte.', 'proud'], ['Done. What else shall we dream up?', 'warm']],
+  queued: [['On my list. Near the top, too.', 'warm'], ['Another one? You keep me young.', 'laughs'], ['Good idea. I\'ll get to it.', 'cheerful'], ['Leave it with me.', 'folksy']], // (a site waiting its turn: she's glad of the work, never put out by it. These were 'Patience.', 'Wait your turn.')
   logs: [['Stakes going in.', 'cheerful'], ['Sharp end out.', 'chuckles']],
 };
 export const NATION_ACK: Record<string, string[]> = {
