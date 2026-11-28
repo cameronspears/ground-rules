@@ -72,9 +72,14 @@ export class AI {
     this.cfg = LEVELS[level];
     this.foe = this.pickFoe();
     this.nextWave = this.cfg.first; this.think = (me % 6) * this.cfg.think / 18; // each side thinks at its own moment
+    if (g.nations(me)) this.nextHub *= this.landPace; // (WILD WEST: the Plains Nations' first new camp comes as much sooner as the Settlers dig with more prospectors)
     const options = g.nations(me) ? PLANS[level].filter((p) => p !== 'air') : PLANS[level]; // (WILD WEST: the Plains Nations have no airships to build a plan on)
     this.plan = plan && PLAN_WANTS[plan] && !(plan === 'air' && g.nations(me)) ? plan : options[(Math.random() * options.length) | 0]; // (a stored choice from an older version may no longer exist)
   }
+  // WILD WEST: how quickly it spreads the Plains Nations' camps, against normal. Land is their money as gold is the Settlers', and a
+  // sharper computer digs the Settlers' gold with more prospectors (salvagers): it claims the Nations' land as much faster to match
+  // (hard: two camps in the time normal takes for three... the other way round).
+  get landPace() { return 2 / this.cfg.salvagers; }
   get planName() { return PLAN_NAMES[this.plan]; }
   // AUTOPILOT: the player's calls. Building up calls an attack under way back home.
   setStance(s: 'hold' | 'own' | 'attack') {
@@ -227,7 +232,7 @@ export class AI {
     // pay for one (no more than one every so often: its level sets how often, hubEvery)
     const hubs = this.count('fieldCommand'), hubDue = this.t >= this.nextHub && hubs >= 1 && hubs < Math.round(PLAY / 16) && !sites.some((b) => b.type === 'fieldCommand');
     if (hubDue && p.credits > this.D.fieldCommand.cost + 500) {
-      this.nextHub = this.t + this.cfg.hubEvery * 0.3;
+      this.nextHub = this.t + this.cfg.hubEvery * 0.3 * (g.nations(this.me) ? this.landPace : 1);
       const spot = this.frontier();
       if (spot && g.autoPlace('fieldCommand', this.me, spot[0], spot[1], true)) g.startSite(g.blds[g.blds.length - 1]);
     }
@@ -744,7 +749,7 @@ export class AI {
   // WILD WEST: the Plains Nations raid as the Settlers' airships do, on horseback: a band of lancers rides for the economy they've
   // seen least guarded (power, gold camps and prospectors, oil), burns what it can and rides home when it's hurt. Power hurts
   // most: a Settlers' base short of it slows in everything. Their answer is the same as to any raid: towers and troops at home.
-  raid: { units: any[]; hp0: number } | null = null; nextRide = 300;
+  raid: { units: any[]; hp0: number } | null = null; nextRide = 150; // (from the first wave's time: the prospectors are the Settlers' engine early on)
   private riderRaid(idle: any[]) {
     const g = this.g; if (!g.nations(this.me)) return;
     if (this.raid) {
@@ -760,9 +765,9 @@ export class AI {
     if (this.t < this.nextRide || this.wave?.state === 'gather') return;
     this.nextRide = this.t + 20;
     const band = idle.filter((u) => u.type === 'tank' && !this.guards.has(u) && u.hp > u.def.hp * 0.8).slice(0, 10);
-    if (band.length < 6) return;
-    const prey: [number, number, number][] = [...[...this.known].filter((b) => this.rival(b.team) && b.dying < 0 && ['generator', 'reactor', 'scrapyard', 'derrick'].includes(b.type)).map((b) => [b.cx + 1, b.cy + 1, g.costOf(b.type, b.team) * (b.type === 'generator' || b.type === 'reactor' ? 2 : 1)] as [number, number, number]),
-      ...g.units.filter((u) => this.rival(u.team) && u.type === 'harvester' && g.seenBy(this.me, u.x, u.y)).map((u) => [u.x / CELL, u.y / CELL, 1200] as [number, number, number])];
+    if (band.length < 5) return;
+    const prey: [number, number, number][] = [...[...this.known].filter((b) => this.rival(b.team) && b.dying < 0 && ['generator', 'reactor', 'scrapyard', 'derrick'].includes(b.type)).map((b) => [b.cx + 1, b.cy + 1, g.costOf(b.type, b.team) * (b.type === 'derrick' ? 1 : 2)] as [number, number, number]),
+      ...g.units.filter((u) => this.rival(u.team) && u.type === 'harvester' && g.seenBy(this.me, u.x, u.y)).map((u) => [u.x / CELL, u.y / CELL, 2500] as [number, number, number])]; // (prospectors first: they're the gold)
     const [hx, hy] = this.home();
     const best = prey.map(([x, y, v]) => ({ x, y, s: v / 1000 - this.danger(x, y) * 1.2 - Math.hypot(x - hx, y - hy) * 0.01 })).filter((p) => this.danger(p.x, p.y) < band.length * 0.4).sort((a, b) => b.s - a.s)[0];
     if (!best || best.s <= 0) return;
