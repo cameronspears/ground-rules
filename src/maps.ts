@@ -5,7 +5,7 @@
 // seed: seedFrom hashes the words to the map's 64-bit seed, as it does any words a player types, so a name always makes
 // the same map, on any device, and these lists can change without moving a single map. (A typed number is its own seed,
 // as before: every one of the 18 quintillion is still there.)
-import { seedFrom, seedKey, kindOf, KINDS, PAINTER, WEST, type MapKind } from './terrain';
+import { seedFrom, seedKey, kindOf, KINDS, PAINTER, WEST, N, type MapKind } from './terrain';
 
 const A = ('AMBER ASHEN AUTUMN BITTER BLACK BLUE BOLD BRASS BRAVE BRIGHT BROKEN BRONZE BURNT CALM CEDAR CHALK CINDER CLEAR COLD COPPER CORAL CRIMSON CROOKED ' +
   'DARK DAWN DEEP DESERT DIRTY DRY DUSKY DUSTY EARLY EAST EMBER EMPTY FALLEN FAR FERAL FIERY FIRST FROSTY GENTLE GHOST GILDED GLASS GOLDEN GRAND GRASSY GREAT ' +
@@ -36,6 +36,14 @@ export const shines = (k: MapKind) => !WEST && (k.rare === 'RARE' || k.rare === 
 export function rollMap(kind = ''): Pick { for (let i = 0; i < 100000; i++) { const p = pickOf(randomName()); if (!kind || kindOfPick(p).id === kind) return p; } return pickOf(randomName()); }
 // a link that opens the game on this map (?seed= takes words or a number)
 export const shareLink = (p: Pick) => `${location.origin}${location.pathname}?seed=${encodeURIComponent(p.name.toLowerCase()).replace(/%20/g, '+')}`;
+
+// Featured maps: ten picked by hand from a hunt through a thousand seeds (each type's best, judged by eye). A name makes
+// a different map for three or four players or at another size, so they're only offered for a duel at the normal size.
+export const FEATURED: Pick[] = ['OLD SALMON CRAG', 'FIERY PEPPER SOUND', 'HOLLOW OTTER SOUND', 'SLOW MAGPIE WOLD', 'MARBLE SWAN SOUND',
+  'MARBLE RAVEN CREST', 'GREAT EAGLE DUNES', 'FROSTY SPRUCE FORD', 'ROSY BEAR PLAIN', 'CHALK KESTREL KNOLL'].map(pickOf);
+export const featuredFits = (players: number) => !WEST && players === 2 && N === 362;
+// the fixed list a filter flicks through ('saved' or 'featured'), or null for a type (or any): those roll new maps
+export const listOf = (filter: string, players: number): Pick[] | null => (filter === 'saved' ? savedMaps() : filter === 'featured' ? (featuredFits(players) ? FEATURED : []) : null);
 
 // ---- what's kept between visits: recent maps, saved maps, the types you've found ----
 const read = <T,>(key: string, none: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? '') ?? none; } catch { return none; } };

@@ -14,7 +14,7 @@ import { BUILDS, DEF, POWER, Production, BuildDef, Job, UPLINK_TIME, EMP_R, EMP_
 import { AI, Level, Plan, LEVELS } from './ai';
 import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta, makeBackup, readBackup, restoreBackup } from './save';
 import { teamColors, TEAMS, ModelDef, VB } from './models';
-import { type Pick, pickOf, randomName, kindOfPick, shines, rollMap, shareLink, recentMaps, noteRecent, savedMaps, isSaved, toggleSaved, foundKinds, noteFound, Previews, type Preview } from './maps';
+import { type Pick, pickOf, randomName, kindOfPick, shines, rollMap, shareLink, recentMaps, noteRecent, savedMaps, isSaved, FEATURED, featuredFits, listOf, toggleSaved, foundKinds, noteFound, Previews, type Preview } from './maps';
 import { findPath, sharedPath, roadRoute, pathStats, clear as clearLine } from './path';
 import { Territory } from './territory';
 import { audio, pick, useSide, type Pri } from './audio';
@@ -755,7 +755,7 @@ export class Game {
   titlePage: 'home' | 'setup' | 'map' = (() => { try { const p = sessionStorage.getItem('conquer-page'); sessionStorage.removeItem('conquer-page'); return p === 'setup' || p === 'map' ? p : 'home'; } catch { return 'home'; } })(); // the title's pages: the front page, the new game's settings, and the map picker (opened from the settings)
   // The map picker (maps.ts): the maps you've flicked through (trail, oldest first: the ones you last played, then this
   // one, then each new one), which one is showing (at: the map START will play), the next new one already rolled (ahead,
-  // so its picture is made before you ask), the type you asked for ('' any, 'saved' your saved maps, or a type's id),
+  // so its picture is made before you ask), the type you asked for ('' any, 'featured' the hand-picked maps, 'saved' your saved maps, or a type's id),
   // a name being typed (null: not typing), the last cheer for a rare find (name, when, and whether it's a new type), the
   // map whose picture was last shown (shown, last: kept up while the next one is made), a passing word (note), and a
   // press on the picture that may yet be a swipe (swipe)
@@ -1681,19 +1681,21 @@ export class Game {
     if (id === 'map:type') { P.typing = typing ? null : ''; audio.bloop(); return; }
     if (id === 'map:link') { const url = shareLink(this.chosen); void (this.phone && navigator.share ? navigator.share({ title: 'Ground Rules', text: `A map for Ground Rules: ${this.chosen.name}`, url }) : navigator.clipboard?.writeText(url))?.catch(() => {}); P.note = { text: this.phone && navigator.share ? '' : 'LINK COPIED: ANYONE WHO OPENS IT GETS THIS MAP', t: this.time }; audio.blip(); return; }
     if (id.startsWith('map:filter')) { // the type you ask for: a click on one (map:filter=caldera), or the next or last one you've found
-      const found = foundKinds(), order = ['', ...KINDS.filter((k) => found.has(k.id)).map((k) => k.id), ...(savedMaps().length ? ['saved'] : [])];
+      const found = foundKinds(), order = ['', ...(featuredFits(this.players) ? ['featured'] : []), ...KINDS.filter((k) => found.has(k.id)).map((k) => k.id), ...(savedMaps().length ? ['saved'] : [])];
       const f = id.includes('=') ? id.slice(id.indexOf('=') + 1) : order[(order.indexOf(P.filter) + (back ? order.length - 1 : 1)) % order.length];
-      if (f && f !== 'saved' && !found.has(f)) { P.note = { text: 'NOT FOUND YET: KEEP LOOKING, AND ONE DAY ONE WILL TURN UP', t: this.time }; audio.bloop(); return; }
+      const list = listOf(f, this.players);
+      if (f && !list && !found.has(f)) { P.note = { text: 'NOT FOUND YET: KEEP LOOKING, AND ONE DAY ONE WILL TURN UP', t: this.time }; audio.bloop(); return; }
       if (f === 'saved' && !savedMaps().length) { P.note = { text: 'NO SAVED MAPS YET: PRESS SAVE ON ONE YOU LIKE', t: this.time }; audio.bloop(); return; }
-      P.filter = f; P.ahead = rollMap(f === 'saved' ? '' : f);
-      if (f && (f === 'saved' || kindOfPick(this.chosen).id !== f)) this.nextMap(); else audio.blip(); // (a map of that type at once, unless this one is)
+      P.filter = f; P.ahead = rollMap(list ? '' : f);
+      if (f && (list ? !list.some((p) => p.seed === this.chosen.seed) : kindOfPick(this.chosen).id !== f)) this.nextMap(); else audio.blip(); // (a map of that type, or from that list, at once, unless this one is)
     }
   }
   // On to the next map: forward again through ones you've seen, or a new one (of the type asked for, or your next saved one)
   nextMap() {
     const P = this.picker;
     if (!P.filter && P.at < P.trail.length - 1) { P.at++; audio.blip(); return; }
-    if (P.filter === 'saved') { const l = savedMaps(), i = l.findIndex((p) => p.seed === this.chosen.seed); if (l.length) this.showMap(l[(i + 1) % l.length]); return; }
+    const l = listOf(P.filter, this.players);
+    if (l) { const i = l.findIndex((p) => p.seed === this.chosen.seed); if (l.length) this.showMap(l[(i + 1) % l.length]); return; }
     this.showMap(P.ahead); P.ahead = rollMap(P.filter);
   }
   showMap(p: Pick) { const P = this.picker; P.trail = [...P.trail.slice(0, P.at + 1).filter((q) => q.seed !== p.seed), p].slice(-100); P.at = P.trail.length - 1; audio.blip(); }
@@ -5532,6 +5534,7 @@ export class Game {
     const ctx = this.ctx, P = this.picker, cur = this.chosen, kind = kindOfPick(cur), phone = this.phone, t = this.time, FW = this.FW, FH = this.FH;
     ctx.fillStyle = 'rgba(8,8,10,0.66)'; ctx.fillRect(0, 0, FW, FH);
     this.menuRects = [];
+    if (P.filter === 'featured' && !featuredFits(this.players)) P.filter = ''; // (back to the settings for more players: the featured maps are duels)
     const bh = phone ? 34 : 26, rw = phone ? Math.max(150, Math.min(260, FW - 12 - 8 - Math.min(200, FH - 2 * 6 - 14 - bh - 8))) : 214;
     const s = 2 * Math.floor(Math.max(80, Math.min(phone ? 200 : 300, phone ? Math.min(FH - 12 - 14 - bh - 8, FW - 12 - 8 - rw) : FH - 120)) / 2), W = s + (phone ? 8 : 12) + rw;
     const ph = Math.max(236, s + 2), top = phone ? 2 : 14, H = top + (phone ? s : Math.max(s + 30, ph)) + 10 + bh, x0 = Math.round((FW - W) / 2), y0 = Math.max(4, Math.round((FH - H) / 2)), x1 = x0 + s + (phone ? 8 : 12), y = y0 + top;
@@ -5580,7 +5583,7 @@ export class Game {
       const nm = P.typing !== null ? P.typing + (Math.floor(t * 2) % 2 ? '_' : ' ') : cur.name; text(ctx, nm, x1, ry, C.cream, 1, C.ink); if (isSaved(cur)) text(ctx, '*', x1 + textWidth(nm) + 4, ry, C.gold, 1, C.ink); ry += 12;
       wrapTo(kind.note, rw).slice(0, Math.max(1, Math.floor((y + s - 2 * 38 - 8 - ry) / 10))).forEach((l) => { text(ctx, l, x1, ry, C.muted, 1, C.ink); ry += 10; });
       // tiles: the type asked for (turns both ways), save, share
-      const tw = Math.floor((rw - 4) / 2), th = 38, ty = y + s - 2 * th - 4, F = P.filter === 'saved' ? 'SAVED MAPS' : P.filter ? KINDS.find((k) => k.id === P.filter)!.name : 'ANY TYPE';
+      const tw = Math.floor((rw - 4) / 2), th = 38, ty = y + s - 2 * th - 4, F = P.filter === 'saved' ? 'SAVED MAPS' : P.filter === 'featured' ? 'FEATURED MAPS' : P.filter ? KINDS.find((k) => k.id === P.filter)!.name : 'ANY TYPE';
       if (!WEST) { this.menuRects.push({ id: 'map:filter<', x: x1, y: ty, w: Math.round(rw * 0.35), h: th }, { id: 'map:filter', x: x1 + Math.round(rw * 0.35), y: ty, w: rw - Math.round(rw * 0.35), h: th }); this.tile('MAP TYPE', F, x1, ty, rw, th, this.menuOver === 'map:filter'); }
       this.menuRects.push({ id: 'map:save', x: x1, y: ty + th + 4, w: tw, h: th }, { id: 'map:link', x: x1 + rw - tw, y: ty + th + 4, w: tw, h: th });
       this.tile('THIS MAP', isSaved(cur) ? 'SAVED *' : 'SAVE IT', x1, ty + th + 4, tw, th, this.menuOver === 'map:save', false, isSaved(cur));
@@ -5594,7 +5597,7 @@ export class Game {
         const found = foundKinds(), saved = savedMaps().length, head = `MAP TYPES: ${found.size} OF ${KINDS.length} FOUND`;
         ctx.fillStyle = C.metalD; ctx.fillRect(x1 + 6, ry - 4, rw - 12, 1);
         text(ctx, head, x1 + 8, ry, C.muted, 1, C.ink); ry += 12;
-        const rows: [string, string, string, string][] = [['', 'ANY TYPE', '', C.cream], ...KINDS.map((k) => [k.id, found.has(k.id) ? k.name : '???', `${k.weight}%`, rareC[k.rare]] as [string, string, string, string]), ['saved', `SAVED MAPS (${saved})`, '', C.gold]];
+        const rows: [string, string, string, string][] = [['', 'ANY TYPE', '', C.cream], ...(featuredFits(this.players) ? [['featured', `FEATURED MAPS (${FEATURED.length})`, '', C.gold] as [string, string, string, string]] : []), ...KINDS.map((k) => [k.id, found.has(k.id) ? k.name : '???', `${k.weight}%`, rareC[k.rare]] as [string, string, string, string]), ['saved', `SAVED MAPS (${saved})`, '', C.gold]];
         const rh = Math.max(8, Math.min(12, Math.floor((y + ph - 4 - ry) / rows.length)));
         for (const [id, label, odds, col] of rows) {
           const on = P.filter === id, hot = this.under(x1 + 4, ry - 2, rw - 8, rh), mine = id && id === kind.id, dim = label === '???' || (id === 'saved' && !saved);
