@@ -10,7 +10,7 @@ import { WILD, NATIONS, EXTRAS, saguaro, sagebrush, TITAN_STRIDE } from './west'
 import { BARKS as WEST_BARKS, LINES as WEST_LINES } from './west/radio';
 import { NATION_BARKS, NATION_LINES } from './west/nations-radio';
 const model = (key: string, make: () => ModelDef, nation = false) => (nation && NATIONS[key]) || (WEST && WILD[key]) || make; // WILD WEST: the frontier look of a model, where it has one (the Plains Nations' own, for a side that plays them)
-import { PRICE, Side, SIDES, SIDE_NOTE, SWARM_ROLE, SWARM_VS, SWARM_SHORT, SWARM_SEATS, swarmUnit, swarmBuild, DRONE, NESTS } from './swarm';
+import { PRICE, Side, SIDE_NOTE, SWARM_ROLE, SWARM_VS, SWARM_SHORT, SWARM_SEATS, swarmUnit, swarmBuild, DRONE, NESTS } from './swarm';
 import { BUILDS, DEF, POWER, Production, BuildDef, Job, UPLINK_TIME, EMP_R, EMP_STUN, CHARGE, INTERCEPT_RANGE, INTERCEPT_RELOAD, SCRAP_LOAD, HARVEST_RATE, UNLOAD_RATE, LAND_RATE, MARAUDER } from './build';
 import { AI, Level, Plan, LEVELS } from './ai';
 import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta } from './save';
@@ -135,7 +135,6 @@ const NOTICE = 4; // squares past its reach that a unit on an attack order notic
 const HOME_R = 20; // squares: how far round its Field Command a builder takes work
 const INTERCEPT = 9, LEASH = 12; // squares: how far off an idle unit goes out to meet an enemy it can see, and the most it strays from its spot doing it
 const RADAR_R = 30, SWEEP = 1.6, TAU = Math.PI * 2, RADAR_CANNON = 320, RADAR_FLAK = 300; // RADAR_CANNON: a cannon emplacement's reach inside its side's radar cover: past field guns (240) shelling defences a few squares in front of it
-const _r0 = 0; // radar reach in squares, and its sweep (radians a second: once round about every four seconds)
 const SIGHT_SCALE = 1.3; // fog of war a bit wider: everyone sees about a third further
 const SIGHT: Record<string, number> = { tank: 6, builder: 7, rifle: 5, rocket: 5, grenadier: 5, wall: 1, reactor: 5, gunship: 7, quad: 6, radar: 7, flakTower: 7, airfield: 6, colossus: 8, provingGround: 5, empCannon: 5, bomber: 7, scout: 9, artillery: 4, harvester: 4, workshop: 4, fieldCommand: 8, guardTower: 7, emplacement: 7, commTower: 24, powerPlant: 4, repairYard: 4 }; // how far each thing sees, in squares
 const SITE_GUNS: Record<string, number> = { uplink: 3, fuelDepot: 3, powerPlant: 2, motorPool: 2, commTower: 1, repairYard: 1, recruitOffice: 1 }; // marauder guns round each prize (town halls are left in peace)
@@ -2913,7 +2912,6 @@ export class Game {
     return false;
   }
 
-  updateCombat(dt: number) { const g = this.combatParts(dt); while (!g.next().done); }
   *combatParts(dt: number) {
     let n = 0;
     for (const u of [...this.units]) { this.fight(u, dt); if (++n % 64 === 0) yield; }
@@ -3529,7 +3527,7 @@ export class Game {
   // edges are soft and round, then stretched over the turned map. Explored ground stays clear.
   fogMask = document.createElement('canvas');
   buildFogMask() {
-    const m = this.fogMask, v = this.vis, t = this.terrain;
+    const m = this.fogMask, v = this.vis;
     if (m.width !== N) { m.width = N; m.height = N; }
     const a = new Float32Array(N * N);
     for (let i = 0; i < a.length; i++) a[i] = v[i] === 0 ? 1 : 0;
@@ -3799,7 +3797,7 @@ export class Game {
         cx.putImageData(img, 0, 0);
         return cv;
       });
-      const [csx, csy] = toScreen((px + 0.5) * CELL, (py + 0.5) * CELL);
+      const [, csy] = toScreen((px + 0.5) * CELL, (py + 0.5) * CELL);
       this.mountains.push({ img: imgs[1], imgs, x: minX, y: minY, sortY: csy });
     }
   }
@@ -3879,7 +3877,7 @@ export class Game {
         const k = Math.min(1.6, d / Math.max(20, F.h)), ux = (dx / d) * k, uy = (dy / d) * k;
         // start from whichever baked shadow already points nearest the right way, so it bends least
         const pm = !!sp.lit && ux * LIT_FALL[1][0] + uy * LIT_FALL[1][1] > ux * LIT_FALL[0][0] + uy * LIT_FALL[0][1];
-        const m = this.aim(sp.lit ? LIT_FALL[pm ? 1 : 0] : BAKED, { ux, uy });
+        this.aim(sp.lit ? LIT_FALL[pm ? 1 : 0] : BAKED, { ux, uy });
         lc.globalAlpha = 0.55 * (1 - d / R) + 0.15; // (a shadow under a flare still lets some light in: the night sky, the glow off the ground) lc.setTransform(m[0], m[1], m[2], m[3], Math.round(it.sx!), Math.round(it.sy!));
         lc.drawImage(sp.lit ? sp.lit.shadows[pm ? 1 : 0] : sp.shadow, -sp.sx, -sp.sy);
       }
@@ -4234,7 +4232,7 @@ export class Game {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const x = cx + dx, y = cy + dy; if (t.inside(x, y) && t.forest[t.idx(x, y)] && this.burning.size < 300 && !this.burning.has(t.idx(x, y))) this.lightSquare(t.idx(x, y)); }
   }
   lightSquare(i: number) {
-    const t = this.terrain, x = i % N, y = (i / N) | 0;
+    const x = i % N, y = (i / N) | 0;
     this.burning.set(i, 9 + Math.random() * 5);
     const [sx, sy] = toScreen((x + 0.5) * CELL, (y + 0.5) * CELL);
     this.fires.push({ x: sx, y: sy - 6, t: 10 + fx() * 4, s: 9 });
@@ -4592,7 +4590,7 @@ export class Game {
         if (b.hp >= b.max) { b.hp = b.max; for (const u of this.units) if (u.buildSite === b) u.buildSite = null; }
         continue;
       }
-      const team = b.team, pw = this.powers[team];
+      const team = b.team;
       const lodge = this.nations(team), cost = d.cost * (lodge ? LODGE_COST : 1); // (WILD WEST: a lodge goes up quicker and cheaper)
       const rate = (Math.min(crew, 3) / d.time) * this.powerEff(team) * (team === 0 ? this.R.build ?? 1 : 1) * (lodge ? LODGE_SPEED : 1);
       const pay = Math.min(cost * rate * dt, this.prods[team].credits, cost * (1 - b.rise));
@@ -5694,7 +5692,6 @@ export class Game {
   told = new Set<string>();
   justInTime() {
     if (!this.hints) return;
-    const busy = Object.values(this.prod.queues).some((q) => q.length) || this.blds.some((b) => b.team === 0 && b.rise < 1 && b.dying < 0);
     this.idleCash = this.prod.credits >= 2500 && !this.R.endless && !this.R.auto && this.spend === 'hand' && this.owns('barracks') ? this.idleCash + 1 : 0; // seconds money has sat piling up while you spend by hand (once there's somewhere to spend it: before that, the steps say what to build). Queuing a rifleman used to hush it while $16,000 sat there
     const tell = (k: string, line: string) => { if (this.told.has(k)) return false; this.told.add(k); this.bark = { who: 'Tip', line, t: 6 }; return true; };
     if ((this.territory.area.get(0) ?? 0) > 0 && this.owns('fieldCommand') && tell('border', 'The blue line is your border. Land inside it earns money. Build outward and it follows: buildings link to any of yours a few squares away.')) return;

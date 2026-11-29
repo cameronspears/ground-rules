@@ -69,7 +69,7 @@ export function useSide(side: string) {
   if (!WEST || side !== 'nations') return;
   VOICES = './west/nations-voice/';
   for (const k of Object.keys(ACK)) delete ACK[k]; Object.assign(ACK, NATION_ACK);
-  for (const [re, set] of SAY) if (set === PIONEER.complete) set.splice(0, set.length, ...NATION_BUILDER.complete); else if (set === PIONEER.queued) set.splice(0, set.length, ...NATION_BUILDER.queued); else if (set === PIONEER.logs) set.splice(0, set.length, ...NATION_BUILDER.logs); else if (set === PIONEER.place) set.splice(0, set.length, ...NATION_BUILDER.place);
+  for (const [, set] of SAY) if (set === PIONEER.complete) set.splice(0, set.length, ...NATION_BUILDER.complete); else if (set === PIONEER.queued) set.splice(0, set.length, ...NATION_BUILDER.queued); else if (set === PIONEER.logs) set.splice(0, set.length, ...NATION_BUILDER.logs); else if (set === PIONEER.place) set.splice(0, set.length, ...NATION_BUILDER.place);
   SAY.unshift([/^Ready for duty/, null]);
 }
 // Anything else gets one of the speaker's own plain acknowledgements, never the same one twice running.

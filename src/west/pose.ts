@@ -3,6 +3,7 @@
 // game plays the frames while a unit moves, and all the time for a building. While a frame is being built, `pose.t`
 // says how far through the loop it is (0 to 1); the rest of the time it's -1 and every model stands still.
 import { VB, type ModelDef } from '../models';
+import { hash3 } from '../hash';
 
 export const pose = { t: -1 };
 
@@ -27,4 +28,21 @@ export function widen(make: () => ModelDef, yard: (b: VB) => void): () => ModelD
     const lay = (v: VB) => { const o = new VB(); yard(o); v.each((x, y, z, c) => o.set(x + off, y, z + off, c)); return o; };
     return { ...d, body: lay(d.body), frames: d.frames?.map(lay), bodyPivot: [d.bodyPivot[0] + off, d.bodyPivot[1], d.bodyPivot[2] + off] };
   };
+}
+
+// A thick line of blocks from one point to another (struts, poles, lances)
+export function line(b: VB, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, col: (x: number, y: number, z: number, t: number) => number) {
+  const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0)) * 1.5) || 1;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, x = Math.round(x0 + (x1 - x0) * t), y = Math.round(y0 + (y1 - y0) * t), z = Math.round(z0 + (z1 - z0) * t);
+    for (let a = -r; a <= r; a++) for (let c = -r; c <= r; c++) for (let e = -r; e <= r; e++) b.set(x + a, y + c, z + e, col(x + a, y + c, z + e, t));
+  }
+}
+// A heap: rounded, rough, coloured by c (which gets a dice roll per block)
+export function heap(b: VB, cx: number, cz: number, rx: number, rz: number, h: number, c: (x: number, y: number, z: number, roll: number) => number) {
+  for (let dx = -rx; dx <= rx; dx++) for (let dz = -rz; dz <= rz; dz++) {
+    const e = 1 - Math.hypot(dx / rx, dz / rz); if (e <= 0) continue;
+    const hh = Math.round(e * h + hash3(cx + dx, 7, cz + dz) * 1.2);
+    for (let y = 1; y <= hh; y++) b.set(cx + dx, y, cz + dz, c(cx + dx, y, cz + dz, hash3(cx + dx, y, cz + dz)));
+  }
 }

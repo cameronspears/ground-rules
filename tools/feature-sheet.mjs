@@ -3,20 +3,10 @@
 // can't. Buildings are drawn by the game, not the painter, so their footprints are outlined (red for
 // dams, with an arrow the way the water runs; yellow for others).
 //   node tools/feature-sheet.mjs [maps=6] [firstSeed=1]   ->  tools/out/<kind>.png
-import { load } from './load.mjs';
-import { deflateSync } from 'node:zlib';
+import { load, png } from './load.mjs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
 const W = 220, H = 150, COLS = 4;
-const crcT = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-function png(w, h, rgb) {
-  const raw = Buffer.alloc((w * 3 + 1) * h);
-  for (let y = 0; y < h; y++) { raw[y * (w * 3 + 1)] = 0; rgb.copy(raw, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3); }
-  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
-}
 
 const n = +(process.argv[2] ?? 6), first = +(process.argv[3] ?? 1);
 const { mods: [TER], close } = await load('/src/terrain.ts');

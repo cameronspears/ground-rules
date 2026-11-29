@@ -9,7 +9,6 @@ import type { Game } from './game';
 import { WEAPONS } from './combat';
 import { BuildDef, UPLINK_TIME, EMP_TIME, INTERCEPT_RANGE, MARAUDER } from './build';
 import { CELL, N, PLAY, T } from './terrain';
-import { findPath } from './path';
 
 export type Level = 'easy' | 'normal' | 'hard' | 'brutal';
 // Difficulty is how well it plays, never extra money or speed: it plays by your rules. Wave, grow, infantry and easy's
@@ -293,7 +292,7 @@ export class AI {
   // its own army. One hub at a time, once it can afford most of it. (It used to set towers in an arc and, much later,
   // lay sandbags of its own, so its lines rarely appeared.)
   private planTowns() {
-    const g = this.g, p = g.prods[this.me], [ex, ey] = g.terrain.bases[g.baseOf(this.foe)], t = g.terrain;
+    const g = this.g, [ex, ey] = g.terrain.bases[g.baseOf(this.foe)], t = g.terrain;
     if (!this.cfg.towers || !this.count('barracks') || this.t < 180 || g.barred('line', this.me)) return; // (WILD WEST: the Plains Nations lay no lines: it used to lay them towers and barricades they can't build)
     for (const h of g.blds) {
       if (h.team !== this.me || h.type !== 'fieldCommand' || h.rise < 1 || h.dying >= 0 || this.planned.get(h)) continue;
@@ -373,7 +372,7 @@ export class AI {
   // Bridges: the better players drop one under an enemy force crossing it (only what they can see),
   // and every level rebuilds a fallen bridge near its own ground when it can spare the money.
   private bridges(idle: any[]) {
-    const g = this.g, t = g.terrain;
+    const g = this.g;
     if (this.cfg.anticipate) for (const b of g.blds) {
       if (b.type !== 'bridge' || b.team !== 2 || b.rise < 1 || b.dying >= 0) continue;
       let value = 0; const [bx, by] = g.posOf(b);
@@ -694,7 +693,7 @@ export class AI {
     //   units swing round and strike from the side they don't face;
     // - pincer: two halves close from two directions at once, splitting the defenders' fire;
     // - and the field guns always set up behind the line, shelling from range.
-    const R = 13 * CELL, dx = ox - target[0], dy = oy - target[1], dl = dm.hypot(dx, dy) || 1, toUs = dm.atan2(dy, dx);
+    const R = 13 * CELL, dx = ox - target[0], dy = oy - target[1], toUs = dm.atan2(dy, dx);
     const at = (a: number, r = R): [number, number] => [target[0] + dm.cos(a) * r, target[1] + dm.sin(a) * r];
     const guns = ground.filter((u) => u.type === 'artillery'), fast = ground.filter((u) => u.type === 'scout' || (u.type === 'tank' && u.id % 2 === 0)), rest = ground.filter((u) => !guns.includes(u));
     const defs = g.blds.filter((b) => this.rival(b.team) && b.dying < 0 && DEFENCES.includes(b.type) && dm.hypot((b.cx + 1) * CELL - target[0], (b.cy + 1) * CELL - target[1]) < 12 * CELL);

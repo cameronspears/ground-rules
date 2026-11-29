@@ -6,7 +6,7 @@
 // supporting piece in most, the centre only of the Warrior Lodge.
 // Facing +X like every model; the front (doors) faces south (+Z), as in base.ts.
 import { VB, TEAM, TEAM_D, TEAM_L, ModelDef } from '../models';
-import { animate, pose, widen } from './pose';
+import { animate, pose, widen, heap } from './pose';
 import { hash3 } from '../hash';
 import { tower } from '../art';
 
@@ -130,14 +130,6 @@ function brush(b: VB, x0: number, z0: number, x1: number, z1: number, h: number,
     if (along % 6 === 0) { for (let y = 1; y <= h + 2; y++) b.set(x, y, z, y >= h + 1 ? TEAM : POLE); continue; } // stakes, their tops painted
     for (let y = 1; y <= top; y++) if (y < top || hash3(x, y, z) < 0.7) b.set(x, y, z, BRUSH[Math.floor(hash3(x, y + 3, z) * BRUSH.length)]);
     if (along % 6 === 3) b.set(x, Math.max(2, top - 1), z, TEAM); // a painted tie
-  }
-}
-// A heap: rounded, rough, coloured by c (which gets a dice roll per block)
-function heap(b: VB, cx: number, cz: number, rx: number, rz: number, h: number, c: (x: number, y: number, z: number, roll: number) => number) {
-  for (let dx = -rx; dx <= rx; dx++) for (let dz = -rz; dz <= rz; dz++) {
-    const e = 1 - Math.hypot(dx / rx, dz / rz); if (e <= 0) continue;
-    const hh = Math.round(e * h + hash3(cx + dx, 7, cz + dz) * 1.2);
-    for (let y = 1; y <= hh; y++) b.set(cx + dx, y, cz + dz, c(cx + dx, y, cz + dz, hash3(cx + dx, y, cz + dz)));
   }
 }
 // A round shield in the x-y plane at depth z (facing +z): the side's colour, a pale band, a dark boss, rawhide rim,

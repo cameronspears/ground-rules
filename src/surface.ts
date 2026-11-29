@@ -74,16 +74,7 @@ export class Surface extends SpriteBatch {
 
   private more() {
     const gl = this.gl;
-    const compile = (vs: string, fs: string) => {
-      const p = gl.createProgram()!;
-      for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
-        const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
-        gl.attachShader(p, s);
-      }
-      gl.linkProgram(p); return p;
-    };
-    this.qProg = compile(VQ, FQ); this.tProg = compile(VT, FT); this.pProg = compile(VP, FP);
+    this.qProg = this.compile(VQ, FQ); this.tProg = this.compile(VT, FT); this.pProg = this.compile(VP, FP);
     this.tBuf = gl.createBuffer()!; this.tVao = gl.createVertexArray()!; gl.bindVertexArray(this.tVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.tBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
     this.scene = []; this.sw = this.sh = 0; this.small = null; this.bigs.clear(); this.loc.clear();
@@ -328,12 +319,7 @@ export class Surface extends SpriteBatch {
     this.flush();
     const gl = this.gl, w = this.w, h = this.h;
     if (a > 0) {
-      if (this.fboW !== w || this.fboH !== h) {
-        gl.bindTexture(gl.TEXTURE_2D, this.fboTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
-        this.fboW = w; this.fboH = h;
-      }
+      this.sizeShadowLayer(w, h);
       const stencil = gl.isEnabled(gl.STENCIL_TEST); gl.disable(gl.STENCIL_TEST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 1);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
