@@ -8,12 +8,14 @@ import { CHALLENGES, RIVALS, CHALLENGE, graded } from './challenges';
 import { hash3 } from './hash';
 
 // ---- what a battle was, as the record keeps it ----
-export interface BattleInfo { rules: string; level: string; side: string; players: number; lesson: boolean; challenge?: string } // lesson: Learn to Play has been finished; challenge: a challenge battle's id
+export interface BattleInfo { rules: string; level: string; side: string; players: number; lesson: boolean; challenge?: string; mode?: string } // lesson: Learn to Play has been finished; challenge: a challenge battle's id; mode: 'teams' for a 2 v 2
+// A real victory over the enemy: a challenge whose goal was only to hold out or hold the uplink doesn't count as beating them
+export const beat = (info: BattleInfo, end: 'won' | 'lost' | null) => end === 'won' && (CHALLENGE[info.challenge ?? '']?.goal ?? 'win') === 'win';
 export interface Battle extends BattleInfo {
   at: number; won: boolean; time: number; // when it ended; the battle's real length in seconds (Blitz runs three to the minute)
   kills: number; lost: number; built: number; razed: number; caps: number; earned: number; peakArmy: number; peakLand: number;
   mvp: { type: string; kills: number; rank: number }; chart: number[][]; medals: string[]; xp: number;
-  chal?: { grade: number; score: number; better: boolean }; // a challenge battle: how it went, and whether it beat your best
+  chal?: { grade: number; score: number; better: boolean; first?: boolean }; // a challenge battle: how it went, whether it beat your best, and whether it was the first time through (what opens the next)
   orders?: string[]; // weekly orders it completed
 }
 export interface Career {
@@ -31,11 +33,14 @@ export interface Career {
 }
 const KEY = 'conquer-career', HISTORY = 30;
 const fresh = (): Career => ({ v: 1, xp: 0, battles: 0, wins: 0, time: 0, streak: 0, bestStreak: 0, tot: {}, units: {}, by: {}, rec: {}, played: [], chal: {}, orders: { week: 0, done: [] }, medals: {}, seen: 0, paint: 'field', trim: 'red', history: [] });
-export function loadCareer(): Career {
-  try { const c = JSON.parse(localStorage.getItem(KEY) || 'null'); if (c?.v === 1) return { ...fresh(), ...c }; } catch {}
-  return fresh();
-}
+export function loadCareer(): Career { try { return readCareer(localStorage.getItem(KEY)); } catch { return fresh(); } }
+export function readCareer(json: string | null | undefined): Career { try { const c = JSON.parse(json || 'null'); if (c?.v === 1) return { ...fresh(), ...c }; } catch {} return fresh(); }
 export function saveCareer(c: Career) { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch {} }
+// Another tab of the game that writes the record: take its copy, so this tab's next write adds to it rather than wiping it out
+export function watchCareer(take: (c: Career) => void) { addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) take(loadCareer()); }); }
+// Once there's a battle on record, ask the browser to keep this site's data for good rather than clear it to make room
+// (Chrome and Safari decide quietly; Firefox asks the player once)
+function keepForGood() { try { if (typeof document !== 'undefined') void navigator.storage?.persisted?.().then((yes) => yes || navigator.storage.persist()); } catch {} }
 
 export const LEVELS = ['easy', 'normal', 'hard', 'brutal'];
 const atLeast = (level: string, min: string) => LEVELS.indexOf(level) >= LEVELS.indexOf(min);
@@ -50,7 +55,7 @@ export const realTime = (st: Stats, pace: number) => st.time / pace;
 // it ends. grade: 1 bronze, 2 silver, 3 gold. Nothing is earned in Sandbox, where money never runs out.
 export interface Check { st: Stats; info: BattleInfo; c: Career; end: 'won' | 'lost' | null; real: number } // c: the record with this battle counted in
 export interface Medal { id: string; name: string; how: string; grade: 1 | 2 | 3; group: string; test: (k: Check) => [number, number] }
-const won = (k: Check, min = 'easy') => k.end === 'won' && atLeast(k.info.level, min);
+const won = (k: Check, min = 'easy') => beat(k.info, k.end) && atLeast(k.info.level, min);
 const yes = (b: boolean): [number, number] => [b ? 1 : 0, 1];
 const tally = (have: number, need: number): [number, number] => [Math.min(have, need), need];
 const bestSurvived = (k: Check) => Math.max(k.c.rec.nightmare ?? 0, k.info.rules === 'nightmare' ? k.real : 0);
@@ -60,7 +65,7 @@ export const MEDALS: Medal[] = [
   { id: 'normal', name: 'A REAL FIGHT', how: 'BEAT A NORMAL ENEMY.', grade: 1, group: 'VICTORY', test: (k) => yes(won(k, 'normal')) },
   { id: 'hard', name: 'HARD WON', how: 'BEAT A HARD ENEMY.', grade: 2, group: 'VICTORY', test: (k) => yes(won(k, 'hard')) },
   { id: 'brutal', name: 'NO MERCY', how: 'BEAT A BRUTAL ENEMY.', grade: 3, group: 'VICTORY', test: (k) => yes(won(k, 'brutal')) },
-  { id: 'ffa', name: 'ALL COMERS', how: 'WIN AGAINST THREE ENEMIES AT ONCE.', grade: 2, group: 'VICTORY', test: (k) => yes(won(k) && k.info.players >= 4) },
+  { id: 'ffa', name: 'ALL COMERS', how: 'WIN AGAINST THREE ENEMIES AT ONCE.', grade: 2, group: 'VICTORY', test: (k) => yes(won(k) && k.info.players >= 4 && k.info.mode !== 'teams') },
   { id: 'streak3', name: 'ON A ROLL', how: 'WIN 3 BATTLES IN A ROW AGAINST NORMAL OR HARDER.', grade: 2, group: 'VICTORY', test: (k) => tally(k.c.bestStreak, 3) },
   { id: 'streak10', name: 'UNSTOPPABLE', how: 'WIN 10 BATTLES IN A ROW AGAINST NORMAL OR HARDER.', grade: 3, group: 'VICTORY', test: (k) => tally(k.c.bestStreak, 10) },
   { id: 'fast', name: 'LIGHTNING WAR', how: 'WIN IN UNDER 20 MINUTES AGAINST NORMAL OR HARDER (NOT IN BLITZ).', grade: 2, group: 'VICTORY', test: (k) => yes(won(k, 'normal') && k.info.rules !== 'blitz' && k.real < 1200) },
@@ -190,8 +195,8 @@ export const ORDERS: Order[] = [
   { id: 'flank50', text: 'LAND 50 SIDE OR REAR HITS ON ARMOUR IN ONE BATTLE', xp: 500, test: (st) => tally(st.flanks, 50) },
   { id: 'army100', text: 'FIELD 100 FIGHTING UNITS AT ONCE', xp: 500, test: (st) => tally(st.peakArmy, 100) },
   { id: 'hubs6', text: 'HAVE 6 FIELD COMMANDS STANDING AT ONCE', xp: 500, test: (st) => tally(st.peakHubs, 6) },
-  { id: 'winhard', text: 'WIN AGAINST A HARD OR BRUTAL ENEMY', xp: 800, test: (_, info, end) => yes(end === 'won' && atLeast(info.level, 'hard')) },
-  { id: 'winfast', text: 'WIN IN UNDER 25 MINUTES (NORMAL OR HARDER, NOT BLITZ)', xp: 800, test: (_, info, end, real) => yes(end === 'won' && atLeast(info.level, 'normal') && info.rules !== 'blitz' && real < 1500) },
+  { id: 'winhard', text: 'WIN AGAINST A HARD OR BRUTAL ENEMY', xp: 800, test: (_, info, end) => yes(beat(info, end) && atLeast(info.level, 'hard')) },
+  { id: 'winfast', text: 'WIN IN UNDER 25 MINUTES (NORMAL OR HARDER, NOT BLITZ)', xp: 800, test: (_, info, end, real) => yes(beat(info, end) && atLeast(info.level, 'normal') && info.rules !== 'blitz' && real < 1500) },
   { id: 'special', text: 'WIN A CHALLENGE OR BEAT A RIVAL', xp: 700, test: (_, info, end) => yes(end === 'won' && !!CHALLENGE[info.challenge ?? '']) },
 ];
 export const weekNo = (at = Date.now()) => Math.floor((at / 86400000 + 3) / 7); // (weeks from Monday 29 December 1969: the turn of each week is Monday)
@@ -223,21 +228,22 @@ export function withBattle(c0: Career, st: Stats, info: BattleInfo, end: 'won' |
   for (const k of SUMMED) add(k, st[k]);
   add('giants', (st.slain.colossus ?? 0));
   if (!sandbox) [st.made, st.kills, st.fell].forEach((r, j) => { for (const [k, n] of Object.entries(r)) (c.units[k] ??= [0, 0, 0])[j] += n; });
-  c.time += real;
+  if (!sandbox) c.time += real;
   const best = (k: string, v: number) => { if (!sandbox && v > (c.rec[k] ?? 0)) c.rec[k] = v; };
   best('mostKills', kills); best('peakArmy', st.peakArmy); best('peakLand', st.peakLand); best('peakHubs', st.peakHubs); best('earned', Math.round(st.earned));
   best('ace', st.mvp.kills); best('flanks', st.flanks); best('hearts', st.hearts); best('caps', st.caps); best('crates', st.crates);
   if (info.rules === 'nightmare') best('nightmare', Math.floor(real));
   if (end) {
+    if (!c.played.includes(info.rules)) c.played.push(info.rules); // (WORLD TOUR: Sandbox counts here, and nowhere else)
+    const ch = CHALLENGE[info.challenge ?? '']; if (ch) { const g = graded(ch, end === 'won', real), was = c.chal[ch.id]; if (beats(ch.goal, g, was)) c.chal[ch.id] = g; }
+    if (sandbox) return c; // (endless money: no battles, wins, streaks or time for the record)
     c.battles++; best('longest', Math.floor(real));
-    if (!c.played.includes(info.rules)) c.played.push(info.rules);
     const tick = (k: string) => { const r = (c.by[k] ??= [0, 0]); r[end === 'won' ? 0 : 1]++; };
     tick('level:' + info.level); tick('mode:' + info.rules); tick('side:' + info.side);
-    const ch = CHALLENGE[info.challenge ?? '']; if (ch) { const g = graded(ch, end === 'won', real), was = c.chal[ch.id]; if (beats(ch.goal, g, was)) c.chal[ch.id] = g; }
     if (end === 'won') {
       c.wins++;
-      if (!sandbox && (!c.rec.fastestWin || real < c.rec.fastestWin)) c.rec.fastestWin = Math.floor(real);
-      if (atLeast(info.level, 'normal')) { c.streak++; c.bestStreak = Math.max(c.bestStreak, c.streak); }
+      if (beat(info, end) && (!c.rec.fastestWin || real < c.rec.fastestWin)) c.rec.fastestWin = Math.floor(real);
+      if (beat(info, end) && atLeast(info.level, 'normal')) { c.streak++; c.bestStreak = Math.max(c.bestStreak, c.streak); } // (holding out isn't beating them: a streak goes on, untouched)
     } else c.streak = 0;
   }
   return c;
@@ -268,8 +274,9 @@ export function recordBattle(c0: Career, st: Stats, info: BattleInfo, end: 'won'
   const ch = CHALLENGE[info.challenge ?? ''], cg = ch ? graded(ch, end === 'won', real) : null, chalXp = !cg ? 0 : ch!.rival ? (cg.grade && !c0.chal[ch!.id] ? 300 * (RIVALS.indexOf(ch!) + 1) : 0) : CHAL_XP[cg.grade] - CHAL_XP[c0.chal[ch!.id]?.grade ?? 0]; // (a rival pays once, more the higher up the ladder; a challenge pays for each grade the first time you reach it)
   const xp = sandbox ? 0 : battleXp(st, real, end === 'won', info.level) + medals.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0) + Math.max(0, chalXp); // (what this battle earned, shown on its report)
   c.xp += xp - during.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0); // (those earned along the way were given then)
-  const battle: Battle = { ...info, at: Date.now(), won: end === 'won', time: Math.floor(real), kills: sum(st.slain), lost: st.lost[0], built: st.built[0], razed: st.razed[0], caps: st.caps, earned: Math.round(st.earned), peakArmy: st.peakArmy, peakLand: st.peakLand, mvp: { type: st.mvp.type, kills: st.mvp.kills, rank: st.mvp.rank }, chart: st.chart, medals: [...new Set(medals)], xp, ...(ch && cg ? { chal: { ...cg, better: beats(ch.goal, cg, c0.chal[ch.id]) } } : {}) };
+  const battle: Battle = { ...info, at: Date.now(), won: end === 'won', time: Math.floor(real), kills: sum(st.slain), lost: st.lost[0], built: st.built[0], razed: st.razed[0], caps: st.caps, earned: Math.round(st.earned), peakArmy: st.peakArmy, peakLand: st.peakLand, mvp: { type: st.mvp.type, kills: st.mvp.kills, rank: st.mvp.rank }, chart: st.chart, medals: [...new Set(medals)], xp, ...(ch && cg ? { chal: { ...cg, better: beats(ch.goal, cg, c0.chal[ch.id]), first: cg.grade > 0 && !c0.chal[ch.id] } } : {}) };
   c.history = [battle, ...c.history].slice(0, HISTORY);
   saveCareer(c);
+  keepForGood();
   return { c, battle, rankWas };
 }

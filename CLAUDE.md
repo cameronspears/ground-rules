@@ -11,6 +11,7 @@ When a change adds, removes or retunes a unit or building, update the lanes tabl
 ## Where things live
 
 - `src/game.ts`: the game itself (units, buildings, combat, drawing, input, HUD).
+- `src/hud.ts`: the war room: the fronts strip across the top of the battlefield (one card per fight) and the badges for what's waiting on you. Page-only; it reads the game and never changes play.
 - `src/ai.ts`: the computer opponent.
 - `src/build.ts`: costs, build times, production, economy constants.
 - `src/combat.ts`: weapons, damage and building health.

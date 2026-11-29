@@ -109,3 +109,27 @@ export async function readSave(slot: Slot): Promise<{ meta: SaveMeta; data: any 
 }
 export function saveMetas(): Partial<Record<Slot, SaveMeta>> { try { return JSON.parse(localStorage.getItem('conquer-saves') || '{}') ?? {}; } catch { return {}; } }
 export function forgetSave(slot: Slot) { const all = saveMetas(); delete all[slot]; try { localStorage.setItem('conquer-saves', JSON.stringify(all)); } catch {} }
+
+// ---- a backup file: everything this browser keeps for you (the service record, settings, saved battles) ----
+// To keep it safe from a cleared browser, or carry it to another device. Restoring replaces what's here with what's in it.
+export interface Backup { game: 'ground-rules'; v: 1; at: number; keys: Record<string, string>; saves: Partial<Record<Slot, { meta: SaveMeta; gz: string }>> } // keys: every conquer-* setting; gz: a save's gzipped JSON, base64
+const SLOTS: Slot[] = ['save', 'auto'];
+const ours = () => Object.keys(localStorage).filter((k) => k.startsWith('conquer-') && k !== 'conquer-saves'); // (the saves' notes are made again from the saves themselves)
+const toB64 = (a: Uint8Array) => { let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+export async function makeBackup(): Promise<Backup> {
+  const keys: Record<string, string> = {}; for (const k of ours()) keys[k] = localStorage.getItem(k)!;
+  const saves: Backup['saves'] = {};
+  for (const slot of SLOTS) { const rec = await idb<{ meta: SaveMeta; blob: Blob } | undefined>('readonly', (s) => s.get(slot)).catch(() => undefined); if (rec) saves[slot] = { meta: rec.meta, gz: toB64(new Uint8Array(await rec.blob.arrayBuffer())) }; }
+  return { game: 'ground-rules', v: 1, at: Date.now(), keys, saves };
+}
+export function readBackup(text: string): Backup | null { // null: not one of ours
+  try { const b = JSON.parse(text); return b?.game === 'ground-rules' && b.v === 1 && b.keys && typeof b.keys === 'object' && b.saves && typeof b.saves === 'object' ? b : null; } catch { return null; }
+}
+export async function restoreBackup(b: Backup) {
+  for (const slot of SLOTS) { const s = b.saves[slot]; await idb('readwrite', (st) => (s ? st.put({ meta: s.meta, blob: new Blob([fromB64(s.gz)]) }, slot) : st.delete(slot))); }
+  for (const k of ours()) localStorage.removeItem(k);
+  for (const [k, v] of Object.entries(b.keys)) if (k.startsWith('conquer-') && typeof v === 'string') localStorage.setItem(k, v);
+  const metas: Partial<Record<Slot, SaveMeta>> = {}; for (const slot of SLOTS) if (b.saves[slot]) metas[slot] = b.saves[slot]!.meta;
+  localStorage.setItem('conquer-saves', JSON.stringify(metas));
+}

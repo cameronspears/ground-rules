@@ -2,6 +2,7 @@
 // toast): drawn as pixel art straight into the interface layer, like the rest of the menus. What it shows comes from
 // career.ts; where things are clickable it tells the game through Host.rect, and the game says what was clicked.
 import { C, panel, rivets, inset } from './ui';
+import type { Backup } from './save';
 import { text, textWidth } from './font';
 import type { Stats } from './game';
 import { CHALLENGES, RIVALS, CHALLENGE, type Challenge } from './challenges';
@@ -16,7 +17,9 @@ export interface Host {
 }
 export type Tab = 'overview' | 'battles' | 'medals' | 'rivals' | 'challenges' | 'armoury';
 export const TABS: [Tab, string][] = [['overview', 'OVERVIEW'], ['battles', 'BATTLES'], ['medals', 'MEDALS'], ['rivals', 'RIVALS'], ['challenges', 'CHALLENGES'], ['armoury', 'ARMOURY']];
-export interface View { tab: Tab; sel: number } // sel: the battle picked on BATTLES
+export interface View { tab: Tab; sel: number; keep?: Keep } // sel: the battle picked on BATTLES; keep: where backing up or restoring stands
+// Backing up and restoring, on OVERVIEW's bottom line: a restore waits on a yes (it replaces this record); either ends with a word for a few seconds
+export type Keep = { step: 'ask'; from: Career; at: number; data: Backup } | { step: 'said'; text: string; t: number }; // from, at: the backup's record and when it was made
 
 export const clock = (s: number) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`; };
 export const num = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -152,12 +155,22 @@ export function drawRecords(H: Host, c: Career, v: View) {
   best.forEach((m, i) => medalIcon(ctx, m, mx + cw + i * 19, y, true, t));
   y += 34;
   const ctxArea = { x: x0, y, w: W, h: Math.round((H.FH - tall) / 2) + tall - y };
-  if (v.tab === 'overview') overview(H, c, ctxArea);
+  if (v.tab === 'overview') { overview(H, c, { ...ctxArea, h: ctxArea.h - 20 }); keepLine(H, c, v, ctxArea.x, ctxArea.y + ctxArea.h - 16, ctxArea.w); }
   if (v.tab === 'battles') battles(H, c, v, ctxArea);
   if (v.tab === 'medals') medalsTab(H, c, ctxArea);
   if (v.tab === 'armoury') armoury(H, c, ctxArea);
   if (v.tab === 'challenges') challengesTab(H, c, ctxArea);
   if (v.tab === 'rivals') rivalsTab(H, c, ctxArea);
+}
+// The bottom line: this record lives in this browser only, so offer a file to keep it safe or move it (and, restoring, ask first)
+const summary = (c: Career) => `${RANKS[rankOf(c.xp)]}, ${num(c.battles)} BATTLE${c.battles === 1 ? '' : 'S'}, ${Object.keys(c.medals).length} MEDAL${Object.keys(c.medals).length === 1 ? '' : 'S'}`;
+function keepLine(H: Host, c: Career, v: View, x: number, y: number, w: number) {
+  const k = v.keep, ctx = H.ctx, said = k?.step === 'said' && H.time - k.t < 6 ? k.text : '';
+  const pair = k?.step === 'ask' ? [['rec:replace', 'REPLACE'], ['rec:cancel', 'CANCEL']] : [['rec:backup', 'BACK UP'], ['rec:restore', 'RESTORE']];
+  let bx = x + w; for (const [id, label] of [...pair].reverse()) { const bw = textWidth(label) + 16; bx -= bw; button(H, id, label, bx, y, bw, 15, false, id === 'rec:replace'); bx -= 4; }
+  const words = k?.step === 'ask' ? `REPLACE THIS RECORD (${summary(c)}) WITH THE BACKUP FROM ${ago(k.at)} (${summary(k.from)})?` : said || 'YOUR RECORD AND SAVES LIVE IN THIS BROWSER ONLY. BACK UP TO KEEP THEM SAFE OR MOVE DEVICES.';
+  const lines = wrap(words, bx - x - 6).slice(0, 2);
+  lines.forEach((l, i) => text(ctx, l, x, y + (lines.length === 1 ? 4 : i * 9), k?.step === 'ask' || said ? C.gold : C.muted, 1, C.ink));
 }
 function button(H: Host, id: string, label: string, x: number, y: number, w: number, h: number, on: boolean, glow = false) {
   const ctx = H.ctx, hot = over(H, x, y, w, h);
@@ -200,7 +213,7 @@ function overview(H: Host, c: Career, a: Area) {
   };
   LEVELS.forEach((lv, i) => wl('level:' + lv, lv.toUpperCase(), y + 17 + i * 10, C.ok));
   head(ctx, 'IN EACH MODE', a.x + 6, y + 60, lw - 12);
-  ['standard', 'blitz', 'autopilot', 'west', 'nightmare', 'sandbox'].forEach((m, i) => wl('mode:' + m, H.modeName(m), y + 72 + i * 10, C.gold));
+  ['standard', 'blitz', 'autopilot', 'west', 'nightmare'].forEach((m, i) => wl('mode:' + m, H.modeName(m), y + 72 + i * 10, C.gold)); // (Sandbox isn't counted)
   head(ctx, 'RECORDS', rx + 6, y + 5, rw - 12);
   const recs: [string, string][] = [
     ['FASTEST VICTORY', c.rec.fastestWin ? clock(c.rec.fastestWin) : '-'], ['LONGEST BATTLE', c.rec.longest ? clock(c.rec.longest) : '-'],
