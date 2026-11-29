@@ -58,7 +58,7 @@ export class AI {
   guards = new Set<object>(); // units posted to hold a hub: they stay put
   clearBoost = new Map<string, number>(); // marauder spots where a squad was beaten: the next one is bigger
   spotted = new Set<any>(); // marauder guns, marauder camps and supply-drop machines its side has seen (it only goes for those, like a player)
-  intel = { air: 0, colossus: 0, strike: false, infantry: 0, defences: 0, heavies: 0, army: 0 }; // what it has seen of you
+  intel = { air: 0, colossus: 0, strike: false, infantry: 0, defences: 0, heavies: 0, army: 0, footW: 0, armourW: 0 }; // footW, armourW: the worth of the soldiers and of the ground vehicles it has seen lately // what it has seen of you
   cfg: (typeof LEVELS)[Level];
   plan: Plan;
   foe: number;
@@ -206,6 +206,8 @@ export class AI {
     i.strike = i.strike || g.strikes.some((m) => this.rival(m.team)); // an orbital strike has come down on it: radar and flak go up (flak under radar shoots strikes down)
     i.infantry = Math.max(i.infantry * 0.8, units.filter((u) => !u.def.vehicle).length);
     i.army = Math.max(i.army * 0.94, g.strength(units.filter((u) => u.def.weapon && !u.def.air)) + contacts); // the biggest force it has seen lately (fades over minutes)
+    const worth = (us: any[]) => us.reduce((n, u) => n + g.costOf(u.type, u.team), 0), ground = units.filter((u) => u.def.weapon && !u.def.air);
+    i.footW = Math.max(i.footW * 0.85, worth(ground.filter((u) => !u.def.vehicle))); i.armourW = Math.max(i.armourW * 0.85, worth(ground.filter((u) => u.def.vehicle)));
     i.defences = Math.max(i.defences * 0.9, blds.filter((b) => DEFENCES.includes(b.type)).length);
     i.heavies = Math.max(i.heavies * 0.8, units.filter((u) => u.type === 'colossus').length * 4);
     if (this.cfg.anticipate) { // prepare for what they could do: an airfield means aircraft are coming, a proving ground a super-unit
@@ -272,9 +274,10 @@ export class AI {
     if (g.owns('provingGround', this.me) && !q.provingGround.length && mine('colossus') < wantSupers && p.credits > 1200) q.provingGround.push({ def: this.D.colossus, spent: 0 });
     const infantryCap = Math.round(this.cfg.infantry * (1 + this.t / 200) * many); // grows with the game: three times what it was from normal up: foot soldiers are the best value it can buy (the computer with three times as many was ahead at the end of 11 of 12 25-minute matches; twice and four times as many did a little less well); spare money goes to armour
     while (g.owns('barracks', this.me) && q.barracks.length < this.depth('barracks') && mine('rifle') + mine('rocket') + mine('grenadier') < infantryCap && spare > this.D.rifle.cost + 50) {
-      const wantRockets = i.colossus || i.air > 2 || i.heavies > 2 ? 1 : 0.5; // rockets answer big armour and aircraft
+      const flood = i.armourW > 1500 && i.footW < i.armourW * 0.2; // an armour flood: few soldiers seen among a lot of vehicles
+      const wantRockets = flood ? 2 : i.colossus || i.air > 2 || i.heavies > 2 ? 1 : 0.5; // rockets answer big armour and aircraft (an armour flood seen: two for every rifleman, which beat a tank flood by twice the margin of the usual mix in staged clashes)
       const rockets = mine('rocket') < mine('rifle') * wantRockets + 1 && spare > this.D.rocket.cost + 50;
-      const grenades = mine('grenadier') < mine('rifle') / (i.infantry > 15 ? 2 : 3) && spare > this.D.grenadier.cost + 50;
+      const grenades = mine('grenadier') < mine('rifle') * (flood ? 0.34 : 1) && spare > this.D.grenadier.cost + 50; // a grenadier for every rifleman (fewer against an armour flood): their splash breaks crowds (in staged clashes, the same army with grenadiers one to one beat the old mix, one to two, 8 times in 8)
       const d = grenades ? this.D.grenadier : rockets ? this.D.rocket : this.D.rifle; q.barracks.push({ def: d, spent: 0 }); spare -= d.cost;
     }
   }
