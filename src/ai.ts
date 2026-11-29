@@ -13,13 +13,15 @@ import { CELL, N, PLAY, T } from './terrain';
 export type Level = 'easy' | 'normal' | 'hard' | 'brutal';
 // Difficulty is how well it plays, never extra money or speed: it plays by your rules. Wave, grow, infantry and easy's
 // guns are unit counts, doubled when fighting units were halved in price (Nov 2026) so its timing stayed the same.
+// towers: defence lines it lays and towers it wants beyond each hub's own guard (0 from normal up: the money went into its
+// army instead, and that computer was ahead at the end in 10 of 14 25-minute matches against the one that laid them).
 // think: seconds between decisions; tactics: flanks and pincers; anticipate: prepares for what you
 // could do, not just what it has seen.
 export const LEVELS: Record<Level, { wave: number; first: number; gap: number; salvagers: number; capture: boolean; towers: number; infantry: number; think: number; tactics: boolean; anticipate: boolean; retreat: number; hubEvery: number; crew: number; buildEvery: number; depth: number; grow: number; cap: boolean; guns: number }> = { // grow: units a wave gains every 150 s; cap: send only that many (else everything idle); guns: the most field guns it keeps // buildEvery: seconds between new buildings (0: as fast as it can); depth: units queued per factory (0: enough to keep every factory busy)
   easy: { wave: 12, first: 600, gap: 300, salvagers: 1, capture: false, towers: 1, infantry: 16, think: 2.5, tactics: false, anticipate: false, retreat: 0.2, hubEvery: 300, crew: 0, buildEvery: 45, depth: 1, grow: 6, cap: true, guns: 8 }, // easy runs its base at a person's pace, attacks with a wave of the planned size (not everything it has), and keeps few field guns
-  normal: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, towers: 2, infantry: 24, think: 1.5, tactics: true, anticipate: false, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
-  hard: { wave: 24, first: 110, gap: 130, salvagers: 3, capture: true, towers: 3, infantry: 32, think: 0.75, tactics: true, anticipate: true, retreat: 0.35, hubEvery: 140, crew: 1, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
-  brutal: { wave: 28, first: 80, gap: 100, salvagers: 4, capture: true, towers: 3, infantry: 40, think: 0.4, tactics: true, anticipate: true, retreat: 0.4, hubEvery: 100, crew: 2, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  normal: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, towers: 0, infantry: 72, think: 1.5, tactics: true, anticipate: false, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  hard: { wave: 24, first: 110, gap: 130, salvagers: 3, capture: true, towers: 0, infantry: 96, think: 0.75, tactics: true, anticipate: true, retreat: 0.35, hubEvery: 140, crew: 1, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  brutal: { wave: 28, first: 80, gap: 100, salvagers: 4, capture: true, towers: 0, infantry: 120, think: 0.4, tactics: true, anticipate: true, retreat: 0.4, hubEvery: 100, crew: 2, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
 };
 
 export type Plan = 'armour' | 'air' | 'siege' | 'colossus';
@@ -267,7 +269,7 @@ export class AI {
     // a super-unit when the plan calls for one (or late in any long game)
     const wantSupers = (this.plan === 'colossus' ? 2 : 1) + (this.t > 1900 ? 1 : 0);
     if (g.owns('provingGround', this.me) && !q.provingGround.length && mine('colossus') < wantSupers && p.credits > 1200) q.provingGround.push({ def: this.D.colossus, spent: 0 });
-    const infantryCap = Math.round(this.cfg.infantry * (1 + this.t / 200) * many); // grows with the game: about 120 foot soldiers by half an hour on normal (spare money goes to armour, not more riflemen)
+    const infantryCap = Math.round(this.cfg.infantry * (1 + this.t / 200) * many); // grows with the game: three times what it was from normal up: foot soldiers are the best value it can buy (the computer with three times as many was ahead at the end of 11 of 12 25-minute matches; twice and four times as many did a little less well); spare money goes to armour
     while (g.owns('barracks', this.me) && q.barracks.length < this.depth('barracks') && mine('rifle') + mine('rocket') + mine('grenadier') < infantryCap && spare > this.D.rifle.cost + 50) {
       const wantRockets = i.colossus || i.air > 2 || i.heavies > 2 ? 1 : 0.5; // rockets answer big armour and aircraft
       const rockets = mine('rocket') < mine('rifle') * wantRockets + 1 && spare > this.D.rocket.cost + 50;

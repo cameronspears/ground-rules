@@ -3,7 +3,7 @@
 // career.ts; where things are clickable it tells the game through Host.rect, and the game says what was clicked.
 import { C, panel, rivets, inset } from './ui';
 import type { Backup } from './save';
-import { text, textWidth } from './font';
+import { text, textWidth, TOUCH } from './font';
 import type { Stats } from './game';
 import { CHALLENGES, RIVALS, CHALLENGE, type Challenge } from './challenges';
 import { type Career, type Battle, type Medal, MEDALS, MEDAL, GROUPS, RANKS, rankOf, rankXp, PAINTS, TRIMS, ROSTER, LEVELS, unlocked, rewardHow, rewardsOf, ORDERS, weekOrders, weekEnds, weekNo, challengeOpen } from './career';
@@ -173,8 +173,9 @@ function keepLine(H: Host, c: Career, v: View, x: number, y: number, w: number) 
   lines.forEach((l, i) => text(ctx, l, x, y + (lines.length === 1 ? 4 : i * 9), k?.step === 'ask' || said ? C.gold : C.muted, 1, C.ink));
 }
 function button(H: Host, id: string, label: string, x: number, y: number, w: number, h: number, on: boolean, glow = false) {
-  const ctx = H.ctx, hot = over(H, x, y, w, h);
-  H.rect(id, x, y, w, h);
+  if (TOUCH && h < 19) { y -= Math.floor((19 - h) / 2); h = 19; } // (a finger: a little taller, and it answers a thumb's width round it, see below)
+  const ctx = H.ctx, hot = over(H, x, y, w, h), pad = TOUCH ? Math.max(0, Math.ceil((34 - h) / 2)) : 0;
+  H.rect(id, x, y - pad, w, h + 2 * pad);
   ctx.fillStyle = C.ink; ctx.fillRect(x, y, w, h);
   ctx.fillStyle = on ? C.red : hot ? '#3a3e48' : C.metal; ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
   ctx.fillStyle = on ? '#e04a34' : C.metalL; ctx.fillRect(x + 1, y + 1, w - 2, 1);
@@ -231,7 +232,7 @@ function overview(H: Host, c: Career, a: Area) {
     const bw = Math.min(34, Math.floor((a.w - 12) / 20));
     recent.forEach((b, j) => {
       const x = a.x + 6 + j * bw, yy = y + 15, hot = over(H, x, yy, bw - 2, 15), i = c.history.indexOf(b);
-      H.rect('rec:form:' + i, x, yy, bw - 2, 15);
+      H.rect('rec:form:' + i, x, yy - (TOUCH ? 8 : 0), bw - 2, 15 + (TOUCH ? 16 : 0)); // (a finger: a thumb's height round it)
       ctx.fillStyle = C.ink; ctx.fillRect(x, yy, bw - 2, 15); ctx.fillStyle = b.won ? (hot ? '#9ef0a8' : '#3e8a48') : hot ? '#ff7a60' : '#8a2a1c'; ctx.fillRect(x + 1, yy + 1, bw - 4, 13);
       centre(ctx, b.level[0].toUpperCase(), x, yy + 4, bw - 2, C.ink);
       if (hot) note(H, `${b.won ? 'VICTORY' : 'DEFEAT'}: ${H.modeName(b.rules)}, ${b.level.toUpperCase()}`, `${clock(b.time)} LONG, ${ago(b.at)}. ${num(b.kills)} DESTROYED, ${num(b.lost)} LOST. CLICK FOR ITS FULL REPORT.`, x + bw / 2, yy);

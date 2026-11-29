@@ -11,9 +11,12 @@ const rec = { min: [], deaths: [] };
 let prev = new Map(), clash = 0, tick = 0;
 const job = new Map(), born = new Map();
 
-export async function start(plan1 = 'random', plan0) {
+// mind: another computer for a side, { [team]: its AI class } (tools/sim.mjs --vs: an older computer against this one). Given
+// at all, red's computer is made again either way, so the dice fall the same whichever side the other one plays.
+export async function start(plan1 = 'random', plan0, mind) {
   g.plan = plan1; g.menu('deploy');
-  g.ais.push(new AI(g, g.level, 0, plan0));
+  if (mind) { const i = g.ais.findIndex((a) => a.me === 1), was = g.ais[i], a = new (mind[1] ?? AI)(g, g.level, 1, was.plan); a.lean = was.lean; g.ais[i] = a; if (g.ai === was) g.ai = a; }
+  g.ais.push(new (mind?.[0] ?? AI)(g, g.level, 0, plan0));
   return g.ais.map((a) => [a.me, a.plan]);
 }
 
