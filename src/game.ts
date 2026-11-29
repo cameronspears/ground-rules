@@ -269,7 +269,7 @@ const GLYPHS: Record<string, string[]> = {
   ask: ['.###.', '#...#', '....#', '..##.', '..#..', '.....', '..#..'],
   tick: ['......#', '.....##', '#...##.', '##.##..', '.###...', '..#....'],
   x: ['#...#', '.#.#.', '..#..', '.#.#.', '#...#'],
-  build: ['######..', '#######.', '######..', '..##....', '..##....', '..##....', '..##....', '..##....'],
+  sleep: ['###....', '..#....', '.#..###', '###...#', '.....#.', '....###'],
   star: ['...#...', '...#...', '#######', '.#####.', '..###..', '.##.##.', '.#...#.'],
 };
 const ORDER_GLYPH: Record<string, string> = { stop: 'stop', amove: 'amove', guard: 'guard', fallBack: 'fallBack', scout: 'scout', atk: 'push', pitch: 'pitch', cancel: 'cancel', placeNo: 'cancel', empty: 'empty', pack: 'pack', sell: 'sell' };
@@ -282,6 +282,30 @@ function orb(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, f
   const o = down ? 1 : 0;
   for (let dy = -r; dy <= r; dy++) { const hw = Math.floor(Math.sqrt(r * r - dy * dy)); ctx.fillStyle = C.ink; ctx.fillRect(cx - hw, cy + dy + o, hw * 2 + 1, 1); }
   for (let dy = -r + 1; dy <= r - 1; dy++) { const hw = Math.floor(Math.sqrt((r - 1) * (r - 1) - dy * dy)); ctx.fillStyle = !down && dy < -r + 4 ? 'rgba(255,255,255,0.22)' : fill; ctx.fillRect(cx - hw, cy + dy + o, hw * 2 + 1, 1); if (!down && dy < -r + 4) { ctx.fillStyle = fill; ctx.globalAlpha = 0.75; ctx.fillRect(cx - hw, cy + dy + o, hw * 2 + 1, 1); ctx.globalAlpha = 1; } }
+}
+// The phone's BUILD picture: a real hammer, tilted as if mid-swing, a steel head lit from above on a wooden handle (worked out
+// pixel by pixel once, then copied: at this size a drawn shape reads better than a letter-like glyph)
+let HAMMER: { x: number; y: number; c: string }[] | null = null;
+function hammer(ctx: CanvasRenderingContext2D, cx: number, cy: number, dim: boolean) {
+  if (!HAMMER) {
+    const k = Math.SQRT1_2, at = new Map<string, string>();
+    for (let y = -19; y <= 19; y++) for (let x = -19; x <= 19; x++) {
+      const px = (x + 0.5) / 1.18 - 4.5, py = (y + 0.5) / 1.18 + 4.5, u = (px + py) * k, v = (px - py) * k; // u along the head, v up the handle toward it
+      let c = '';
+      if (u >= -8.5 && u <= 7.5 && v >= -3 && v <= (u > 5 ? 4.2 : 3.4)) c = u > 5 ? (v > 1.5 ? '#c4c8d0' : '#7c818b') : v > 1.6 ? '#e2e5ea' : v > -0.8 ? '#a9aeb8' : '#6c717c'; // the head (its striking face a shade apart)
+      else if (u >= -8.5 && u < -6 && v > -3 && v < 3.4) c = '';
+      else if (Math.abs(u) <= (v < -13 ? 2.1 : 1.6) && v >= -17.5 && v < -3) c = v < -13 ? (u > 0.4 ? '#5a3a20' : '#7a5030') : u > 0.4 ? '#8a5a2c' : '#c88f4c'; // the handle, a darker grip at the end
+      if (c) at.set(x + ',' + y, c);
+    }
+    const out: { x: number; y: number; c: string }[] = [];
+    for (const key of [...at.keys()]) { const [x, y] = key.split(',').map(Number); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = (x + dx) + ',' + (y + dy); if (!at.has(n)) { at.set(n, C.ink); } } }
+    for (const [key, c] of at) { const [x, y] = key.split(',').map(Number); out.push({ x, y, c }); }
+    out.sort((a, b) => (a.c === C.ink ? 0 : 1) - (b.c === C.ink ? 0 : 1)); // (the outline first, the colours over it)
+    HAMMER = out;
+  }
+  ctx.globalAlpha = dim ? 0.5 : 1;
+  for (const p of HAMMER) { ctx.fillStyle = p.c; ctx.fillRect(cx + p.x, cy + p.y, 1, 1); }
+  ctx.globalAlpha = 1;
 }
 const PHONE_SAY: [RegExp, string][] = [[/IN THE PANEL ON THE RIGHT/, 'UNDER BUILD, THE BIG BUTTON BOTTOM RIGHT'], [/NOW CLICK ON OPEN GROUND NEAR YOUR BUILDER TO PUT IT THERE\./, 'SLIDE IT ONTO OPEN GROUND NEAR YOUR BUILDER, THEN TAP THE TICK.'],
   [/CLICK GENERATOR, THEN CLICK THE GROUND TO PLACE IT/, 'TAP BUILD, GENERATOR, THEN SLIDE IT INTO PLACE AND TAP THE TICK'], [/AT THE TOP RIGHT/, 'AT THE TOP LEFT'], [/OPEN THE ARMY TAB AND CLICK/, 'TAP IT, THEN TAP'],
@@ -6143,24 +6167,28 @@ export class Game {
     R.push({ x: mx - 1, y: my - 1, w: mm + 4, h: mm + 4 }); this.mm = { x: mx + 1, y: my + 1, s: mm };
     inset(ctx, mx, my, mm + 2, mm + 2, C.ink); this.drawRadar(mx, my, mm, low);
 
-    // Down the left, under the money: one slim chip per group, numbers only (ALL with more than one division; idle builders as a
-    // builder's picture). Gold: picked. Green: attacking on its own. Its name is on the card once it's picked.
+    // Down the left, under the money: one slim chip per group (ALL with more than one division; idle builders as a
+    // builder's picture, a z: it has nothing to do). Each division: a picture of what most of it is, how many, how healthy. Gold:
+    // picked. Green: attacking on its own. Its name is on the card once it's picked.
     const sel = this.selected(), mine = this.selBld && this.selBld.team === 0 ? this.selBld : null, live = this.divisions.map((d, k) => (d && d.units.length ? k : -1)).filter((k) => k >= 0);
     const idleB = this.builders(0).filter((u) => !u.buildSite && !u.goal && !u.path.length).length;
     let gy = 24; const floorL = H - 28;
-    if (live.length > 1) { chip({ id: 'army', x: 3, y: gy, w: 34, h: 20 }, () => text(ctx, 'ALL', 11, gy + 7, C.cream, 1, C.ink)); gy += 22; }
+    if (live.length > 1) { chip({ id: 'army', x: 3, y: gy, w: 46, h: 20 }, () => text(ctx, 'ALL', 26 - Math.round(textWidth('ALL') / 2), gy + 7, C.cream, 1, C.ink)); gy += 22; }
     for (const k of live) {
       if (gy + 20 > floorL) break;
       const d = this.divisions[k]!, on = d.units.every((u) => u.selected), n = String(d.units.length), hp = d.units.reduce((a, u) => a + u.hp, 0) / d.units.reduce((a, u) => a + u.def.hp, 0), y = gy;
-      chip({ id: 'div' + k, x: 3, y, w: 34, h: 20, on }, () => {
-        if (on) { ctx.fillStyle = C.gold; ctx.fillRect(4, y + 1, 32, 1); ctx.fillRect(4, y + 18, 32, 1); ctx.fillRect(4, y + 1, 1, 18); ctx.fillRect(35, y + 1, 1, 18); }
-        text(ctx, n, 20 - Math.round(textWidth(n) / 2), y + 5, d.attack ? C.ok : on ? C.gold : C.cream, 1, C.ink);
-        ctx.fillStyle = C.ink; ctx.fillRect(7, y + 15, 26, 2); ctx.fillStyle = hp > 0.6 ? C.ok : hp > 0.3 ? C.warn : C.bad; ctx.fillRect(7, y + 15, Math.round(26 * hp), 1);
-        if (d.attack) glyph(ctx, 'push', 30, y + 6, C.ok, 3);
+      const kinds = new Map<string, number>(); for (const u of d.units) kinds.set(u.type, (kinds.get(u.type) ?? 0) + 1);
+      const lead = [...kinds].sort((a, b) => b[1] - a[1])[0][0], cw = 46; // (its picture: what most of it is)
+      chip({ id: 'div' + k, x: 3, y, w: cw, h: 20, on }, () => {
+        if (on) { ctx.fillStyle = C.gold; ctx.fillRect(4, y + 1, cw - 2, 1); ctx.fillRect(4, y + 18, cw - 2, 1); ctx.fillRect(4, y + 1, 1, 18); ctx.fillRect(cw + 1, y + 1, 1, 18); }
+        ctx.save(); ctx.beginPath(); ctx.rect(5, y + 2, 24, 13); ctx.clip(); this.drawIcon({ key: lead, kind: 'unit' } as BuildDef, 4, y + 1, 26, 15); ctx.restore();
+        text(ctx, n, cw - textWidth(n), y + 4, d.attack ? C.ok : on ? C.gold : C.cream, 1, C.ink);
+        ctx.fillStyle = C.ink; ctx.fillRect(6, y + 16, cw - 6, 2); ctx.fillStyle = hp > 0.6 ? C.ok : hp > 0.3 ? C.warn : C.bad; ctx.fillRect(6, y + 16, Math.round((cw - 6) * hp), 1);
+        if (d.attack) glyph(ctx, 'push', cw - textWidth(n) - 6, y + 7, C.ok, 1); // (attacking on its own: green, with a small >>)
       });
       gy += 22;
     }
-    if (idleB && gy + 20 <= floorL) { const y = gy, n = String(idleB); chip({ id: 'idleBuilder', x: 3, y, w: 34, h: 20 }, () => { ctx.save(); ctx.beginPath(); ctx.rect(4, y + 1, 22, 18); ctx.clip(); this.drawIcon({ key: 'builder', kind: 'unit' } as BuildDef, 3, y + 1, 24, 18); ctx.restore(); text(ctx, n, 34 - textWidth(n), y + 7, C.gold, 1, C.ink); }); gy += 22; }
+    if (idleB && gy + 20 <= floorL) { const y = gy, n = String(idleB); chip({ id: 'idleBuilder', x: 3, y, w: 46, h: 20 }, () => { ctx.save(); ctx.beginPath(); ctx.rect(5, y + 2, 24, 16); ctx.clip(); this.drawIcon({ key: 'builder', kind: 'unit' } as BuildDef, 4, y + 1, 26, 18); ctx.restore(); text(ctx, n, 46 - textWidth(n), y + 7, C.gold, 1, C.ink); glyph(ctx, 'sleep', 28, y + 5, C.cream, 1); /* (asleep: nothing to do) */ }); gy += 22; }
 
     // Bottom left, only once something is picked: its card. A tap on the card lets go.
     let floor = H;
@@ -6191,7 +6219,7 @@ export class Game {
     else {
       this.tabs.push({ id: 'build', ...main }); R.push(main); // (a tab, so the lesson's glow finds it)
       orb(ctx, cx, cy, big, this.tray ? C.metalD : '#3a3e48', press(main)); ctx.fillStyle = C.goldD; for (let k = 0; k < 40; k++) ctx.fillRect(Math.round(cx + dm.cos(k / 40 * TAU) * (big - 1)), Math.round(cy + dm.sin(k / 40 * TAU) * (big - 1)), 1, 1); // (a gold ring: the main button)
-      glyph(ctx, this.general ? 'star' : 'build', cx + 1, cy, this.tray ? C.goldD : C.gold, 3); // (a hammer: make something; AUTOPILOT's star: the general)
+      if (this.general) glyph(ctx, 'star', cx, cy, C.gold, 3); else hammer(ctx, cx, cy, !!this.tray); // (a hammer: make something; AUTOPILOT's star: the general)
       if (!this.tray && !this.general && all.some((d) => this.fresh(d))) { ctx.fillStyle = C.ink; ctx.fillRect(cx + 9, cy - 17, 7, 7); ctx.fillStyle = C.gold; ctx.fillRect(cx + 10, cy - 16, 5, 5); } // (a gold dot: something new to build)
     }
     const arc = !this.tray || this.tray === 'factory'; // (a building's own short tray leaves room for its orders; the tall ones cover them)
