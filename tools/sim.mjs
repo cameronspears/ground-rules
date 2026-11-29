@@ -24,13 +24,11 @@
 //   --min 8: a quicker look at the opening; --min 25: to judge the late game too (noisier: it needs more maps)
 //   --all: play every map even once the answer is clear; --maps/--runs: a fixed set instead
 //   --vs HEAD with nothing changed must say LEVEL at exactly 50%: that's its self-test.
-import { spawn, execSync } from 'node:child_process';
-import { cpus, totalmem } from 'node:os';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { args, opt, secs, MAPS, mindOf, bundled, child as run, pool as runAll, progress, defaultJobs, verdict as judge, sayIt } from './batch.mjs';
 
-const here = fileURLToPath(import.meta.url);
-const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
+const here = fileURLToPath(import.meta.url), child = (job) => run(here, job), pool = (jobs, n, each) => runAll(here, jobs, n, each);
 
 // ---- one match, in its own process (so several run at once, and each gets the map size it asks for) ----
 async function one(job) {
@@ -63,44 +61,8 @@ function force(game, key) {
   for (const [from, line] of Object.entries(q)) line.push = function (...jobs) { for (const j of jobs) { const to = j.def.from && j.def.from !== from ? q[j.def.from] : this; if (to.length < 6) Array.prototype.push.call(to, j); } return this.length; };
 }
 
-// The maps --vs plays, in order: the four it has always used, then more
-const MAPS = [777, 4242, 1234, 5555, ...Array.from({ length: 196 }, (_, k) => 1000 + k * 37)];
-
-// The game bundled once for the whole batch (and the other computer with it, for --vs); every match loads that file
-async function bundled(mind) {
-  const { bundle } = await import('./headless.mjs'), file = await bundle({ mind });
-  process.on('exit', () => rmSync(file, { force: true })); process.on('SIGINT', () => process.exit(130));
-  return file;
-}
-
-const progress = new Map(), running = new Set(); // game-minutes each running match has played; their processes
-function child(job) {
-  return new Promise((done) => {
-    const p = spawn(process.execPath, [here, '--one', JSON.stringify(job)], { stdio: ['ignore', 'pipe', 'pipe'] });
-    running.add(p); p.on('exit', () => running.delete(p));
-    let out = '', err = '';
-    p.stdout.on('data', (d) => { out += d; const m = String(d).match(/@(\d+)\n(?![\s\S]*@\d)/); if (m) progress.set(job, Number(m[1])); }); p.stderr.on('data', (d) => (err += d));
-    p.on('close', (code) => { progress.delete(job); try { done(JSON.parse(out.trim().split('\n').pop())); } catch { done({ ...job, error: (err || out || `exit ${code}`).trim().split('\n').slice(-6).join('\n') }); } });
-  });
-}
-
-// each(result) after every match; once it returns true, nothing new starts and the matches still playing are stopped
-async function pool(jobs, n, each) {
-  const results = []; let next = 0, stop = false;
-  await Promise.all(Array.from({ length: Math.min(n, jobs.length) }, async () => { while (next < jobs.length && !stop) { const j = jobs[next++]; const r = await child(j); if (stop) break; results.push(r); if (each(r)) { stop = true; for (const p of running) p.kill(); } } }));
-  return results;
-}
-
-// How many at once: a core each, leaving one, and no more than a match per 2.5 GB of memory (a 25-minute match peaks
-// near 0.4 GB now the bundler stays out of it, and the rest of the machine needs room: squeezed for memory, every match
-// crawls). On Apple chips the slower cores still add matches, at about half speed.
-function defaultJobs() {
-  return Math.max(1, Math.min(cpus().length - 1, Math.floor(totalmem() / 2 ** 30 / 2.5)));
-}
-
 const median = (xs) => { const s = xs.filter((x) => x !== undefined).sort((a, b) => a - b); return s.length ? s[(s.length - 1) >> 1] : undefined; };
 const span = (xs) => { const s = xs.filter((x) => x !== undefined); return s.length ? (Math.min(...s) === Math.max(...s) ? `${s[0]}` : `${Math.min(...s)}–${Math.max(...s)}`) : '-'; };
-const secs = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}s`);
 const who = (r) => { const k = r.sides?.[0] !== r.sides?.[1] || r.force ? 'val' : 'army'; return r.end === 'won' ? 'blue won' : r.end === 'lost' ? 'red won' : (r.last[k + '0'] ?? 0) > (r.last[k + '1'] ?? 0) * 1.3 ? 'blue ahead' : (r.last[k + '1'] ?? 0) > (r.last[k + '0'] ?? 0) * 1.3 ? 'red ahead' : 'even'; }; // (sides that differ: by what the armies are worth, as a Swarm army is half again as many for the money)
 
 // --vs: this computer's score against the other one. A match's score is this computer's share of all the fighters' worth on
@@ -112,20 +74,13 @@ const who = (r) => { const k = r.sides?.[0] !== r.sides?.[1] || r.force ? 'val' 
 const share = (r) => { const me = r.old ? 0 : 1, won = r.old ? 'won' : 'lost', end = Math.ceil(r.at / 60); let s = 0;
   for (let m = 1; m <= r.min; m++) { const q = r.rows.find((x) => x.m === m); s += r.end !== 'play' && m >= end ? (r.end === won ? 1 : 0) : (q?.['val' + me] ?? 0) / Math.max(1, (q?.['val' + me] ?? 0) + (q?.['val' + (1 - me)] ?? 0)); }
   return s / r.min; };
-// pairs: [[a, b] ...] in the order they were started (both sides played). The score, its give-or-take (95%), and a verdict
-// once one is safe: clear of 50% by 2.6 standard errors (stricter than the usual 2, as it's looked at after every pair),
-// or narrower than --close points either side of 50%
-function verdict(pairs, close) {
-  const xs = pairs.map(([a, b]) => (share(a) + share(b)) / 2), n = xs.length, m = xs.reduce((s, x) => s + x, 0) / n;
-  const se = Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / Math.max(1, n - 1) / n);
-  const say = n < 6 ? null : Math.abs(m - 0.5) > 2.6 * se ? (m > 0.5 ? 'BETTER' : 'WORSE') : 2.6 * se < close / 100 ? 'LEVEL' : null;
-  return { n, m, err: 1.96 * se, say };
-}
+// pairs: [[a, b] ...] in the order they were started (both sides played): see judge in batch.mjs
+const verdict = (pairs, close) => judge(pairs.map(([a, b]) => (share(a) + share(b)) / 2), close);
 function scoreboard(pairs, close, vs) {
   const { n, m, err, say } = verdict(pairs, close), rs = pairs.flat(), pts = (r) => { const w = who(r), me = r.old ? 'blue' : 'red'; return w === 'even' ? 0.5 : w.startsWith(me) ? 1 : 0; };
   const count = (v) => rs.filter((r) => pts(r) === v).length;
   return `\nSCOREBOARD: this computer against ${vs}: ${(m * 100).toFixed(1)}% (give or take ${(err * 100).toFixed(1)}) over ${n} maps from both sides, ${rs[0].min} minutes each` +
-    `\n  ${say === 'BETTER' ? 'BETTER: this computer is stronger' : say === 'WORSE' ? 'WORSE: this computer is weaker' : say === 'LEVEL' ? `LEVEL: no difference as big as ${close} points` : 'NO CLEAR ANSWER yet: play more maps (--pairs), or the difference is small'}` +
+    `\n  ${sayIt(say, close)}` +
     `\n  (its share of the fighters' worth on the field, minute by minute; 50% is level. At the end: ${count(1)} won or ahead, ${count(0.5)} even, ${count(0)} behind, of ${rs.length})`;
 }
 
@@ -151,12 +106,9 @@ async function main() {
   const mode = opt('mode', 'standard'), level = opt('level', 'normal'), size = Number(opt('size', 362)), plans = opt('plans', 'armour,armour').split(','), sides = opt('sides', 'army,army').split(',');
   const jobsN = Number(opt('jobs', defaultJobs()));
   let jobs = maps.flatMap((map) => Array.from({ length: runs }, (_, k) => ({ map, run: k + 1, size, mode, level, plans: [plans[0], plans[1] ?? plans[0]], sides: [sides[0], sides[1] ?? sides[0]], min, force: opt('force', undefined) })));
-  if (vs) { // the scoreboard: the computer in that commit, written next to the game so the bundler finds it, its imports pointed at today's game
+  if (vs) { // the scoreboard
     if (mode === 'autopilot') { console.log('--vs plays computer against computer: not in AUTOPILOT'); process.exit(1); }
-    const sha = execSync(`git rev-parse --short ${vs}`).toString().trim(), mind = `/tools/out/ai-${sha}.ts`;
-    mkdirSync(fileURLToPath(new URL('out', import.meta.url)), { recursive: true });
-    writeFileSync(fileURLToPath(new URL('..' + mind, import.meta.url)), execSync(`git show ${sha}:src/ai.ts`).toString().replace(/from '\.\/(\w+)'/g, "from '/src/$1'"));
-    jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, mind, old, vs: `${vs} (${sha})` })));
+    const m = mindOf(vs); jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, ...m, old })));
   }
   const file = await bundled(jobs[0].mind); for (const j of jobs) j.bundle = file;
   console.log(`${jobs.length} matches (${maps.join(', ')} × ${runs} runs${vs ? ', each played twice' : ''}), ${min} min, ${mode}, ${level}, red ${jobs[0].sides[0]} ${jobs[0].plans[0]} vs blue ${jobs[0].sides[1]} ${jobs[0].plans[1]}, ${jobsN} at once`);
