@@ -780,7 +780,7 @@ export class AI {
     const gunStage = at(toUs, R + 5 * CELL); // the guns, behind the line
     for (const gp of groups) g.orderUnits(gp.units, gp.stage[0], gp.stage[1], true, true);
     if (guns.length) g.orderUnits(guns, gunStage[0], gunStage[1], false, true);
-    this.wave = { state: 'gather', units: ground, hp0: 0, stage: groups[0].stage, target, until: this.t + 75, groups, guns, tactic };
+    this.wave = { state: 'gather', units: ground, hp0: 0, stage: groups[0].stage, target, until: this.t + (uplink && this.cfg.tactics ? 25 : 75), groups, guns, tactic }; // (the race for the citadel: it barely waits, to get there first: a later start lost ground, 47.4%)
     this.nextWave = this.t + (this.stance === 'attack' ? 20 : this.cfg.gap); // (told to attack: the next wave as soon as there's one)
   }
 
