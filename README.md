@@ -17,7 +17,7 @@ Then open http://localhost:5199. Add `?seed=1234` to the address to get the same
 
     npm run check
 
-This type-checks the code, builds 50 random maps and tests each one against the map rules (nothing on water, roads never through water, and so on), then walks every road on four maps. It takes under a minute and must end with `0 problems` and `0 gaps`. See [CLAUDE.md](CLAUDE.md) for the other checks (feature close-ups, the model sheet).
+This type-checks the code, builds 50 random maps and tests each one against the map rules (nothing on water, roads never through water, and so on), walks every road on four maps, then sends every kind of unit to random spots on one map of every type to check none gets stuck. It takes about two minutes and must end with `0 problems`, `0 gaps` and `0 STUCK`. See [CLAUDE.md](CLAUDE.md) for the other checks (feature close-ups, the model sheet).
 
     npm run sim
 

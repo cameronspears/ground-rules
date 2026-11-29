@@ -371,6 +371,15 @@ export class Terrain {
   step(ax: number, ay: number, bx: number, by: number, crush: boolean) {
     return this.open(bx, by, crush) && Math.abs(this.elev[this.idx(ax, ay)] - this.elev[this.idx(bx, by)]) <= 1;
   }
+  // A move from one square into the next, as the route-finder allows it (src/path.ts, waysAt): across a corner only with both
+  // squares beside it open and within a step of both ends (slipping between two corners used to put units in pockets no
+  // route leads out of)
+  pass(ax: number, ay: number, bx: number, by: number, crush: boolean) {
+    if (!this.step(ax, ay, bx, by, crush)) return false;
+    if (ax === bx || ay === by) return true;
+    const e = this.elev[this.idx(bx, by)];
+    return this.step(ax, ay, bx, ay, crush) && this.step(ax, ay, ax, by, crush) && Math.abs(e - this.elev[this.idx(bx, ay)]) <= 1 && Math.abs(e - this.elev[this.idx(ax, by)]) <= 1;
+  }
 
   // ------------------------------------------------------------ layout
   // A new map from the seed every game, mirrored through the centre so neither side is favoured:
