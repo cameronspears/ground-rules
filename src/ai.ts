@@ -15,11 +15,11 @@ export type Level = 'easy' | 'normal' | 'hard' | 'brutal';
 // guns are unit counts, doubled when fighting units were halved in price (Nov 2026) so its timing stayed the same.
 // think: seconds between decisions; tactics: flanks and pincers; anticipate: prepares for what you
 // could do, not just what it has seen.
-export const LEVELS: Record<Level, { wave: number; first: number; gap: number; salvagers: number; capture: boolean; towers: number; infantry: number; think: number; tactics: boolean; anticipate: boolean; dams: boolean; retreat: number; hubEvery: number; crew: number; buildEvery: number; depth: number; grow: number; cap: boolean; guns: number }> = { // grow: units a wave gains every 150 s; cap: send only that many (else everything idle); guns: the most field guns it keeps // buildEvery: seconds between new buildings (0: as fast as it can); depth: units queued per factory (0: enough to keep every factory busy)
-  easy: { wave: 12, first: 600, gap: 300, salvagers: 1, capture: false, towers: 1, infantry: 16, think: 2.5, tactics: false, anticipate: false, dams: false, retreat: 0.2, hubEvery: 300, crew: 0, buildEvery: 45, depth: 1, grow: 6, cap: true, guns: 8 }, // easy runs its base at a person's pace, attacks with a wave of the planned size (not everything it has), and keeps few field guns
-  normal: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, towers: 2, infantry: 24, think: 1.5, tactics: true, anticipate: false, dams: true, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
-  hard: { wave: 24, first: 110, gap: 130, salvagers: 3, capture: true, towers: 3, infantry: 32, think: 0.75, tactics: true, anticipate: true, dams: true, retreat: 0.35, hubEvery: 140, crew: 1, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
-  brutal: { wave: 28, first: 80, gap: 100, salvagers: 4, capture: true, towers: 3, infantry: 40, think: 0.4, tactics: true, anticipate: true, dams: true, retreat: 0.4, hubEvery: 100, crew: 2, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+export const LEVELS: Record<Level, { wave: number; first: number; gap: number; salvagers: number; capture: boolean; towers: number; infantry: number; think: number; tactics: boolean; anticipate: boolean; retreat: number; hubEvery: number; crew: number; buildEvery: number; depth: number; grow: number; cap: boolean; guns: number }> = { // grow: units a wave gains every 150 s; cap: send only that many (else everything idle); guns: the most field guns it keeps // buildEvery: seconds between new buildings (0: as fast as it can); depth: units queued per factory (0: enough to keep every factory busy)
+  easy: { wave: 12, first: 600, gap: 300, salvagers: 1, capture: false, towers: 1, infantry: 16, think: 2.5, tactics: false, anticipate: false, retreat: 0.2, hubEvery: 300, crew: 0, buildEvery: 45, depth: 1, grow: 6, cap: true, guns: 8 }, // easy runs its base at a person's pace, attacks with a wave of the planned size (not everything it has), and keeps few field guns
+  normal: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, towers: 2, infantry: 24, think: 1.5, tactics: true, anticipate: false, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  hard: { wave: 24, first: 110, gap: 130, salvagers: 3, capture: true, towers: 3, infantry: 32, think: 0.75, tactics: true, anticipate: true, retreat: 0.35, hubEvery: 140, crew: 1, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  brutal: { wave: 28, first: 80, gap: 100, salvagers: 4, capture: true, towers: 3, infantry: 40, think: 0.4, tactics: true, anticipate: true, retreat: 0.4, hubEvery: 100, crew: 2, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
 };
 
 export type Plan = 'armour' | 'air' | 'siege' | 'colossus';
@@ -30,7 +30,7 @@ const CORE: [string, number][] = [['scrapyard', 1], ['barracks', 1], ['fieldComm
   ['flakTower', 1], ['guardTower', 2], ['radar', 1], ['scrapyard', 3], ['barracks', 2], ['emplacement', 2], ['depot', 2],
   ['flakTower', 2], ['guardTower', 3], ['emplacement', 3], ['reactor', 1], ['scrapyard', 4], ['flakTower', 3], ['guardTower', 4], ['emplacement', 4],
   ['barracks', 3], ['depot', 3], ['reactor', 2]];
-// units whose guns fire explosives (only those can bring down a dam or a bridge)
+// units whose guns fire explosives (only those can bring down a bridge)
 const blasts = (u: any) => !!u.def.weapon && WEAPONS[u.def.weapon]?.kind === 'shell';
 // Every game escalates on a clock, whatever the plan: something new and big every few minutes (they used to wait for minute 20 to 25)
 const ESCALATE: [string, number, number][] = [['airfield', 1, 8], ['provingGround', 1, 12], ['empCannon', 1, 15]];
@@ -42,13 +42,13 @@ const PLAN_WANTS: Record<Plan, [string, number, number][]> = {
   colossus: [['reactor', 1, 10], ['provingGround', 1, 12]],
 };
 const PLAN_NAMES: Record<Plan, string> = { armour: 'an armoured push', air: 'air power', siege: 'an artillery siege', colossus: 'a super-unit' };
-const WORTH: Record<string, number> = { uplink: 22, dam: 12, fuelDepot: 10, powerPlant: 9, townHall: 8, motorPool: 8, commTower: 7, repairYard: 6, recruitOffice: 6, bunker: 3 }; // how much each capturable site is worth having
+const WORTH: Record<string, number> = { uplink: 22, fuelDepot: 10, powerPlant: 9, townHall: 8, motorPool: 8, commTower: 7, repairYard: 6, recruitOffice: 6, bunker: 3 }; // how much each capturable site is worth having
 const CAMO = ['rifle', 'rocket', 'grenadier', 'artillery']; // can hide still in forest (matches game.ts)
 const DEFENCES = ['guardTower', 'emplacement', 'flakTower'];
 type Bld = Game['blds'][number];
 
 export class AI {
-  bridged = new Map<any, number>(); bridgeTo: any = null; bridgeUntil = 0; nextHub = 360; nextBuild = 0; planned = new Map<any, number>(); fortifyAt: any = null; known = new Set<any>(); nextStreet = 0; nextDam = 600; clearing: { units: any[]; n0: number; x: number; y: number; until: number } | null = null; nextClear = 240; // known: enemy buildings it has seen // planned: how far each hub's streets have got; paved: when it last tried to road each cut-off building
+  bridged = new Map<any, number>(); bridgeTo: any = null; bridgeUntil = 0; nextHub = 360; nextBuild = 0; planned = new Map<any, number>(); fortifyAt: any = null; known = new Set<any>(); nextStreet = 0; clearing: { units: any[]; n0: number; x: number; y: number; until: number } | null = null; nextClear = 240; // known: enemy buildings it has seen // planned: how far each hub's streets have got; paved: when it last tried to road each cut-off building
   t = 0; think = 0; part = 2; nextWave: number; nextScout = 60; nextRaid = 400; nextBomb = 450; nextIntel = 0; placeFails = 0; nextSalvager = 0; nextBuilder = 0; nextHelp = 0;
   raiders = new Set<any>(); // units on the current wave
   wave: { state: 'gather' | 'attack'; units: any[]; hp0: number; stage: [number, number]; target: [number, number]; until: number; groups?: { units: any[]; stage: [number, number] }[]; guns?: any[]; tactic?: string; moved?: number; n0?: number } | null = null;
@@ -333,7 +333,7 @@ export class AI {
     const ground = idle.filter((u) => !u.def.air && u.def.weapon && !WEAPONS[u.def.weapon].airOnly && !WEAPONS[u.def.weapon].footOnly && !['scout', 'harvester', 'builder'].includes(u.type)); // fighters only: no flak, scouts, salvagers or builders
     const [hx, hy] = this.home();
     const spots: { x: number; y: number; worth: number }[] = [...this.spotted].filter((b) => b.team === MARAUDER && 'cx' in b).map((b) => ({ x: b.cx + 1, y: b.cy + 1, worth: g.blds.filter((s) => g.isCapturable(s) && s.team !== this.me && dm.hypot(s.cx - b.cx, s.cy - b.cy) < 8).reduce((m, s) => Math.max(m, WORTH[s.type] ?? 2), 0) || 5 }));
-    for (const c of g.camps) if (this.spotted.has(c)) spots.push({ x: c.x / CELL, y: c.y / CELL, worth: 14 }); // a $1,500 bounty: worth as much as a dam
+    for (const c of g.camps) if (this.spotted.has(c)) spots.push({ x: c.x / CELL, y: c.y / CELL, worth: 14 }); // a $1,500 bounty
     const pick = spots.map((s) => ({ ...s, need: Math.ceil(Math.max(8, 4 + this.danger(s.x, s.y) * 1.5) * (this.clearBoost.get(`${s.x | 0},${s.y | 0}`) ?? 1)), score: s.worth / (1 + dm.hypot(s.x - hx, s.y - hy) / 40) })).filter((x) => x.need <= ground.length).sort((a, b) => b.score - a.score)[0];
     if (!pick) return;
     const dist = (u: any) => dm.hypot(u.x / CELL - pick.x, u.y / CELL - pick.y) + (this.guards.has(u) ? 1e4 : 0); // the nearest go, posted guards last
@@ -342,34 +342,6 @@ export class AI {
     g.orderUnits(squad, pick.x * CELL, pick.y * CELL, true, true);
     const far = Math.max(...squad.map((u) => dm.hypot(u.x / CELL - pick.x, u.y / CELL - pick.y) * CELL / u.def.speed)); // seconds for the slowest to walk there in a straight line
     this.clearing = { units: squad, n0: squad.length, x: pick.x, y: pick.y, until: this.t + far * 1.5 + 120 }; // time to get there (roads wind), then two minutes to finish the job
-  }
-  // A dam whose valley holds more of the enemy than of its own: a squad goes to blow it.
-  private blowDams(idle: any[]) {
-    if (this.g.general === this) return; // (AUTOPILOT: blowing a dam is the commander's call, never your general's. It asked whether it was side 0, so a computer playing blue in a test never blew one)
-    const g = this.g;
-    if (!this.cfg.dams || this.t < this.nextDam) return;
-    this.nextDam = this.t + 8;
-    for (const d of g.dams) {
-      if (d.burst || d.b.dying >= 0) continue;
-      const k = g.dams.indexOf(d) + 1, t = g.terrain, inZone = (cx: number, cy: number) => g.floodMask[t.idx(cx, cy)] === k;
-      const seen = (x: number, y: number) => g.seenBy(this.me, x, y); // only what its side can see, like a player
-      let value = 0;
-      for (const b of g.blds) if (b.max > 0 && b.dying < 0 && inZone(b.cx, b.cy) && (b.team === this.me || seen((b.cx + 1) * CELL, (b.cy + 1) * CELL))) value += (this.rival(b.team) ? 1 : b.team === this.me ? -1.5 : 0) * g.costOf(b.type);
-      for (const u of g.units) if (u.def.weapon && inZone(t.cellOf(u.x), t.cellOf(u.y)) && (u.team === this.me || (seen(u.x, u.y) && !g.hid(u, this.me)))) value += this.rival(u.team) ? 150 : u.team === this.me ? -200 : 0;
-      if (d.b.team === this.me) value -= 2500; else if (this.rival(d.b.team)) value += 1200; // its own power station is costly to lose; the enemy's is worth denying
-      const [dx, dy] = g.posOf(d.b), watch = idle.filter((u) => this.guards.has(u) && dm.hypot(u.x - dx, u.y - dy) < 8 * CELL);
-      if (value >= 1000 && !g.units.some((u: any) => u.team === this.me && u.target === d.b) && this.danger(d.b.cx + 1, d.b.cy + 1) < 4) { // blow it: the watch at the dam first, then anyone idle (one squad at a time, and not into a strong guard: squads of eight sent every eight seconds into a defended dam bled whole armies away)
-        const squad = [...watch, ...idle.filter((u) => !u.def.air && u.def.weapon && !this.raiders.has(u) && !watch.includes(u))].filter((u) => blasts(u)).slice(0, 8); // only explosives bring a dam down
-        for (const u of squad) { this.raiders.add(u); u.target = d.b; u.forced = true; u.amove = false; u.goal = null; u.path = []; }
-        return;
-      }
-      // the better players post a small watch near a dam whose valley the enemy could come down, ready to blow it
-      if (this.cfg.anticipate && this.t > 420 && !watch.length) {
-        const mine = g.blds.some((b) => b.team === this.me && b.dying < 0 && dm.hypot(b.cx - dx / CELL, b.cy - dy / CELL) < 30);
-        const pick = idle.filter((u) => !u.def.air && u.def.weapon && !this.raiders.has(u) && !this.guards.has(u) && (u.type === 'tank' || u.type === 'artillery' || u.type === 'rocket')).slice(0, 3);
-        if (mine && pick.length) { const a = dm.atan2(dy - this.home()[1] * CELL, dx - this.home()[0] * CELL); g.orderUnits(pick, dx - dm.cos(a) * 4 * CELL, dy - dm.sin(a) * 4 * CELL, true); for (const u of pick) this.guards.add(u); }
-      }
-    }
   }
   // Bridges: the better players drop one under an enemy force crossing it (only what they can see),
   // and every level rebuilds a fallen bridge near its own ground when it can spare the money.
@@ -402,7 +374,7 @@ export class AI {
     for (let k = 0; k < 160; k++) {
       const h = hubs[(Math.random() * hubs.length) | 0], a = Math.random() * Math.PI * 2, r = 20 + Math.random() * 14;
       const x = Math.round(h.cx + 1 + dm.cos(a) * r), y = Math.round(h.cy + 1 + dm.sin(a) * r);
-      if (t.edge(x, y) < 5 || hubs.some((o) => dm.hypot(o.cx - x, o.cy - y) < 18) || g.floodMask[t.idx(x, y)]) continue; // not in a flood valley
+      if (t.edge(x, y) < 5 || hubs.some((o) => dm.hypot(o.cx - x, o.cy - y) < 18)) continue;
       let fresh = 0;
       for (let dy = -12; dy <= 12; dy += 3) for (let dx = -12; dx <= 12; dx += 3) { const i = t.idx(Math.min(N - 1, Math.max(0, x + dx)), Math.min(N - 1, Math.max(0, y + dy))); if (own[i] === -1 && t.type[i] !== T.WATER) fresh++; }
       let prize = t.scrap[t.idx(x, y)] ? 0.5 : 0;
@@ -548,7 +520,7 @@ export class AI {
   private military() {
     const g = this.g, [hx, hy] = this.home();
     const army = g.units.filter((u) => u.team === this.me && u.def.weapon && !u.enter);
-    // A unit with nothing left to do is nobody's raider: a demolition squad whose dam or bridge is down, a wave
+    // A unit with nothing left to do is nobody's raider: a demolition squad whose bridge is down, a wave
     // that ended. (Left marked, it was never given another order: heavy units stood idle for fifteen minutes.)
     const busy = new Set([...(this.wave?.units ?? []), ...(this.clearing?.units ?? []), ...(this.raid?.units ?? [])]);
     for (const u of this.raiders) if (u.gone || (!busy.has(u) && !u.goal && !u.path.length && !u.target)) this.raiders.delete(u);
@@ -616,13 +588,12 @@ export class AI {
       g.orderUnits(go, drop.x, drop.y, true, true);
     }
     this.clearMarauders(idle);
-    this.blowDams(idle);
     if (this.t >= (this.nextBridge ?? 0)) { this.nextBridge = this.t + 8; this.bridges(idle); }
     // standing guards: idle units hold the hearts and sites nearest the enemy, up to four on each
     const [ex, ey] = g.terrain.bases[g.baseOf(this.foe)];
     const posts = g.blds.filter((b) => b.team === this.me && b.dying < 0 && (b.type === 'fieldCommand' || g.isCapturable(b))).sort((a, b) => dm.hypot(a.cx - ex, a.cy - ey) - dm.hypot(b.cx - ex, b.cy - ey)).slice(0, 6);
     const posted = g.units.filter((u) => u.team === this.me && this.guards.has(u) && !this.raiders.has(u)).length;
-    if (posts.length > 1 && posted < posts.length * 4 + 3) { // four on each post (plus a dam watch), counting those on their way
+    if (posts.length > 1 && posted < posts.length * 4) { // four on each post, counting those on their way
       const free = idle.filter((u) => !u.def.air && u.type !== 'scout' && posts.every((b) => dm.hypot(u.x / CELL - b.cx, u.y / CELL - b.cy) > 10));
       for (const b of posts) {
         if (!free.length) break;

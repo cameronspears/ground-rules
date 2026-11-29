@@ -51,7 +51,7 @@ export function prepare(mods, opts = {}) {
   const blank = () => { const c = document.createElement('canvas'); return { img: c, ax: 0, ay: 0, shadow: c, sx: 0, sy: 0, top: 0 }; };
   const turns = (n) => Array.from({ length: n }, blank);
   const models = { ...ART, ...CIVIC, ...BASE, ...LIFE, camp: ART.builder }, made = new Map(); // (camp: the Plains Nations' Council Camp on the move; only its shape is read here)
-  const look = (k) => { // 'tank1' -> the tank model; 'dam02' -> dam0; 'civilian2' -> civilian
+  const look = (k) => { // 'tank1' -> the tank model; 'civilian2' -> civilian
     let key = k; while (key && !models[key]) key = key.slice(0, -1);
     if (!key) return undefined;
     if (!made.has(key)) { const def = models[key](); made.set(key, { def, body: turns(32), turret: def.turret ? turns(32) : undefined }); }

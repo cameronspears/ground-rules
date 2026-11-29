@@ -124,9 +124,6 @@ function segIndex(lines: P[][], margin: number, upTo = Infinity) { // upTo: dist
     return best;
   };
 }
-// the stream search's working tables (see flowFrom), made on first use and let go once the map is made
-const FLOW_POPS = 250000; // the most squares a stream's search looks at
-let flowTables: { g: Float64Array; from: Int32Array; done: Uint8Array; seen: number[]; heap: Int32Array; hf: Float64Array } | null = null;
 function lineDist(x: number, y: number, pts: P[]) {
   let best = 1e9, bx = 0;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -228,113 +225,8 @@ export class Terrain {
   changedAt(i: number) { const x = i % N, y = (i / N) | 0; this.changed(x, y, x, y); }
   scrap = new Uint16Array(N * N);
   chunks: HTMLCanvasElement[] = [];
-  // The map changes during a game. Those changes are painted in the background as layers: 'drain'
-  // paints only the drained lakes (as mud), baked into the map for good.
-  paintMode: null | 'drain' | 'patch' = null; patchMask = new Set<number>(); bridgeCols: number[] = []; // patch: repaint just these squares as they now are (a fallen or rebuilt bridge)
-  drained = new Set<number>(); // lakes whose dam has gone
-  // Where a dam's stream runs: like water, down into the low ground and along it, meandering, to other
-  // water (a river, another lake or pond; the citadel's moat only as a last resort) or off the map's
-  // edge, round plateaus and over nothing built. (It used to weigh distance most, so it ran a ruler
-  // line to the nearest water, which was often the moat.) The route's corners are then rounded off
-  // and it's laid square by square with no gaps.
-  flowFrom(lk: number[], dx: number, dy: number, ux: number, uy: number, free: (x: number, y: number) => boolean): { pts: P[]; cells: [number, number][] } | null {
-    const H = this.height, own = (x: number, y: number) => dm.hypot(x - lk[0], y - lk[1]) < lk[2] * 1.4 + 4; // (its own lake's water is no place to end)
-    const goal = (x: number, y: number) => { if (x <= 1 || y <= 1 || x >= N - 2 || y >= N - 2) return true; const q = this.type[this.idx(x, y)]; return (q === T.WATER || (q === T.FORD && !this.streamUnder.has(this.idx(x, y)))) && !own(x, y); };
-    const ox = dx - 0.5, oy = dy - 0.5, sx = Math.round(ox + ux * 4), sy = Math.round(oy + uy * 4); // it runs straight out for a few squares before it may turn
-    for (let k = 2; k <= 4; k++) if (!free(Math.round(ox + ux * k), Math.round(oy + uy * k))) return null;
-    // the search keeps a heading too, so turns cost: water bends gently, it doesn't zigzag
-    const D8: [number, number][] = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], d0 = D8.findIndex(([a, b]) => a === ux && b === uy);
-    // (the search's tables are flat arrays over every square, heading and straight run (and one more per square, for ending there), kept for the whole map-making and
-    // wiped after each search: the same answers as maps and sets, many times faster on the biggest map)
-    const S = (flowTables ??= { g: new Float64Array(N * N * 25).fill(1e9), from: new Int32Array(N * N * 25).fill(-1), done: new Uint8Array(N * N * 25), seen: [] as number[], heap: new Int32Array(3 * FLOW_POPS + 8), hf: new Float64Array(3 * FLOW_POPS + 8) }), { g, from, done, seen, heap, hf } = S;
-    const st0 = (this.idx(sx, sy) * 8 + d0) * 3; let hn = 1; heap[0] = st0; hf[0] = 0; g[st0] = 0; seen.push(st0); // (the heap: hn entries; each step adds at most three)
-    const push = (i: number, f: number) => { heap[hn] = i; hf[hn] = f; hn++; for (let k = hn - 1; k > 0;) { const q = (k - 1) >> 1; if (hf[q] <= hf[k]) break; const a = heap[q]; heap[q] = heap[k]; heap[k] = a; const b = hf[q]; hf[q] = hf[k]; hf[k] = b; k = q; } };
-    const pop = () => { const top = heap[0]; hn--; const li = heap[hn], lf = hf[hn]; if (hn) { heap[0] = li; hf[0] = lf; for (let k = 0; ;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < hn && hf[l] < hf[m]) m = l; if (r < hn && hf[r] < hf[m]) m = r; if (m === k) break; const a = heap[m]; heap[m] = heap[k]; heap[k] = a; const b = hf[m]; hf[m] = hf[k]; hf[k] = b; k = m; } } return top; };
-    // What the water feels: the lie of the land plus small rolls (a few squares across) it won't climb.
-    // Low ground is cheap and high ground dear, so it finds the valley floor and follows it; distance alone counts for little.
-    const lie = new Map<number, number>(), feel = (i: number) => { let v = lie.get(i); if (v === undefined) { const px = (i % N) * CELL, py = ((i / N) | 0) * CELL; v = H[i] + (vnoise(px, py, 12 * CELL, 211) - 0.5) * 1.6 + (vnoise(px, py, 5 * CELL, 212) - 0.5) * 0.5; lie.set(i, v); } return v; };
-    // the citadel's moat is dug, not a valley: water keeps off the ground round it and joins the river well away from it
-    const C0 = N / 2 - 0.5, byKeep = (i: number) => dm.hypot((i % N) - C0, ((i / N) | 0) - C0) < this.island + 14;
-    const H0 = H[this.idx(sx, sy)], fc = new Map<number, number>(), fall = (i: number) => { let v = fc.get(i); if (v === undefined) { const px = (i % N) * CELL, py = ((i / N) | 0) * CELL; v = (0.3 + 0.8 * dm.exp(Math.min(2, feel(i) - H0))) * dm.exp((vnoise(px, py, 9 * CELL, 213) - 0.5) * 4) * (byKeep(i) ? 4 : 1); fc.set(i, v); } return v; }; // what a square costs to cross: dear above the head of the stream, cheap below it, and in patches dearer or cheaper still, which the water swings round (everywhere, the valley floor too)
-    // Where it may end: a river, another lake or the map's edge. A little pond only if nothing else is anywhere near
-    // (a pond fed by a stream would need an outlet too, and it hems in the land round it, and the roads); the moat only as a last resort.
-    const pondOf = new Map<number, boolean>(), pond = (i: number) => {
-      if (this.type[i] !== T.WATER) return false;
-      let v = pondOf.get(i); if (v !== undefined) return v;
-      const seen = [i], has = new Set(seen); for (let k = 0; k < seen.length && seen.length < 200; k++) { const c = seen[k], cx = c % N, cy = (c / N) | 0; for (const [ex, ey] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const x = cx + ex, y = cy + ey, j = this.idx(x, y); if (this.inside(x, y) && !has.has(j) && this.type[j] === T.WATER) { has.add(j); seen.push(j); } } }
-      v = seen.length < 200; for (const c of seen) pondOf.set(c, v); return v;
-    };
-    const endCost = (i: number) => (byKeep(i) ? 60 : pond(i) ? 400 : 0), GOAL = N * N * 24;
-    let end = -1, endFrom = -1, n = 0; const STRAIGHT = [0], TURNS = [0, 1, -1];
-    while (hn && n++ < FLOW_POPS) {
-      const cur = pop(); if (done[cur]) continue; done[cur] = 1;
-      if (cur >= GOAL) { end = cur - GOAL; endFrom = from[cur]; break; }
-      const cool = cur % 3, ci = Math.floor(cur / 24), cd = Math.floor(cur / 3) % 8, cx = ci % N, cy = (ci / N) | 0;
-      for (const turn of cool ? STRAIGHT : TURNS) { // straight on, or an eighth of a turn once it has run straight for two squares: water sweeps round, it never turns a corner
-        const nd = (cd + turn + 8) % 8, [ex, ey] = D8[nd], x = cx + ex, y = cy + ey; if (!this.inside(x, y)) continue;
-        const ni = this.idx(x, y), len = ex && ey ? 1.414 : 1;
-        if (goal(x, y)) { const ns = GOAL + ni, ng = g[cur] + len + endCost(ni); if (ng < g[ns]) { if (g[ns] === 1e9 && from[ns] < 0) seen.push(ns); g[ns] = ng; from[ns] = cur; push(ns, ng); } continue; }
-        if (!free(x, y) || (ex && ey && (!free(cx + ex, cy) || !free(cx, cy + ey)))) continue; // no squeezing between corners
-        const ns = (ni * 8 + nd) * 3 + (turn ? 2 : Math.max(0, cool - 1)), ng = g[cur] + len * fall(ni) + (turn ? 0.3 : 0) + 10 * Math.max(0, feel(ni) - feel(ci)); // water won't climb, keeps low, bends gently
-        if (ng < g[ns]) { if (g[ns] === 1e9 && from[ns] < 0) seen.push(ns); g[ns] = ng; from[ns] = cur; push(ns, ng); }
-      }
-    }
-    const raw: P[] = [];
-    if (end >= 0) { raw.push([end % N, (end / N) | 0]); for (let c = endFrom; c >= 0; c = from[c]) { const ci = Math.floor(c / 24); raw.push([ci % N, (ci / N) | 0]); } raw.reverse(); }
-    for (const i of seen) { g[i] = 1e9; from[i] = -1; done[i] = 0; } seen.length = 0;
-    if (end < 0) return null;
-    const head: P[] = [[ox + ux * 1.4, oy + uy * 1.4], [ox + ux * 3, oy + uy * 3]]; // straight out of the dam's middle (which falls between squares), then onto its route
-    const ok = (x: number, y: number) => free(Math.round(x), Math.round(y)) || goal(Math.round(x), Math.round(y)); // the rounded line still on open ground
-    // the widest curve: thin the route's points out and round it off; where the curve would cut onto
-    // blocked ground, only that stretch is drawn back towards the route (which is all open ground)
-    const mid = raw.slice(1, -1).filter((_, i) => i % 3 === 2), sm = smoothLine([...head, ...mid, raw[raw.length - 1]], 4);
-    for (const p of sm) {
-      if (ok(p[0], p[1])) continue;
-      let best = raw[0], bd = 1e9; for (const r of raw) { const d = dm.hypot(r[0] - p[0], r[1] - p[1]); if (d < bd) { bd = d; best = r; } }
-      for (let f = 0.25; f <= 1; f += 0.25) { const x = p[0] + (best[0] - p[0]) * f, y = p[1] + (best[1] - p[1]) * f; if (ok(x, y) || f === 1) { p[0] = x; p[1] = y; break; } }
-    }
-    const pts: P[] = [sm[0]]; // evenly spaced, half a square apart
-    for (let i = 1; i < sm.length; i++) { let [px, py] = pts[pts.length - 1]; const [bx, by] = sm[i]; let d = dm.hypot(bx - px, by - py); while (d >= 0.5) { px += ((bx - px) / d) * 0.5; py += ((by - py) / d) * 0.5; pts.push([px, py]); d = dm.hypot(bx - px, by - py); } }
-    const cells: [number, number][] = [], has = new Set<number>(), add = (x: number, y: number) => { const i = this.idx(x, y); if (!has.has(i) && !goal(x, y)) { has.add(i); cells.push([x, y]); } };
-    let last: P | null = null;
-    for (let k = 2; k <= 4; k++) add(Math.round(ox + ux * k), Math.round(oy + uy * k));
-    for (const [px, py] of pts) { const x = Math.round(px), y = Math.round(py); if (last && last[0] !== x && last[1] !== y) { if (free(x, last[1])) add(x, last[1]); else add(last[0], y); } add(x, y); last = [x, y]; } // side by side, never just corner to corner: no breaks
-    return pts.length >= 6 ? { pts, cells } : null;
-  }
-  // for each square near a stream, the stream's points close by (x, y, half-width, lake), for the painter
-  private streamIdx: Map<number, number[]> | null = null;
-  streamNear() {
-    if (this.streamIdx) return this.streamIdx;
-    const m = new Map<number, number[]>();
-    for (const st of this.streams) st.pts.forEach(([x, y], k) => {
-      const w = 0.42 + 0.3 * Math.min(1, k / 80);
-      for (let cy = Math.floor(y - 1.6); cy <= Math.ceil(y + 1.6); cy++) for (let cx = Math.floor(x - 1.6); cx <= Math.ceil(x + 1.6); cx++) { if (!this.inside(cx, cy)) continue; const i = this.idx(cx, cy); let a = m.get(i); if (!a) m.set(i, (a = [])); a.push(x, y, w, st.lake); }
-    });
-    return (this.streamIdx = m);
-  }
-  // how far inside a lake's outlet channel a point is (in squares; negative outside): wide at the lake, narrow at the dam
-  inChannel(ch: { ax: number; ay: number; bx: number; by: number }, x: number, y: number, wob: number) {
-    const dx = ch.bx - ch.ax, dy = ch.by - ch.ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ch.ax) * dx + (y - ch.ay) * dy) / L));
-    const d = dm.hypot(x - ch.ax - dx * t, y - ch.ay - dy * t), w = 2.2 - t * 1.1 + wob;
-    return w - d;
-  }
-  // A lake's dam has gone: its water runs out and the bed is open mud (the same on every thread)
-  drainLake(k: number) {
-    const lk = this.lakes[k]; if (!lk || this.drained.has(k)) return [];
-    this.drained.add(k); this.changed();
-    const out: number[] = [];
-    for (let y = Math.floor(lk[1] - lk[2] * 1.3); y <= lk[1] + lk[2] * 1.3; y++) for (let x = Math.floor(lk[0] - lk[2] * 1.3); x <= lk[0] + lk[2] * 1.3; x++) {
-      if (!this.inside(x, y)) continue;
-      const i = this.idx(x, y);
-      if (this.type[i] === T.WATER && dm.hypot(x - lk[0], y - lk[1]) < lk[2] * 1.25) {
-        const wreck = vnoise(x * CELL, y * CELL, 70, 96) > 0.74 && dm.hypot(x - lk[0], y - lk[1]) < lk[2] * 0.8; // what sank over the years: scrap for salvagers
-        this.type[i] = wreck ? T.SCRAP : T.DIRT; this.elev[i] = 0; if (wreck) this.scrap[i] = 500 + Math.floor(hash3(x, 97, y) * 400); out.push(i);
-      }
-    }
-    for (const st of this.streams) if (st.lake === k) for (const i of st.cells) if (this.type[i] === T.FORD) { this.type[i] = T.DIRT; out.push(i); } // its stream runs dry
-    for (const ch of this.channels) if (ch.lake === k) for (let y = Math.floor(Math.min(ch.ay, ch.by) - 3); y <= Math.max(ch.ay, ch.by) + 3; y++) for (let x = Math.floor(Math.min(ch.ax, ch.bx) - 3); x <= Math.max(ch.ax, ch.bx) + 3; x++) { if (!this.inside(x, y)) continue; const i = this.idx(x, y); if (this.type[i] === T.WATER && this.inChannel(ch, x, y, 0) > -0.5) { this.type[i] = T.DIRT; out.push(i); } }
-    return out;
-  }
+  // The map changes during a game. Those changes are painted in the background as layers.
+  paintMode: null | 'patch' = null; patchMask = new Set<number>(); bridgeCols: number[] = []; // patch: repaint just these squares as they now are (a fallen or rebuilt bridge)
   // which painted pieces of the map show some of these squares
   chunksOver(cells: (i: number) => boolean) {
     const out: number[] = [];
@@ -349,7 +241,7 @@ export class Terrain {
     }
     return out;
   }
-  // a layer back from the painters (a drained lake, a patch), baked into the map
+  // a layer back from the painters (a patch), baked into the map
   putLayer(i: number, d: Uint8ClampedArray) {
     const c = document.createElement('canvas');
     c.width = CH; c.height = CH;
@@ -368,10 +260,7 @@ export class Terrain {
   island = 13; gates: number[] = []; gateW = 4; // the citadel's radius, in squares, the directions of its gates, and how far each gate's shallows reach either side of its line
   flanks: P[] = []; // the middle of each flank compound (a fuel depot, a repair yard and a power plant halfway between neighbouring bases)
   fordPts: P[] = []; // the middle of each ford
-  dams: { lake: number; x: number; y: number; zone: number[]; face: number; ux: number; uy: number }[] = []; // face: which way the water runs (0 +x, 1 +y, 2 -x, 3 -y) // each dam's footprint corner and the squares it floods, nearest first
   height = new Float32Array(N * N); // the lie of the land (higher is higher): water runs down it, plants read its slopes
-  channels: { lake: number; ax: number; ay: number; bx: number; by: number }[] = []; // each lake's outlet, narrowing to its dam
-  streams: { lake: number; pts: P[]; cells: number[] }[] = []; streamUnder = new Map<number, number>(); // the stream below each dam (shallow, fordable), and the ground it runs over
   lakes: number[][] = []; peaks: [number, number, number][] = []; riverHW = new Float32Array(N * N); // lakes: x, y, radius, turn, three wave phases; peaks: x, y, radius; riverHW: the river's half-width near each square // big lakes and mountain massifs: x, y, radius
   orbit: (p: P) => P[] = (p) => [p]; // the symmetric copies of a square (set when the map is made)
   // civilian buildings and capturable sites: kind + footprint in cells
@@ -383,8 +272,8 @@ export class Terrain {
   constructor(public seed = 1, public players = 2) { this.generate(); }
   // The made map as plain data, to hand to the paint workers (making it again in each costs seconds,
   // and a few touches use true randomness, so a remade map can differ in small ways).
-  toData() { const skip = new Set(['chunks', 'minimap', 'pixel', 'ground', 'wE', 'wT', 'dotCtx', 'pending', 'streamIdx', 'glints', 'worn']); return Object.fromEntries(Object.entries(this).filter(([k, v]) => !skip.has(k) && typeof v !== 'function')); }
-  static fromData(d: Record<string, unknown>): Terrain { const t = Object.create(Terrain.prototype) as Terrain; Object.assign(t, { chunks: [], glints: [], pending: new Map(), streamIdx: null, dotCtx: [], pixel: null, ground: null, aim: null }, d); t.orbit = orbitFor(t.players); return t; }
+  toData() { const skip = new Set(['chunks', 'minimap', 'pixel', 'ground', 'wE', 'wT', 'dotCtx', 'pending', 'glints', 'worn']); return Object.fromEntries(Object.entries(this).filter(([k, v]) => !skip.has(k) && typeof v !== 'function')); }
+  static fromData(d: Record<string, unknown>): Terrain { const t = Object.create(Terrain.prototype) as Terrain; Object.assign(t, { chunks: [], glints: [], pending: new Map(), dotCtx: [], pixel: null, ground: null, aim: null }, d); t.orbit = orbitFor(t.players); return t; }
 
   idx(cx: number, cy: number) { return cy * N + cx; }
   cellOf(px: number) { return Math.floor(px / CELL); }
@@ -492,7 +381,7 @@ export class Terrain {
     const lakes: number[][] = [], peaks: [number, number, number][] = [];
     const clear = (x: number, y: number, rad: number) => dBase(x, y) > rad + 26 && dFlank(x, y) > rad + 14 && riverD(x, y) > rad + 9 && dm.hypot(x - C[0], y - C[1]) > rad + 22 && this.edge(x, y) > rad + 6
       && orbit([x, y]).every(([a, b]) => [...lakes, ...peaks, ...ponds].every(([px, py, pr]) => dm.hypot(px - a, py - b) > pr + rad + 10));
-    if (!WEST) { // lakes (each with a dam) go where the action is: partway out from the middle, close to the routes between bases (WILD WEST: open plains, no mountain lakes or dams)
+    if (!WEST) { // lakes go where the action is: partway out from the middle, close to the routes between bases (WILD WEST: open plains, no mountain lakes)
       let best: number[] | null = null, bs = -1e9;
       for (let k = 0; k < 900; k++) {
         const rad = r(13, 18), [x, y] = pick(20);
@@ -604,71 +493,6 @@ export class Terrain {
       }
       for (let pass = 0; pass < 2; pass++) { const c = H.slice(); for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) { const i = this.idx(x, y); if (this.elev[i]) continue; let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += c[i + dy * N + dx]; H[i] = s / 9; } } // soften the low ground (cliff edges stay sharp)
     }
-    // Dams close a lake's outlet. Each lake gets one where it faces the middle: its outflow runs along
-    // one side of the grid (so the dam, drawn four ways, always faces along it), a narrow channel joins
-    // the lake to the dam, and a stream runs on below it down the valley. All of it is real ground that
-    // villages and roads must respect, and it's laid for a whole symmetric set of lakes at once (twins
-    // get matching dams, or none), so mirrored roads stay right.
-    const damAt: { lakeNo: number; dx: number; dy: number; ux: number; uy: number }[] = [];
-    const setSize = orbit([0, 0]).length, turnDir = (ux: number, uy: number, o: number): [number, number] => (four ? (o === 0 ? [ux, uy] : o === 1 ? [-uy, ux] : o === 2 ? [-ux, -uy] : [uy, -ux]) : o === 0 ? [ux, uy] : [-ux, -uy]);
-    const M2 = (p: P, o: number) => orbit(p)[o]; // the same transform for points and squares
-    // can a square take this, on every twin? (built ground, rock, a rise, water or a crossing: no)
-    // (asked of the same squares thousands of times while the streams are routed, so each answer is kept until the map next changes)
-    const freeMemo = [new Int8Array(N * N), new Int8Array(N * N)];
-    const freeAll = (x: number, y: number, water = false) => { if (!this.inside(x, y)) return false; const m = freeMemo[+water], i = this.idx(x, y); if (!m[i]) m[i] = freeCheck(x, y, water) ? 1 : -1; return m[i] > 0; };
-    const freeCheck = (x: number, y: number, water: boolean) => orbit([x, y]).every(([a, b]) => { if (!this.inside(a, b)) return false; const ii = this.idx(a, b), w = this.type[ii]; return !this.occupied[ii] && w !== T.ROCK && (water || w !== T.WATER) && w !== T.BRIDGE && w !== T.FORD && this.elev[ii] === 0 && dBase(a, b) > 20; });
-    // a whole candidate for the first lake of a set, or null: dam, channel back to the lake, stream on below
-    const plan = (lk: number[], ux: number, uy: number, s2: number) => {
-      const sr = shoreR(lk, dm.atan2(uy, ux)), dx = Math.round(lk[0] + ux * (sr + s2)), dy = Math.round(lk[1] + uy * (sr + s2));
-      for (const [x, y] of [[dx - 1, dy - 1], [dx, dy - 1], [dx - 1, dy], [dx, dy]]) if (!freeAll(x, y)) return null;
-      const ch = { ax: lk[0] + ux * (sr - 2.5), ay: lk[1] + uy * (sr - 2.5), bx: dx - 0.5 - ux * 1.1, by: dy - 0.5 - uy * 1.1 }; // ends against the dam's upstream face
-      for (let y = Math.floor(Math.min(ch.ay, ch.by) - 3); y <= Math.max(ch.ay, ch.by) + 3; y++) for (let x = Math.floor(Math.min(ch.ax, ch.bx) - 3); x <= Math.max(ch.ax, ch.bx) + 3; x++) if (this.inside(x, y) && this.inChannel(ch, x, y, 0) > 0 && !freeAll(x, y, true)) return null; // a channel only through open ground
-      const flow = this.flowFrom(lk, dx, dy, ux, uy, freeAll); // the stream: downhill to other water
-      return flow ? { dx, dy, ch, pts: flow.pts, scells: flow.cells } : null;
-    };
-    const planAt = (lk: number[], ux: number, uy: number, s2: number) => {
-      const sr = shoreR(lk, dm.atan2(uy, ux)), key = `${ux},${uy},${Math.round(lk[0] + ux * (sr + s2))},${Math.round(lk[1] + uy * (sr + s2))}`;
-      if (!plans.has(key)) plans.set(key, plan(lk, ux, uy, s2));
-      return plans.get(key)!;
-    };
-    const plans = new Map<string, ReturnType<typeof plan>>(); // (a plan depends only on where its dam lands: nearby tries often land on the same square)
-    for (let k0 = 0; k0 + setSize <= this.lakes.length; k0 += setSize) {
-      freeMemo[0].fill(0); freeMemo[1].fill(0); plans.clear(); // (the last set's dams changed the ground)
-      const lk = this.lakes[k0], a0 = dm.atan2(C[1] - lk[1], C[0] - lk[0]) / (Math.PI / 2), q0 = Math.round(a0), q1 = a0 > q0 ? q0 + 1 : q0 - 1;
-      // every side is tried; the outlet whose stream runs most downhill wins (the side facing the middle breaks ties)
-      let best: ReturnType<typeof plan> = null, ux = 0, uy = 0, bs = 1e9;
-      [q0, q1, q0 + 2, q1 + 2].forEach((q, rank) => {
-        const vx = Math.round(dm.cos(q * Math.PI / 2)), vy = Math.round(dm.sin(q * Math.PI / 2));
-        const bendsOf = (q: NonNullable<ReturnType<typeof plan>>) => { let b2 = 0; const P2 = q.pts; for (let k = 2; k < P2.length - 2; k++) { const ax = P2[k][0] - P2[k - 2][0], ay = P2[k][1] - P2[k - 2][1], bx = P2[k + 2][0] - P2[k][0], by = P2[k + 2][1] - P2[k][1]; if ((ax * bx + ay * by) / (dm.hypot(ax, ay) * dm.hypot(bx, by) || 1) < 0.5) b2++; } return b2; };
-        let c: ReturnType<typeof plan> = null, s2 = 2.5; for (; s2 < 9 && !c; s2 += 0.5) c = planAt(lk, vx, vy, s2);
-        for (let tries = 0; c && bendsOf(c) && tries < 3 && s2 < 11; tries++, s2 += 1.5) { const c2 = planAt(lk, vx, vy, s2); if (c2 && !bendsOf(c2)) c = c2; } // a bend after the dam? try it a little further out
-        if (!c) return;
-        let bends = 0; const P2 = c.pts; for (let k = 2; k < P2.length - 2; k++) { const ax = P2[k][0] - P2[k - 2][0], ay = P2[k][1] - P2[k - 2][1], bx = P2[k + 2][0] - P2[k][0], by = P2[k + 2][1] - P2[k][1]; if ((ax * bx + ay * by) / (dm.hypot(ax, ay) * dm.hypot(bx, by) || 1) < 0.5) bends++; } // sharp bends count against it
-        let lo = 1e9, climb = 0; for (const [x, y] of c.pts) { const h = this.height[this.idx(Math.round(x), Math.round(y))]; climb += Math.max(0, h - lo); lo = Math.min(lo, h); }
-        const score = climb * 10 + bends * 50 + rank * 0.8 + c.pts.length * 0.01;
-        if (score < bs) { bs = score; best = c; ux = vx; uy = vy; }
-      });
-      if (!best) continue;
-      { // what rise is left, the stream wears down: its bed (and a little either side) never stands above the water upstream (on every twin, rounded each twin's own way)
-        let lo = 1e9; for (const [x, y] of (best as NonNullable<ReturnType<typeof plan>>).pts) { const cells = orbit([x, y]).flatMap(([a, b]) => orbit([Math.round(a), Math.round(b)])); for (const [a, b] of cells) { const i = this.idx(a, b); lo = Math.min(lo, this.height[i]); } for (const [a, b] of cells) for (let ey = -1; ey <= 1; ey++) for (let ex = -1; ex <= 1; ex++) if (this.inside(a + ex, b + ey)) { const i = this.idx(a + ex, b + ey); if (this.height[i] > lo) this.height[i] = ex || ey ? (this.height[i] + lo) / 2 : lo; } }
-      }
-      // laid once, then copied exactly onto every twin (computing each twin on its own drifts by a square through rounding)
-      const { dx, dy, ch, pts, scells } = best;
-      for (let o = 0; o < setSize; o++) {
-        const lakeNo = k0 + o, [vx, vy] = turnDir(ux, uy, o), [a1, b1] = M2([ch.ax, ch.ay], o), [c1, d1] = M2([ch.bx, ch.by], o);
-        const chO = { lake: lakeNo, ax: a1, ay: b1, bx: c1, by: d1 };
-        this.channels.push(chO);
-        for (let y = Math.floor(Math.min(chO.ay, chO.by) - 3); y <= Math.max(chO.ay, chO.by) + 3; y++) for (let x = Math.floor(Math.min(chO.ax, chO.bx) - 3); x <= Math.max(chO.ax, chO.bx) + 3; x++) if (this.inside(x, y) && this.inChannel(chO, x, y, 0) > 0) { const ii = this.idx(x, y); this.type[ii] = T.WATER; this.elev[ii] = 0; this.forest[ii] = 0; this.scrap[ii] = 0; }
-        const foot = [[dx - 1, dy - 1], [dx, dy - 1], [dx - 1, dy], [dx, dy]].map((c) => M2(c as P, o));
-        for (const [x, y] of foot) { const ii = this.idx(x, y); this.type[ii] = T.DIRT; this.elev[ii] = 0; this.occupied[ii] = 1; this.forest[ii] = 0; }
-        const cells: number[] = [];
-        for (const c of scells) { const [x, y] = M2(c, o), ii = this.idx(x, y), w = this.type[ii]; if (w !== T.FORD && w !== T.BRIDGE) { this.streamUnder.set(ii, w); this.type[ii] = T.FORD; this.forest[ii] = 0; this.scrap[ii] = 0; cells.push(ii); } }
-        this.streams.push({ lake: lakeNo, pts: pts.map((p) => M2(p, o)), cells });
-        const fx = Math.min(...foot.map((c) => c[0])), fy = Math.min(...foot.map((c) => c[1]));
-        damAt.push({ lakeNo, dx: fx + 1, dy: fy + 1, ux: vx, uy: vy });
-      }
-    }
-    flowTables = null; // (tens of MB, no longer needed)
     this.layoutSettlements(R, bridges, fords, C, riverD, RING);
     { // no stray specks of water: a pool of fewer than nine squares (a leftover of the shapes above) becomes grass
       const seen = new Uint8Array(N * N);
@@ -679,36 +503,12 @@ export class Terrain {
         if (comp.length < 9) for (const c of comp) this.type[c] = T.GRASS;
       }
     }
-    // a dam on each lake, on the side facing the middle, holding back a valley that floods if it goes
-    this.dams = [];
-    for (const { lakeNo, dx, dy, ux, uy } of damAt) {
-      const lk = this.lakes[lakeNo], fx = dx - 1, fy = dy - 1;
-      const zone: number[] = [], seen = new Set<number>();
-      const course: P[] = [...(this.streams.find((st) => st.lake === lakeNo)?.pts ?? [])]; // the flood runs down the stream's own course, then on straight past its end
-      if (!course.length) course.push([dx - 0.5 + ux * 1.5, dy - 0.5 + uy * 1.5]);
-      while (course.length < 54) { const [lx, ly] = course[course.length - 1]; course.push([lx + ux * 0.5, ly + uy * 0.5]); }
-      for (let k = 0; k < course.length; k++) {
-        const s = 1.5 + k * 0.5, w = 2.4 + s * 0.13 + dm.sin(s * 0.7 + lk[4]) * 0.8, [cx, cy] = course[k];
-        for (let o = -w; o <= w; o += 0.5) {
-          const x = Math.round(cx - uy * o), y = Math.round(cy + ux * o); if (!this.inside(x, y)) continue;
-          const i = this.idx(x, y); if (seen.has(i)) continue; seen.add(i);
-          const t = this.type[i];
-          if (this.occupied[i] || t === T.WATER || t === T.ROCK || t === T.BRIDGE || (t === T.FORD && !this.streamUnder.has(i)) || dBase(x, y) < 22 || this.nearVillage(x, y, 8)) continue; // (the dam's own stream floods with the rest of its valley)
-          if (this.sites.some((st) => x >= st.cx - 2 && x < st.cx + st.w + 2 && y >= st.cy - 2 && y < st.cy + st.h + 2)) continue;
-          zone.push(i);
-        }
-      }
-      { const inZone = new Set(zone); for (const i of this.streams.find((st) => st.lake === lakeNo)?.cells ?? []) if (!inZone.has(i) && !this.occupied[i]) zone.push(i); } // the stream swells along its own channel even where the flood spares the land (by a village)
-      const along = (i: number) => ((i % N) - dx) * ux + (((i / N) | 0) - dy) * uy; // how far down the valley
-      zone.sort((p, q) => along(p) - along(q));
-      if (zone.length > 20) this.dams.push({ lake: lakeNo, x: fx, y: fy, zone, face: Math.abs(ux) > Math.abs(uy) ? (ux > 0 ? 0 : 2) : uy > 0 ? 1 : 3, ux, uy });
-    }
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!this.inside(x, y)) { const i = this.idx(x, y); this.type[i] = T.GRASS; this.elev[i] = 0; this.scrap[i] = 0; } // off the map: bare (shapes above ran on past the edge)
     // forests
     for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
       if (this.edge(x, y) < 0.5) continue; // none off the map
       const i = this.idx(x, y);
-      if (this.type[i] !== T.GRASS || this.elev[i] === 1 || dBase(x, y) < 16 || this.nearVillage(x, y, 9) || this.sites.some((s) => x >= s.cx - 2 && x < s.cx + s.w + 2 && y >= s.cy - 2 && y < s.cy + s.h + 2) || this.dams.some((d) => x >= d.x - 2 && x < d.x + 4 && y >= d.y - 2 && y < d.y + 4)) continue; // (a clearing round each dam: it has a way in)
+      if (this.type[i] !== T.GRASS || this.elev[i] === 1 || dBase(x, y) < 16 || this.nearVillage(x, y, 9) || this.sites.some((s) => x >= s.cx - 2 && x < s.cx + s.w + 2 && y >= s.cy - 2 && y < s.cy + s.h + 2)) continue;
       const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const t = this.type[this.idx(x + dx, y + dy)]; return t === T.WATER || t === T.BRIDGE || t === T.FORD; });
       if (near) continue;
       const Hh = this.height, hx = (Hh[i + 1] - Hh[i - 1]) / 2, hy = (Hh[i + N] - Hh[i - N]) / 2;
@@ -856,7 +656,7 @@ export class Terrain {
     const clear = (A: P, B: P) => !this.rivers.some((rv) => rv.some((p, q) => q > 0 && cut(A, B, rv[q - 1], p))) && segD(C[0], C[1], A, B) >= isl + 5;
     const add = (a: number, b: number) => { for (let g = 0; g < s; g++) link(turn(a, g), turn(b, g)); };
     // the rivers cut the land into parts (two halves, or four quarters): label each square with its part
-    const part = new Int32Array(N * N).fill(-1), dryLand = (i: number) => { const q = this.type[i]; return q !== T.WATER && q !== T.BRIDGE && (q !== T.FORD || this.streamUnder.has(i)); };
+    const part = new Int32Array(N * N).fill(-1), dryLand = (i: number) => { const q = this.type[i]; return q !== T.WATER && q !== T.BRIDGE && q !== T.FORD; };
     for (let i0 = 0, lab = 0; i0 < N * N; i0++) {
       if (part[i0] >= 0 || !dryLand(i0)) continue;
       const q = [i0]; part[i0] = lab;
@@ -927,13 +727,9 @@ export class Terrain {
     // tracks never run through water (nor through a base): a stretch that would is re-laid on the ground round it (hugging
     // the shore), crossing rivers only where there's a ford, a bridge or a citadel gate
     const wetAt = (x: number, y: number) => { const cx = Math.round(x), cy = Math.round(y); if (!this.inside(cx, cy)) return true; const q = this.type[this.idx(cx, cy)]; return q === T.WATER; };
-    const near = (x: number, y: number) => wetAt(x, y) || wetAt(x + 1, y) || wetAt(x - 1, y) || wetAt(x, y + 1) || wetAt(x, y - 1) || stream(x, y) || dBase(x, y) < 20 || nearKeep(x, y, 5); // a track is about a square wide (and only fords a stream on purpose), and keeps out of the bases
-    const crossing = (x: number, y: number) => { const cx = Math.round(x), cy = Math.round(y); if (!this.inside(cx, cy)) return false; const i = this.idx(cx, cy), q = this.type[i]; return (q === T.FORD && !this.streamUnder.has(i)) || q === T.BRIDGE; };
-    // the stream a point touches (any stream square within three quarters of a square), or -1: by distance, not rounding, so twins agree
-    const streamAt = (x: number, y: number) => { for (let cy = Math.floor(y); cy <= Math.floor(y) + 1; cy++) for (let cx = Math.floor(x); cx <= Math.floor(x) + 1; cx++) if (this.inside(cx, cy) && dm.hypot(cx - x, cy - y) <= 0.75 && this.streamUnder.has(this.idx(cx, cy))) { const i = this.idx(cx, cy); return this.streams.findIndex((q) => q.cells.includes(i)); } return -1; };
-    const stream = (x: number, y: number) => streamAt(x, y) >= 0;
-    const bank = (x: number, y: number) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.inside(x + dx, y + dy) && this.streamUnder.has(this.idx(x + dx, y + dy))) return true; return false; };
-    const clearSeg = (a: P, b: P, overStreams = false) => { const n = Math.ceil(dm.hypot(b[0] - a[0], b[1] - a[1]) * 2); for (let k = 0; k <= n; k++) { const x = a[0] + ((b[0] - a[0]) * k) / n, y = a[1] + ((b[1] - a[1]) * k) / n; if (!crossing(x, y) && near(x, y) && !(overStreams && stream(x, y))) return false; } return true; };
+    const near = (x: number, y: number) => wetAt(x, y) || wetAt(x + 1, y) || wetAt(x - 1, y) || wetAt(x, y + 1) || wetAt(x, y - 1) || dBase(x, y) < 20 || nearKeep(x, y, 5); // a track is about a square wide, and keeps out of the bases
+    const crossing = (x: number, y: number) => { const cx = Math.round(x), cy = Math.round(y); if (!this.inside(cx, cy)) return false; const i = this.idx(cx, cy), q = this.type[i]; return q === T.FORD || q === T.BRIDGE; };
+    const clearSeg = (a: P, b: P) => { const n = Math.ceil(dm.hypot(b[0] - a[0], b[1] - a[1]) * 2); for (let k = 0; k <= n; k++) { const x = a[0] + ((b[0] - a[0]) * k) / n, y = a[1] + ((b[1] - a[1]) * k) / n; if (!crossing(x, y) && near(x, y)) return false; } return true; };
     const dryNear = (p: P): P => { for (let r = 0; r < 30; r++) for (let a = 0; a < 16; a++) { const x = Math.round(p[0] + dm.cos((a / 16) * Math.PI * 2) * r), y = Math.round(p[1] + dm.sin((a / 16) * Math.PI * 2) * r); if (this.inside(x, y) && (crossing(x, y) || !near(x, y))) return [x, y]; } return p; };
     const around = (a: P, b: P): P[] | null => { // A* on the squares, water (with a square of bank) off limits except at crossings
       const s = this.idx(Math.round(a[0]), Math.round(a[1])), goal = this.idx(Math.round(b[0]), Math.round(b[1]));
@@ -947,8 +743,8 @@ export class Terrain {
         if (done.has(cur)) continue; done.add(cur);
         const cx = cur % N, cy = (cur / N) | 0;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const x = cx + dx, y = cy + dy; if ((!dx && !dy) || !this.inside(x, y) || (!crossing(x, y) && !stream(x, y) && near(x, y))) continue;
-          const ni = this.idx(x, y), ng = g.get(cur)! + (dx && dy ? 1.414 : 1) + (stream(x, y) ? 40 : bank(x, y) ? 6 : 0); // fording a stream costs: once, where it must (round its end if that is not far); its banks cost a little, so a road crosses rather than runs along it
+          const x = cx + dx, y = cy + dy; if ((!dx && !dy) || !this.inside(x, y) || (!crossing(x, y) && near(x, y))) continue;
+          const ni = this.idx(x, y), ng = g.get(cur)! + (dx && dy ? 1.414 : 1);
           if (ng < (g.get(ni) ?? 1e9)) { g.set(ni, ng); from.set(ni, cur); push(ni, ng + dm.hypot(x - b[0], y - b[1])); }
         }
       }
@@ -962,10 +758,6 @@ export class Terrain {
     for (let li = 0; li < lines.length; li++) {
       const wetPt = (p: P) => !crossing(p[0], p[1]) && near(p[0], p[1]), line = lines[li].filter((p, k, l) => k === 0 || k === l.length - 1 || !wetPt(p)).map((p) => (wetPt(p) ? dryNear(p) : p)), out: P[] = [line[0]]; // no point of a track sits in the water (a bend that would is dropped; an end is moved to dry ground)
       for (let k = 1; k < line.length; k++) { const a = out[out.length - 1], b = line[k]; if (clearSeg(a, b)) { out.push(b); continue; } const r = around(a, b); if (r) out.push(...r); else out.push(b); }
-      // a road fords a stream once: if its pieces would weave back and forth across one, it's laid again as a single route
-      const fords = new Map<number, number>(); let inside = -1;
-      for (let k = 1; k < out.length; k++) { const [ax, ay] = out[k - 1], [bx, by] = out[k], n = Math.ceil(dm.hypot(bx - ax, by - ay) * 3); for (let j = 0; j <= n; j++) { const st = streamAt(ax + ((bx - ax) * j) / n, ay + ((by - ay) * j) / n); if (st >= 0 && st !== inside) fords.set(st, (fords.get(st) ?? 0) + 1); inside = st; } }
-      if ([...fords.values()].some((c) => c > 1)) { const r = around(out[0], out[out.length - 1]); if (r) { lines[li] = [out[0], ...r]; continue; } }
       lines[li] = out;
     }
     // main roads curve: every corner is rounded off, as wide as it can be without running into water or a
@@ -973,7 +765,7 @@ export class Terrain {
     // curve meets it head on.
     const round = (l0: P[]): P[] => {
       const l = l0.filter((p, k) => k === 0 || k === l0.length - 1 || dm.hypot(p[0] - l0[k - 1][0], p[1] - l0[k - 1][1]) > 0.5), out: P[] = [l[0]]; let fixes = 0; // (crumbs from the detours dropped)
-      for (let k = 1; k < l.length - 1; k++) { const [p, v, q] = [l[k - 1], l[k], l[k + 1]], c = ((v[0] - p[0]) * (q[0] - v[0]) + (v[1] - p[1]) * (q[1] - v[1])) / (dm.hypot(v[0] - p[0], v[1] - p[1]) * dm.hypot(q[0] - v[0], q[1] - v[1]) || 1); if (c < -0.5 && fixes++ < 40) { const r = clearSeg(p, q, true) ? [] : around(p, q)?.slice(0, -1); if (r) { l.splice(k, 1, ...r); k = Math.max(0, k - 2); } } } // and any doubling back (straight over a stream it was crossing anyway, or the short way round)
+      for (let k = 1; k < l.length - 1; k++) { const [p, v, q] = [l[k - 1], l[k], l[k + 1]], c = ((v[0] - p[0]) * (q[0] - v[0]) + (v[1] - p[1]) * (q[1] - v[1])) / (dm.hypot(v[0] - p[0], v[1] - p[1]) * dm.hypot(q[0] - v[0], q[1] - v[1]) || 1); if (c < -0.5 && fixes++ < 40) { const r = clearSeg(p, q) ? [] : around(p, q)?.slice(0, -1); if (r) { l.splice(k, 1, ...r); k = Math.max(0, k - 2); } } } // and any doubling back (straight across, or the short way round)
       for (let k = 1; k < l.length - 1; k++) {
         const v = l[k], p = l[k - 1], q = l[k + 1], la = dm.hypot(v[0] - p[0], v[1] - p[1]), lb = dm.hypot(q[0] - v[0], q[1] - v[1]);
         if (la < 1e-6 || lb < 1e-6) continue;
@@ -1095,8 +887,8 @@ export class Terrain {
     const riverAt = segIndex(this.rivers, 8); // (the painter only asks within a few squares of a river)
     const B = 32, nbx = Math.ceil(qw / B), nby = Math.ceil(qh / B), ready = new Uint8Array(nbx * nby), readyW = new Uint8Array(nbx * nby);
     const clampQ = (v: number, hi: number) => (v < 0 ? 0 : v > hi ? hi : v);
-    // Where feet and wheels wade through water: every ford and river mouth's shallows, each citadel gate,
-    // and wherever a road fords a dam's stream (x, y, radius of the shallows, in squares). Their banks
+    // Where feet and wheels wade through water: every ford and river mouth's shallows and each citadel gate
+    // (x, y, radius of the shallows, in squares). Their banks
     // are churned to mud; wadeSq marks the squares near enough to ask. Where a road runs down into the
     // shallows (landings), the mud runs further up it.
     const wades: [number, number, number][] = this.fordPts.map(([x, y]): [number, number, number] => [x, y, 3.3]), wadeSq = new Uint8Array(N * N), landings: P[] = [];
@@ -1106,8 +898,7 @@ export class Terrain {
       for (let j = 1; j <= n; j++) {
         const p = (f: number): P => [ax + (bx - ax) * f, ay + (by - ay) * f], [x0, y0] = p((j - 1) / n), [x1, y1] = p(j / n), i0 = this.idx(Math.round(x0), Math.round(y0)), i1 = this.idx(Math.round(x1), Math.round(y1));
         if ((this.type[i0] === T.FORD) === (this.type[i1] === T.FORD)) continue;
-        const wetI = this.type[i0] === T.FORD ? i0 : i1; landings.push([(x0 + x1) / 2, (y0 + y1) / 2]);
-        if (this.streamUnder.has(wetI)) wades.push([(x0 + x1) / 2, (y0 + y1) / 2, 0.8]);
+        landings.push([(x0 + x1) / 2, (y0 + y1) / 2]);
       }
     }
     for (const [wx, wy, r] of wades) for (let y = Math.floor(wy - r - 3); y <= wy + r + 3; y++) for (let x = Math.floor(wx - r - 3); x <= wx + r + 3; x++) if (this.inside(x, y)) wadeSq[this.idx(x, y)] = 1;
@@ -1194,15 +985,7 @@ export class Terrain {
       }
       { // lakes and rivers from their true shapes: smooth shores, not squares
         const gx = px / CELL - 0.5, gy = py / CELL - 0.5;
-        for (const ch of this.channels) if (this.inChannel(ch, gx, gy, 0.5) > 0 && !this.drained.has(ch.lake) && this.inChannel(ch, gx, gy, (vnoise(px, py, 30, 75) - 0.5) * 0.6) > 0) return T.WATER; // a lake's outlet, narrowing to its dam (the wobble is under 0.43, so a point too far for the most of it is skipped without working it out)
-        const near = this.streamNear().get(cy * N + cx);
-        if (near) { // a stream, drawn along its true line, widening as it goes (tested near it, not just on its squares, so it never breaks)
-          let best = 9, dry = false;
-          for (let k = 0; k < near.length; k += 4) { const dd = dm.hypot(near[k] - gx, near[k + 1] - gy) - near[k + 2]; if (dd < best) { best = dd; dry = this.drained.has(near[k + 3]); } }
-          if (best < (vnoise(px, py, 20, 79) - 0.5) * 0.25) return dry ? T.DIRT : T.FORD; // (once its lake has gone, a dry bed of bare earth)
-          if (this.streamUnder.has(cy * N + cx)) return this.streamUnder.get(cy * N + cx)!;
-        }
-        for (let lkNo = 0; lkNo < this.lakes.length; lkNo++) { const lk = this.lakes[lkNo], ox = gx - lk[0], oy = gy - lk[1], far = lk[2] * 1.21; if (ox * ox + oy * oy > far * far || this.drained.has(lkNo)) continue; const d = dm.hypot(ox, oy); if (d < lk[2] * 0.55 - 1.6) return T.WATER; if (d < lk[2] * 1.2) { const sr = shoreR(lk, dm.atan2(gy - lk[1], gx - lk[0])); if (d < sr - 1.6) return T.WATER; if (d < sr + 1.6 && d < sr + (vnoise(px, py, 70, 75) - 0.5) * 1.6 + (vnoise(px, py, 20, 76) - 0.5) * 0.5) return T.WATER; return t === T.WATER ? T.GRASS : t; } } // the shore wobbles naturally (by under 1.5 squares: further from it than that, it's not worked out)
+        for (let lkNo = 0; lkNo < this.lakes.length; lkNo++) { const lk = this.lakes[lkNo], ox = gx - lk[0], oy = gy - lk[1], far = lk[2] * 1.21; if (ox * ox + oy * oy > far * far) continue; const d = dm.hypot(ox, oy); if (d < lk[2] * 0.55 - 1.6) return T.WATER; if (d < lk[2] * 1.2) { const sr = shoreR(lk, dm.atan2(gy - lk[1], gx - lk[0])); if (d < sr - 1.6) return T.WATER; if (d < sr + 1.6 && d < sr + (vnoise(px, py, 70, 75) - 0.5) * 1.6 + (vnoise(px, py, 20, 76) - 0.5) * 0.5) return T.WATER; return t === T.WATER ? T.GRASS : t; } } // the shore wobbles naturally (by under 1.5 squares: further from it than that, it's not worked out)
         if (this.rivers.length && (moatBank || t === T.WATER || t === T.FORD || this.type[Math.max(0, Math.min(N - 1, cy + 1)) * N + cx] === T.WATER || this.type[Math.max(0, Math.min(N - 1, cy - 1)) * N + cx] === T.WATER || this.type[cy * N + Math.max(0, Math.min(N - 1, cx + 1))] === T.WATER || this.type[cy * N + Math.max(0, Math.min(N - 1, cx - 1))] === T.WATER)) {
           { // (runs right on into the citadel's moat, so no strip of bank is left between them)
             const d = riverAt(gx, gy);
@@ -1352,19 +1135,6 @@ export class Terrain {
         return gy % 3 === 0 ? 0x3a2a1c : gy % 3 === 1 ? PLANK_HI : PLANK[(Math.floor(gy / 3) + (hash3(Math.floor(gy / 3), 3, gx >> 4) < 0.5 ? 1 : 0)) % 2];
       }
       if (isWet(hard) && ccy > 0 && this.type[this.idx(ccx, ccy - 1)] === T.BRIDGE && gy - ccy * CELL < 4 && exact !== T.BRIDGE) return DEEP; // shadow under the deck
-      if (this.paintMode === 'drain') { // a drained lake: wet mud, cracking as it dries, puddles in the hollows
-        let depth = -1, R = 1; // how far inside the old shore (in squares), and the lake's size
-        for (const k of this.drained) { const lk = this.lakes[k], dx = gx / CELL - 0.5 - lk[0], dy = gy / CELL - 0.5 - lk[1], d = shoreR(lk, dm.atan2(dy, dx)) + 0.8 - dm.hypot(dx, dy); if (d > depth) { depth = d; R = lk[2]; } }
-        for (const ch of this.channels) if (this.drained.has(ch.lake)) { const d = this.inChannel(ch, gx / CELL - 0.5, gy / CELL - 0.5, 0.3) * 1.6; if (d > depth) { depth = d; R = this.lakes[ch.lake][2]; } } // and its outlet channel
-        if (depth < 0) return -1;
-        const n = vnoise(gx, gy, 34, 94), wob = (vnoise(gx, gy, 12, 98) - 0.5) * 1.6, dry = Math.min(1, Math.max(0, (depth + wob) / 4.5)); // 0 at the old shore, 1 well inside
-        if (dith(X, Y) + 0.5 + (hash3(X >> 2, 41, Y >> 2) - 0.5) * 0.5 > dry * 1.3) { const pal = field(gx, gy, 0) + (h - 0.5) * 0.25 > 0.5 ? DRY : LUSH; return pal[(h * 2.99) | 0]; } // the old shore greening over with the same grass as round it, breaking raggedly into the bed
-        if (this.type[this.idx(Math.floor(gx / CELL), Math.floor(gy / CELL))] === T.SCRAP) { const s = hash3(X >> 1, 99, Y >> 1); if (WEST) return s < 0.03 ? 0xf0c850 : s < 0.5 ? 0x5e4c38 : 0x6e5a42; return s < 0.55 ? SCRAP[(s * 10.9) % 6 | 0] : SCRAPBED[(s * 4) & 1]; } // (WILD WEST: gold in the silt) // a sunken wreck, rusting in the mud (scrap, as salvagers know it)
-        const wet = depth / (R * 0.9); // wetter toward the middle
-        if (wet > 0.55 && n < 0.3) return h < 0.4 ? 0x52625a : 0x4a5a54; // the last of the water, in the deepest hollows
-        if (Math.abs(vnoise(gx, gy, 7, 95) - 0.5) < 0.02 && wet < 0.6) return 0x4a3c2e; // drying cracks
-        return wet > 0.5 ? (h < 0.5 ? 0x56442f : 0x4e3e2a) : h < 0.12 ? 0x7a6a4c : h < 0.6 ? 0x6e5c42 : 0x66543a; // dark wet mud in the middle, paler as it dries
-      }
       if (isWet(hard)) {
         let shore = 12;
         for (const r of [2, 4, 7, 11]) {
@@ -1539,12 +1309,10 @@ export class Terrain {
     // under it; raised ground is drawn LIFT pixels higher per step.
     const pixel = (px: number, py: number): number => {
       if (this.paintMode === 'patch') { const [gx, gy] = toGround(px, py), cx = Math.floor(gx / CELL), cy = Math.floor(gy / CELL); if (!this.inside(cx, cy) || !this.patchMask.has(this.idx(cx, cy))) return -1; }
-      const layer = this.paintMode === 'drain';
       for (const e of [2, 1]) {
         const [gx, gy] = toGround(px, py + e * LIFT);
         if (gx < 0 || gy < 0 || gx >= MAP || gy >= MAP) continue;
         if (elevS(px, py + e * LIFT) === e) {
-          if (layer) return -1;
           if (e === 2 && elevS(px, py + e * LIFT + 1) < 2) return hash3(px, 5, py) < 0.3 ? MOSS : 0x9aa070; // bright cliff lip
           return surface(Math.round(gx), Math.round(gy), e, px, py);
         }
@@ -1552,7 +1320,6 @@ export class Terrain {
       const [gx, gy] = toGround(px, py);
       if (gx < 0 || gy < 0 || gx >= MAP || gy >= MAP || this.edge(gx / CELL - 0.5, gy / CELL - 0.5) < -0.3) return 0x0d0c0b; // off the map
       const here = elevS(px, py);
-      if (here > 0 && layer) return -1;
       if (here > 0) {
         // cliff face (or the earth bank of a ramp)
         let k = 1;

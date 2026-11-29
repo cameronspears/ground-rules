@@ -16,7 +16,6 @@ SFX = [  # (key, group, name, when it plays, prompt, seconds, takes)
   ('boom_l', 'Explosions', 'Big blast', 'zeppelin drops, buildings, lightning strike', 'Huge dynamite explosion in a canyon, deep punchy blast, rumble and falling rocks and timber', 3.5, 2),
   ('collapse', 'Explosions', 'Building collapse', 'a building destroyed', 'Old wooden frontier building collapsing, timbers cracking and splintering, planks and shingles crashing down', 4.5, 2),
   ('bridge', 'Explosions', 'Bridge collapse', 'a bridge blown', 'Wooden trestle bridge collapsing into a river, groaning timbers snapping, crash and a big water splash', 4.5, 1),
-  ('dam', 'Explosions', 'Dam bursting', 'a dam blown', 'Stone and timber dam bursting, a deep crack then a huge rush of water flooding a dry valley', 6.0, 1),
   ('tree', 'World', 'Cactus falling', 'a cactus knocked down', 'A big cactus snapping with a wet woody crack and a dull thump as it falls onto dry sand. Outdoors, dry, no water', 2.0, 2),
   ('crush', 'World', 'Crushed by wheels', 'wagons running over fences, people or wrecks', 'Heavy iron-rimmed wagon wheels crushing wooden fence planks and debris, crunch and splinter', 1.0, 2),
   ('fire', 'World', 'Fire (loop)', 'burning buildings and wrecks near the camera', 'Dry timber fire crackling and popping, steady, seamless loop', 6.0, 1),
@@ -41,7 +40,6 @@ SFX = [  # (key, group, name, when it plays, prompt, seconds, takes)
   ('orbital', 'Strikes', 'Lightning strike', 'a lightning strike landing', 'Thunder rumbling and building in the sky for three seconds, crackling electricity, then one massive lightning bolt striking with a huge deep crack and boom', 5.0, 1),
   ('intercept', 'Strikes', 'Lightning caught', 'a lightning strike stopped', 'A big electric zap and crackle as lightning hits a copper rod high up, sizzling, distant', 2.0, 1),
   ('piano', 'World', 'Saloon piano', 'near a saloon on screen', 'An out-of-tune upright honky-tonk piano playing a jaunty old-time ragtime tune inside a saloon, heard from the street through swinging doors, faint chatter and a glass clinking', 8.0, 2),
-  ('twister', 'Strikes', 'Twister', 'a tornado crossing the map', 'A tornado roaring close by: a deep howling rush of wind, a low freight-train rumble, debris and timber rattling and cracking in it, steady', 5.0, 2),
   ('reinforce', 'Strikes', 'Posse arrives', 'reinforcements called in', 'A posse of horses galloping in fast, hooves thundering, then pulling up with snorts and a whinny', 3.0, 1),
   # The Plains Nations' own (n_: the game plays these for a Nations unit or building, whoever's watching)
   ('n_footfall', 'Nations', 'Herd hooves', 'the Great Herd moving', 'A great herd of buffalo thundering past on open prairie: a deep rolling rumble of hundreds of heavy hooves on dry earth, snorting. No machinery, no metal', 2.0, 2),

@@ -60,7 +60,7 @@ for (const b of BUILDS) b.time = b.key === 'wall' || b.key === 'line' ? 0 : b.ki
 export const DEF: Record<string, BuildDef> = Object.fromEntries(BUILDS.map((b) => [b.key, b]));
 // not on the build panel: a fallen bridge is rebuilt where it stood (any side's builders may)
 DEF.bridge = { key: 'bridge', name: 'Bridge', kind: 'structure', cost: 1200, time: 40, w: 2, h: 1 };
-export const POWER: Record<string, number> = { powerPlant: 250, dam: 400, ...Object.fromEntries(BUILDS.filter((b) => b.power).map((b) => [b.key, b.power!])) };
+export const POWER: Record<string, number> = { powerPlant: 250, ...Object.fromEntries(BUILDS.filter((b) => b.power).map((b) => [b.key, b.power!])) };
 
 // The Orbital Uplink charges a strike every UPLINK_TIME seconds it is held.
 // A flak tower under its side's radar holds one interceptor, for an orbital strike or EMP pulse coming down within

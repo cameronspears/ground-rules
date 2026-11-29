@@ -1,6 +1,6 @@
 // The war room: the parts of the interface that answer "where is the war?" and "what needs me?" at a glance.
 // - Fronts: one live card per fight your side is in, across the top of the battlefield. Each has a little scope of the
-//   fight, where it is in words (AT THE DAM, YOUR BASE, NORTH-EAST), a tug-of-war bar of your strength against what you
+//   fight, where it is in words (AT THE BRIDGE, YOUR BASE, NORTH-EAST), a tug-of-war bar of your strength against what you
 //   can see of theirs, and how it's going. A click looks there; a right-click sends what you have selected.
 // - Badges: down the right of the battlefield, the few things waiting on you (idle builders, a factory standing idle,
 //   low power, buildings cut off), each fixed with one click.
@@ -35,7 +35,7 @@ interface Badge extends Rect { id: string; label: string; colour: string; title:
 // Short names for the sites a fight can be at (the long ones don't fit on a card)
 const PLACE: Record<string, string> = {
   motorPool: 'MOTOR POOL', recruitOffice: 'RECRUITERS', bunker: 'BUNKER', fuelDepot: 'FUEL DEPOT', uplink: 'UPLINK', townHall: 'TOWN',
-  powerPlant: 'POWER PLANT', dam: 'DAM', commTower: 'COMM TOWER', repairYard: 'REPAIR YARD', bridge: 'BRIDGE',
+  powerPlant: 'POWER PLANT', commTower: 'COMM TOWER', repairYard: 'REPAIR YARD', bridge: 'BRIDGE',
 };
 const COMPASS = ['EAST', 'SOUTH-EAST', 'SOUTH', 'SOUTH-WEST', 'WEST', 'NORTH-WEST', 'NORTH', 'NORTH-EAST'];
 
