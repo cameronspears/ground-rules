@@ -1170,7 +1170,7 @@ export class Game {
     // drawn twice the size, so its words read and every button takes a thumb. It starts a step closer in, too.
     this.phone = TOUCH && innerHeight < 560; this.big = this.phone && this.state === 'play';
     const base = this.phone ? Math.max(2, Math.round(dpr * 1.4)) : Math.max(2, Math.round(dw / 1000)); // (3 on a laptop's retina screen: about 1,000 map pixels across)
-    this.k = Math.max(this.zoomStep <= -1 ? 1 : 2, base + this.zoomStep); // the furthest zoom goes down to real pixels: a commander's view
+    this.kBase = base; this.k = this.kFor(this.zoomStep); // the furthest zoom goes down to real pixels: a commander's view
     this.FW = Math.floor(dw / this.k); this.FH = Math.floor(dh / this.k);
     this.canvas.width = this.FW; this.canvas.height = this.FH;
     this.canvas.style.width = (this.FW * this.k) / dpr + 'px'; setFilter(this.canvas, exposure(BRIGHTS[this.brightness][1])); audio.setLevel(VOLUMES[this.volume][1]);
@@ -1267,7 +1267,7 @@ export class Game {
       if (this.state !== 'play') return;
       if (e.button === 1) { M.mid = true; e.preventDefault(); return; }
       const slot = finger && this.slots.find((sl) => M.hx > sl.x && M.hx < sl.x + sl.w && M.hy > sl.y && M.hy < sl.y + sl.h);
-      if (slot) { T.mode = 'slot'; T.slot = slot.def; T.t0 = performance.now(); return; } // a build button: a tap adds one, a hold takes one off
+      if (slot) { T.mode = 'slot'; T.slot = slot.def; T.t0 = performance.now(); this.flash = { x: slot.x, y: slot.y, w: slot.w, h: slot.h, t: T.t0 }; this.buzz(8); return; } // a build button: a tap adds one, a hold takes one off
       if (this.uiClick(e.button)) return;
       const arrow = !this.placing && !this.aiming ? this.arrowHit() : null;
       if (arrow) { // an edge arrow: a click looks there; a right-click sends what's selected (soldiers take the site it points at)
@@ -1314,6 +1314,7 @@ export class Game {
     addEventListener('pointercancel', (e) => { // the phone took the touch away (a call, a system swipe): drop it, do nothing
       const T = this.tch;
       if (e.pointerType !== 'touch' || !T.at.delete(e.pointerId) || T.at.size) return;
+      if (T.mode === 'pinch') for (const c of [this.canvas, this.over]) c.style.transform = '';
       T.mode = 'none'; M.in = false; M.down = false; M.drag = false; M.onMap = false; this.planFrom = null; this.guardFrom = null;
     });
     addEventListener('pointerup', (e) => {
@@ -1321,7 +1322,8 @@ export class Game {
       if (e.pointerType === 'touch') {
         if (!T.at.delete(e.pointerId) || T.at.size) return; // (a pinch ends when the last finger lifts)
         const mode = T.mode; T.mode = 'none'; M.in = false; queueMicrotask(() => { M.hx = M.hy = -1e4; }); // (no hover with no finger: the edge of the screen mustn't scroll the map, nor a tip stay up)
-        if (mode === 'pinch' || mode === 'none') return;
+        if (mode === 'pinch') { this.pinchEnd(); return; }
+        if (mode === 'none') return;
         if (mode === 'aim') { if (performance.now() - T.t0 < 250 && dm.hypot(e.clientX - T.x0, e.clientY - T.y0) < 10) this.aimFinger(e, false); return; } // (a quick tap puts it right there; a slide leaves it where it was shown)
         if (mode === 'pan') { if (performance.now() - T.last < 80 && dm.hypot(T.vx, T.vy) > 60) this.fling = [T.vx, T.vy]; return; }
         [M.x, M.y] = this.framePos(e);
@@ -1392,7 +1394,7 @@ export class Game {
   // a press held still until its ring fills, then dragged, boxes units in, or let go, is a right-click (a rally point, a
   // strike). Two fingers slide the map and pinch to zoom. On the side panel, and while aiming, it's a left button; placing a
   // building on a phone, it slides the ghost (just above it, so it shows) and BUILD lays it ('aim'); a wall or a line is dragged.
-  tch = { mode: 'none' as 'none' | 'mouse' | 'tap' | 'pan' | 'hold' | 'pinch' | 'slot' | 'aim', slot: null as BuildDef | null, at: new Map<number, [number, number]>(), t0: 0, x0: 0, y0: 0, last: 0, vx: 0, vy: 0, d0: 0, mx: 0, my: 0 };
+  tch = { moved: 0, r: 1, k0: 2, mode: 'none' as 'none' | 'mouse' | 'tap' | 'pan' | 'hold' | 'pinch' | 'slot' | 'aim', slot: null as BuildDef | null, at: new Map<number, [number, number]>(), t0: 0, x0: 0, y0: 0, last: 0, vx: 0, vy: 0, d0: 0, mx: 0, my: 0 };
   fling: [number, number] | null = null; // the map still sliding after a flick (map pixels a second)
   tapAt() {
     if (this.tray) { this.tray = null; return; } // (a tap beside the open tray puts it away, and does nothing else)
@@ -1400,9 +1402,10 @@ export class Game {
     const u = this.unitAt(px, py, this.fingertip(), 0) ?? this.unitAt(px, py); // a fingertip is wide: your own units answer to a near miss
     const job = kind === 'capture' || kind === 'enter' || kind === 'build' || kind === 'repair'; // (your soldier standing in front of a building: the tap is for the building)
     const strike = !this.selected().length && this.selBld?.team === 0 && CHARGE[this.selBld.type] && u?.team !== 0 && b?.team !== 0; // (a selected uplink, EMP or herd: picked to be aimed, so the tap aims it)
-    if (strike) this.rightClick(px, py);
-    else if (!this.selected().length || (u?.team === 0 && !job) || (kind === 'move' && b?.team === 0)) this.clickAt(false, u);
-    else this.command(px, py, false, undefined, b);
+    const ring = (c: string) => { this.taps.push({ x: px, y: py, t: performance.now(), c }); this.buzz(c === C.gold ? 6 : 10); };
+    if (strike) { this.rightClick(px, py); ring(C.bad); }
+    else if (!this.selected().length || (u?.team === 0 && !job) || (kind === 'move' && b?.team === 0)) { this.clickAt(false, u); if (u?.team === 0 || this.selBld) ring(C.gold); }
+    else { this.command(px, py, false, undefined, b); ring(kind === 'attack' ? C.bad : C.ok); }
   }
   fingertip() { return Math.max(9, (22 * devicePixelRatio) / this.k); } // a fingertip's reach in map pixels: about 22 points, half a fingertip
   // a held finger that hasn't moved becomes a box (or a right-click, if let go); on a build button, it takes one off: called every frame
@@ -1419,23 +1422,50 @@ export class Game {
     this.aimAt = this.groundAt(x + this.vx, y - (lifted ? 34 * s : 0) + this.vy);
   }
   aimAt: [number, number] | null = null; // where a phone's building ghost was left (ground pixels)
+  // Two fingers: the map follows them, and pinching scales the picture smoothly under them (stretched for the moment); let go
+  // and it settles on the nearest whole zoom (part pixels would make the art shimmer), the ground between them staying put. A
+  // quick two-finger tap that hardly moves is BACK: put the building away, close the tray, or let go of what's picked.
   pinchStart() {
     const T = this.tch, M = this.mouse, [[ax, ay], [bx, by]] = [...T.at.values()];
     M.down = false; M.drag = false; M.onMap = false; this.planFrom = null; this.guardFrom = null; // (a box or a plan half-drawn is dropped: two fingers mean the map)
-    T.mode = 'pinch'; T.d0 = dm.hypot(bx - ax, by - ay); T.mx = (ax + bx) / 2; T.my = (ay + by) / 2;
+    T.mode = 'pinch'; T.d0 = dm.hypot(bx - ax, by - ay); T.mx = (ax + bx) / 2; T.my = (ay + by) / 2; T.t0 = performance.now(); T.moved = 0; T.r = 1; T.k0 = this.k;
   }
+  // Each move: the ground that was under the fingers goes under them again, at the zoom they ask for. That zoom is drawn at
+  // the nearest whole zoom below it and stretched the rest of the way, so the picture never shrinks away from the screen's edges.
   pinchMove() {
     const T = this.tch, [[ax, ay], [bx, by]] = [...T.at.values()], mx = (ax + bx) / 2, my = (ay + by) / 2, d = dm.hypot(bx - ax, by - ay);
-    const r = this.canvas.getBoundingClientRect(), s = this.FW / r.width;
-    this.pan((T.mx - mx) * s, (T.my - my) * s); this.vx = this.goalX; this.vy = this.goalY; T.mx = mx; T.my = my;
-    const step = d > T.d0 * 1.35 ? 1 : d < T.d0 / 1.35 ? -1 : 0; // zoom comes in whole steps (part pixels would make the art shimmer)
-    if (!step) return;
-    T.d0 = d;
-    const wx = this.vx + (mx - r.left) * s, wy = this.vy + (my - r.top) * s; // the ground between the fingers stays between them
-    this.zoom(step);
-    const r2 = this.canvas.getBoundingClientRect(), s2 = this.FW / r2.width;
-    this.goalX = this.vx = wx - (mx - r2.left) * s2; this.goalY = this.vy = wy - (my - r2.top) * s2;
+    const at = this.groundUnder(T.mx, T.my);
+    T.moved += dm.hypot(T.mx - mx, T.my - my); T.mx = mx; T.my = my;
+    const lo = this.kFor(-3) / T.k0, hi = this.kFor(3) / T.k0, r = d / T.d0;
+    T.r = r < lo ? lo - (lo - r) * 0.25 : r > hi ? hi + (r - hi) * 0.25 : r; // (past the last zoom it gives a little, then stops)
+    const want = T.k0 * T.r; let st = -3; for (let k = -3; k <= 3; k++) if (this.kFor(k) <= want) st = k;
+    this.pinchShow(at, mx, my, st, want);
   }
+  pinchEnd() { // let go: settle on the nearest whole zoom
+    const T = this.tch, quick = performance.now() - T.t0 < 300 && T.moved < 12 && Math.abs(T.r - 1) < 0.08, want = T.k0 * T.r;
+    const off = (st: number) => Math.max(this.kFor(st) / want, want / this.kFor(st)); // (how far a zoom is from the stretch, as a ratio)
+    let best = this.zoomStep; for (let st = -3; st <= 3; st++) if (off(st) < off(best)) best = st;
+    this.pinchShow(this.groundUnder(T.mx, T.my), T.mx, T.my, best, this.kFor(best));
+    for (const c of [this.canvas, this.over]) c.style.transform = '';
+    if (quick) this.back();
+  }
+  groundUnder(cx: number, cy: number): [number, number] { const r = this.canvas.getBoundingClientRect(), s = this.FW / r.width; return [this.vx + (cx - r.left) * s, this.vy + (cy - r.top) * s]; } // (screen point -> battlefield frame pixels, as shown, stretch and all)
+  pinchShow(at: [number, number], mx: number, my: number, st: number, want: number) {
+    for (const c of [this.canvas, this.over]) c.style.transform = '';
+    if (st !== this.zoomStep) this.zoom(st - this.zoomStep);
+    const r = this.canvas.getBoundingClientRect(), s = this.FW / r.width;
+    this.goalX = this.vx = at[0] - (mx - r.left) * s; this.goalY = this.vy = at[1] - (my - r.top) * s;
+    for (const c of [this.canvas, this.over]) { c.style.transformOrigin = `${mx}px ${my}px`; c.style.transform = `scale(${want / this.k})`; }
+  }
+  kFor(step: number) { return Math.max(step <= -1 ? 1 : 2, this.kBase + step); } // the battlefield's zoom at a zoom step (see resize)
+  kBase = 2;
+  back() { // BACK: undo the last thing in hand
+    if (this.placing) { this.placing = null; this.aimAt = null; } else if (this.tray) this.tray = null; else if (this.aiming) { this.aiming = null; this.guardFrom = null; } else { this.select([], false); this.selBld = null; }
+    audio.click(); this.buzz(8);
+  }
+  buzz(ms: number) { if (TOUCH) navigator.vibrate?.(ms); } // a small knock in the hand (phones that allow it)
+  // what a touch did, answered where it landed: a ring on the battlefield (gold: picked; green: sent; red: attack), a flash on a button
+  taps: { x: number; y: number; t: number; c: string }[] = []; flash: { x: number; y: number; w: number; h: number; t: number } | null = null;
   goFullscreen() { // a phone's browser bars take a fifth of a short screen: the first touch asks for all of it, sideways (where the phone allows)
     if (this.askedFull || !matchMedia('(pointer: coarse)').matches) return;
     this.askedFull = true;
@@ -2884,6 +2914,7 @@ export class Game {
       ctx.fillStyle = C.gold; ctx.fillRect(Math.round(bx - vx) - 2, Math.round(by - vy) - 2, 5, 5);
     }
     if (this.selBld?.rally) { const [rx, ry] = this.scr({ x: this.selBld.rally[0], y: this.selBld.rally[1] }); ctx.fillStyle = C.ok; ctx.fillRect(Math.round(rx - vx), Math.round(ry - vy) - 8, 1, 8); ctx.fillRect(Math.round(rx - vx) + 1, Math.round(ry - vy) - 8, 4, 3); }
+    { const now = performance.now(); this.taps = this.taps.filter((p) => now - p.t < 350); for (const p of this.taps) { const f = (now - p.t) / 350; ctx.globalAlpha = 1 - f; ctx.strokeStyle = p.c; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(Math.round(p.x - vx) + 0.5, Math.round(p.y - vy) + 0.5, 3 + f * 11, 0, Math.PI * 2); ctx.stroke(); } ctx.globalAlpha = 1; } // (where each tap landed, spreading out)
     const held = this.tch.mode === 'tap' ? (performance.now() - this.tch.t0 - 120) / 300 : 0; // a still finger: a ring fills until it holds
     if (held > 0) { ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(Math.round(M.x) + 0.5, Math.round(M.y) + 0.5, 9, -Math.PI / 2, -Math.PI / 2 + Math.min(1, held) * Math.PI * 2); ctx.stroke(); }
     let cursorKind: 'arrow' | 'move' | 'select' | 'busy' | 'attack' | 'amove' | 'build' | 'capture' = 'arrow', hoverName = '', verb = '', hoverBody = '';
@@ -2920,7 +2951,7 @@ export class Game {
     this.hctx.clearRect(0, 0, this.HW, this.HH);
     this.withHud(() => {
       if (this.state === 'title') { if (!this.service.view) this.drawTitle(); } // (the service record covers it)
-      else { if (this.k === 1) { const I = (this.iconBatch ??= new SpriteBatch()); I.begin(this.HW, this.HH); this.drawIcons(vx, vy, I); this.hctx.drawImage(I.end(0), 0, 0); } /* (a big war's thousands of symbols go to the graphics card too) */ this.drawPings(vx, vy); this.drawSidebar(); this.drawCaption(); if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawBanners(); this.drawRadio(); this.drawLesson(); } if (this.phone) this.drawTray(); }
+      else { if (this.k === 1) { const I = (this.iconBatch ??= new SpriteBatch()); I.begin(this.HW, this.HH); this.drawIcons(vx, vy, I); this.hctx.drawImage(I.end(0), 0, 0); } /* (a big war's thousands of symbols go to the graphics card too) */ this.drawPings(vx, vy); this.drawSidebar(); this.drawCaption(); if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawBanners(); this.drawRadio(); this.drawLesson(); } if (this.phone) this.drawTray(); if (this.flash && TOUCH) { const f = (performance.now() - this.flash.t) / 140, b = this.flash; if (f < 1) { this.ctx.fillStyle = `rgba(255,240,200,${0.4 * (1 - f)})`; this.ctx.fillRect(b.x, b.y, b.w, b.h); } else this.flash = null; } }
       if (this.state === 'paused') this.drawPause();
       if ((this.state === 'won' || this.state === 'lost') && !this.service.view) this.drawEnd();
       if (this.state === 'play' && this.service.toasts.length) drawToasts(this.host(), this.service.toasts, this.FW - SB - 6, 30);
@@ -5552,7 +5583,7 @@ export class Game {
     // the controls, on a card under the menu: the mouse is all you need; a few keys are quicker, if you like
     const groups: [string, [string, string][]][] = TOUCH ? [
       ['A FINGER IS ALL YOU NEED', [['TAP', 'PICK A UNIT OR A BUILDING'], ['TAP TWICE', 'EVERY ONE OF THAT TYPE IN VIEW'], ['THEN TAP THE MAP', 'MOVE, ATTACK, CAPTURE, BUILD, REPAIR'],
-        ['DRAG / FLICK', 'SLIDE THE MAP'], ['PINCH', 'ZOOM IN AND OUT'], ['HOLD, THEN DRAG', 'BOX A GROUP OF UNITS IN'], ['HOLD THE MAP', 'A PICKED BUILDING SENDS ITS UNITS THERE'],
+        ['DRAG / FLICK', 'SLIDE THE MAP'], ['PINCH', 'ZOOM IN AND OUT'], ['TWO-FINGER TAP', 'BACK: PUT AWAY, CLOSE OR LET GO'], ['HOLD, THEN DRAG', 'BOX A GROUP OF UNITS IN'], ['HOLD THE MAP', 'A PICKED BUILDING SENDS ITS UNITS THERE'],
         ['PLACING A BUILDING', 'SLIDE IT INTO PLACE, THEN TAP BUILD'], ['HOLD A BUILD BUTTON', 'TAKE ONE OFF THE QUEUE'], ['DIVISION CARD', 'PICK IT (TAP AGAIN: GO THERE)']]],
     ] : [
       ['THE MOUSE IS ALL YOU NEED', [['CLICK / DRAG', 'SELECT UNITS OR A BUILDING'], ['DOUBLE-CLICK', 'EVERY ONE OF THAT TYPE IN VIEW'], ['RIGHT-CLICK', 'MOVE, ATTACK, BUILD, REPAIR'],
@@ -7248,7 +7279,7 @@ export class Game {
     if (btn === 0 && this.minimapHit(hx, hy) && this.aiming === 'guard') { const [x, y] = this.minimapPoint(); this.aiming = null; this.guardWith(this.groundAt(x, y), null, null); return true; } // or a guard post
     if (btn === 0 && this.minimapHit(hx, hy)) { this.minimapJump(); M.down = true; M.sx = M.x; M.sy = M.y; M.onMap = true; return true; }
     if (btn === 2 && this.minimapHit(hx, hy)) { const [x, y] = this.minimapPoint(); this.command(x, y); return true; }
-    const hit = (r: { x: number; y: number; w: number; h: number }) => hx > r.x && hx < r.x + r.w && hy > r.y && hy < r.y + r.h;
+    const hit = (r: { x: number; y: number; w: number; h: number }) => { const on = hx > r.x && hx < r.x + r.w && hy > r.y && hy < r.y + r.h; if (on && TOUCH) { this.flash = { x: r.x, y: r.y, w: r.w, h: r.h, t: performance.now() }; this.buzz(8); } return on; };
     for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else this.order(b.id); audio.click(); return true; }
     for (const c of this.chips) if (hit(c)) { const keep = this.selected().filter((u) => u.type === c.type); this.select(keep, false); if (keep.length) this.centre(keep.reduce((a, u) => a + u.x, 0) / keep.length, keep.reduce((a, u) => a + u.y, 0) / keep.length); return true; } // keep only this type, and go to them
     for (const tb of this.tabs) if (hit(tb) && this.phone) { this.tray = this.tray === tb.id || (tb.id === 'unit' && this.tray === 'factory') ? null : tb.id as 'structure' | 'unit' | 'general'; if (this.tray === 'structure' || this.tray === 'unit') this.buildTab = this.tray; audio.click(); return true; } // (a phone's tabs open and close the tray)
