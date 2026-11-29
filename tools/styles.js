@@ -6,16 +6,26 @@
 //   turtle  every tower it's allowed and then some, and one huge army that only marches late
 //   boom    spends everything on spreading (new field commands, salvagers) and attacks late
 //   raid    plays as usual, but a fast squad keeps hitting the edges: salvagers, builders and outlying field commands
+//   towers  every building it starts (once it has power and a barracks) is a tower, crept out toward the enemy, with extra builders
+//   hubs    a new field command the moment it can pay for one, as many as the map allows, with extra builders
+//   towerhubs  both: spreads with field commands and walls every one in with towers
+//   spam-tank, spam-rifle, spam-gunship ... every factory turn spent on that one unit (as --force, but either side)
 // (Flooding one unit is --force tank, or gunship, bomber, colossus ... on blue.)
 const CELL = 24, dist = (x, y) => Math.sqrt(x * x + y * y); // (sqrt is exact everywhere; Math.hypot isn't)
-export const STYLES = ['rush', 'turtle', 'boom', 'raid'];
+const FIGHTERS = ['rifle', 'rocket', 'grenadier', 'scout', 'tank', 'artillery', 'quad', 'gunship', 'bomber', 'colossus'];
+export const STYLES = ['rush', 'turtle', 'boom', 'raid', 'towers', 'hubs', 'towerhubs', ...FIGHTERS.filter((k) => k !== 'scout').map((k) => 'spam-' + k), 'x-early', 'x-stream', 'x-stubborn', 'x-notowers'];
 
 export function style(game, team, name) {
   const ai = game.ais.find((a) => a.me === team);
   if (!ai || !STYLES.includes(name)) throw new Error(`no computer on side ${team}, or no style "${name}" (${STYLES.join(', ')})`);
   const set = (o) => { ai.cfg = { ...ai.cfg, ...o }; ai.nextWave = ai.cfg.first; };
-  if (name === 'rush') { // and every new fighter goes straight on to the fight (the computer holds them back for the next wave)
-    set({ first: 60, wave: 6, gap: 25, grow: 1, towers: 0, retreat: 0 }); ai.behind = () => false; ai.stance = 'attack'; ai.waves = 1; // (waves 1: straight at their base, not the citadel's uplink the first wave races for)
+  // rush is four parts, each also a style of its own (x-early, x-stream, x-stubborn, x-notowers), to find which one carries it
+  const parts = name === 'rush' ? ['x-early', 'x-stream', 'x-stubborn', 'x-notowers'] : [name];
+  if (parts.includes('x-early')) { set({ first: 60, wave: 6, gap: 25, grow: 1 }); ai.stance = 'attack'; ai.waves = 1; } // (waves 1: straight at their base, not the citadel's uplink the first wave races for)
+  if (parts.includes('x-stubborn')) { set({ retreat: 0 }); ai.behind = () => false; }
+  if (parts.includes('x-notowers')) set({ towers: 0 });
+  // (an idea for the computer itself can be tried here first as an x- style: one that beats the plain computer is worth building in)
+  if (parts.includes('x-stream')) { // every new fighter goes straight on to the fight under way (the computer holds them back for the next wave)
     const think = ai.update.bind(ai);
     ai.update = (dt) => {
       think(dt);
@@ -48,5 +58,33 @@ export function style(game, team, name) {
       const best = prey.map(([x, y, w]) => ({ x, y, s: w * 40 + far(x, y) - dist(x - sx, y - sy) / CELL * 0.5 })).sort((a, b) => b.s - a.s)[0];
       if (best) game.orderUnits(squad, best.x, best.y, true, true);
     };
+  }
+  const towers = name === 'towers' || name === 'towerhubs', hubs = name === 'hubs' || name === 'towerhubs';
+  if (towers || hubs) set({ crew: ai.cfg.crew + 3, ...(hubs ? { hubEvery: 10 } : {}), ...(towers ? { towers: 99 } : {}) });
+  if (towers) {
+    const plain = ai.nextStructure.bind(ai); let k = 0;
+    ai.nextStructure = () => {
+      const pw = game.powers[team];
+      if (pw.made - pw.used < 40 || !ai.count('barracks') || !ai.count('fieldCommand')) return plain(); // power, a barracks and a heart first
+      const d = ai.D[['guardTower', 'emplacement', 'guardTower', 'flakTower'][k++ % 4]];
+      return ai.needs(d.key).every((x) => game.owns(x, team)) ? d : ai.D.guardTower;
+    };
+  }
+  if (hubs) { // and doesn't wait for one to finish before starting the next
+    const think = ai.update.bind(ai); let next = 30;
+    ai.update = (dt) => {
+      think(dt);
+      if (ai.t < next || !ai.count('fieldCommand')) return;
+      next = ai.t + 4;
+      if (game.prods[team].credits < ai.D.fieldCommand.cost + 200) return;
+      const spot = ai.frontier();
+      if (spot && game.autoPlace('fieldCommand', team, spot[0], spot[1], true)) game.startSite(game.blds[game.blds.length - 1]);
+    };
+  }
+  if (name.startsWith('spam-')) { // as tools/sim.mjs --force: until that unit's factory stands it plays as usual
+    const key = name.slice(5), real = game.catalog(team), on = () => game.owns(real[key].from, team), fake = new Proxy(real, { get: (o, k) => (FIGHTERS.includes(k) && on() ? o[key] : o[k]) });
+    Object.defineProperty(ai, 'D', { get: () => fake });
+    const q = game.prods[team].queues;
+    for (const [from, line] of Object.entries(q)) line.push = function (...jobs) { for (const j of jobs) { const to = j.def.from && j.def.from !== from ? q[j.def.from] : this; if (to.length < 6) Array.prototype.push.call(to, j); } return this.length; };
   }
 }
