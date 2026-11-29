@@ -213,7 +213,7 @@ function overview(H: Host, c: Career, a: Area) {
   };
   LEVELS.forEach((lv, i) => wl('level:' + lv, lv.toUpperCase(), y + 17 + i * 10, C.ok));
   head(ctx, 'IN EACH MODE', a.x + 6, y + 60, lw - 12);
-  ['standard', 'blitz', 'autopilot', 'west', 'nightmare', 'sandbox'].forEach((m, i) => wl('mode:' + m, H.modeName(m), y + 72 + i * 10, C.gold));
+  ['standard', 'blitz', 'autopilot', 'west', 'nightmare'].forEach((m, i) => wl('mode:' + m, H.modeName(m), y + 72 + i * 10, C.gold)); // (Sandbox isn't counted)
   head(ctx, 'RECORDS', rx + 6, y + 5, rw - 12);
   const recs: [string, string][] = [
     ['FASTEST VICTORY', c.rec.fastestWin ? clock(c.rec.fastestWin) : '-'], ['LONGEST BATTLE', c.rec.longest ? clock(c.rec.longest) : '-'],

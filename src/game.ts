@@ -26,10 +26,11 @@ import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
 import { C, panel, rivets, inset, button, Button, cursor, bar, glass, plate } from './ui';
 import { MainSide, type Internals } from './split';
-import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo, watchCareer, readCareer } from './career';
+import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, MEDAL_XP, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo, watchCareer, readCareer } from './career';
 import { CHALLENGE, CHALLENGES, RIVALS, graded } from './challenges';
 import { type View, type Toast, type Host, drawRecords, drawToasts, drawNote, commander, chart, medalIcon, insignia, num } from './records';
 import { hillRows } from './hills';
+import { Hud } from './hud';
 
 // Decoration (smoke, sparks, blasts, rubble, flares, wildlife and the people of the towns) draws its own random numbers,
 // never Math.random: the rules' dice stay the same whatever is on screen, so a match plays out the same in the browser and
@@ -161,7 +162,7 @@ export function newStats() {
   return {
     built: [0, 0, 0, 0, 0, 0], lost: [0, 0, 0, 0, 0, 0], razed: [0, 0, 0, 0, 0, 0], time: 0,
     made: {} as Record<string, number>, kills: {} as Record<string, number>, slain: {} as Record<string, number>, fell: {} as Record<string, number>, // made: you trained; kills: by your kind that did it; slain: enemies by kind; fell: yours lost
-    uplinkT: 0, caps: 0, crates: 0, drops: 0, bounties: 0, dams: 0, bridges: 0, hearts: 0, strikes: 0, pulses: 0, flanks: 0, vets: 0, elites: 0, bldsLost: 0, earned: 0, // hearts: enemy Field Commands brought down; strikes: orbital, pulses: EMP
+    uplinkT: 0, caps: 0, crates: 0, drops: 0, bounties: 0, dams: 0, bridges: 0, hearts: 0, strikes: 0, pulses: 0, flanks: 0, vets: 0, elites: 0, bldsLost: 0, earned: 0, scrap: 0, // hearts: enemy Field Commands brought down; strikes: orbital, pulses: EMP
     peakArmy: 0, peakLand: 0, peakHubs: 0, low: 99, // low: your army's worth against the strongest enemy's at its worst (after minute 5)
     mvp: { type: '', kills: 0, rank: 0, id: 0 }, chart: [] as number[][], // chart: [seconds, your army's worth, the strongest enemy's, your land %, theirs]
   };
@@ -1218,7 +1219,7 @@ export class Game {
         if (this.state === 'title' && this.titlePage === 'home' && !this.service.view && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { const order = Object.keys(MODES); this.menu('mode:' + order[(order.indexOf(this.rules) + order.length + (e.code === 'ArrowRight' ? 1 : -1)) % order.length]); }
         if (e.code === 'ArrowDown') { this.menuHot = (this.menuHot + 1) % n; audio.blip(); }
         if (e.code === 'ArrowUp') { this.menuHot = (this.menuHot + n - 1) % n; audio.blip(); }
-        if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); this.menu(this.menuItems[this.menuHot].id); }
+        if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); const m = this.menuItems[Math.min(this.menuHot, n - 1)]; if (m) this.menu(m.id); } // (the lit one may be from a longer menu)
         if ((e.code === 'Escape' || e.code === 'KeyP') && this.state === 'paused') this.menu('resume');
         if ((e.code === 'Escape' || e.code === 'Backspace') && this.state === 'title' && this.titlePage === 'setup') this.menu('home');
         return;
@@ -1342,7 +1343,10 @@ export class Game {
     if (id === 'skipLesson') { this.lesson = null; return; }
     if (id.startsWith('challenge:')) { // a challenge battle: a Standard one-on-one with its own enemy and rules, at the usual $6,000
       const ch = CHALLENGE[id.slice(10)]; if (!ch) return;
-      if (WEST || storedPlayers() !== 2) { this.store('rules', 'standard'); this.store('players', '2'); try { sessionStorage.setItem('conquer-challenge', ch.id); } catch {} location.reload(); return; } // (a Standard two-side map first)
+      if (WEST || storedPlayers() !== 2 || this.state !== 'title') { // a fresh Standard two-side map first (from the end screen too: the finished battle mustn't carry on). Your own settings come back when you leave it (quit)
+        try { if (!sessionStorage.getItem('conquer-restore')) sessionStorage.setItem('conquer-restore', JSON.stringify({ rules: this.setting('rules', 'standard'), players: String(storedPlayers()) })); sessionStorage.setItem('conquer-challenge', ch.id); } catch {}
+        this.store('rules', 'standard'); this.store('players', '2'); location.reload(); return;
+      }
       this.service.view = null; this.challenge = ch.id; this.rules = 'standard'; this.level = ch.level; this.plan = ch.plan; this.money = 6000; this.lesson = null;
       this.menu('deploy'); return;
     }
@@ -1388,7 +1392,16 @@ export class Game {
       try { sessionStorage.setItem('conquer-load', slot); sessionStorage.setItem('conquer-seed', String(m.seed)); } catch {}
       location.reload(); return;
     }
-    if (id === 'restart' || id === 'quit') { try { sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : ''); if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); } catch {} location.reload(); } // (a challenge restarts as itself)
+    if (id === 'restart' || id === 'quit') {
+      if ((this.state === 'play' || this.state === 'paused') && this.stats.time > 180 && this.rules !== 'sandbox') { this.service.career.streak = 0; saveCareer(this.service.career); } // (walking away from a battle ends a winning streak, as losing it would)
+      try {
+        sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : '');
+        if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); // (a challenge restarts as itself)
+        const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge: your own settings again)
+        if (back) { const r = JSON.parse(back); this.store('rules', r.rules); this.store('players', r.players); sessionStorage.removeItem('conquer-restore'); }
+      } catch {}
+      location.reload();
+    }
   }
 
   // ------------------------------------------------------------------ orders
@@ -1627,6 +1640,8 @@ export class Game {
     out.push(g);
     return out;
   }
+  army() { return this.units.filter((u) => u.team === 0 && u.def.weapon && !u.enter && !u.mother && u.type !== 'builder'); } // your fighting units
+  idle(u: Unit) { return !u.goal && !u.path.length && !u.target; }
   order(id: string) {
     if (id.startsWith('pick:')) { const b = this.blds[+id.slice(5)]; if (b && b.team === 0) { this.select([], false); this.selBld = b; this.bark = { who: b.name, line: (b.timer ?? 0) >= CHARGE[b.type] ? 'Ready. Right-click where it should land.' : 'Still charging.', t: 3, pri: 1 }; } return; }
     if (id.startsWith('radio:')) { this.answer(+id.slice(6)); return; }
@@ -1645,7 +1660,7 @@ export class Game {
     { const m = /^atk(\d)$/.exec(id); if (m) { const d = this.divisions[+m[1]]; if (d) { d.attack = !d.attack; this.bark = { who: 'Command', line: d.attack ? `${this.divName(+m[1])} is attacking: it will find the enemy and keep pushing.` : `${this.divName(+m[1])} stands down.`, t: 3 }; if (d.attack) this.pushOn(d); } return; } }
     { const m = /^co(\d)_(\d+)$/.exec(id); if (m) { const c = this.divisions[+m[1]]?.companies[+m[2]]; if (c) this.pickGroup(c); return; } }
     if (id === 'army' || id === 'idleArmy') { // everything that fights (or only the ones standing about)
-      const army = this.units.filter((u) => u.team === 0 && u.def.weapon && !u.enter && (id === 'army' || (!u.goal && !u.path.length && !u.target)));
+      const army = this.army().filter((u) => id === 'army' || this.idle(u));
       this.select(army, false); audio.click();
       this.bark = { who: 'Command', line: army.length ? `${army.length} ${id === 'army' ? 'units' : 'idle units'} selected.` : 'Nobody to select.', t: 2 };
       return;
@@ -2200,7 +2215,7 @@ export class Game {
     if (u.type === 'colossus' && u.moving) { // too big to stop for anything on the ground
       const under: Unit[] = [];
       this.near(u.x, u.y, 30, (o) => { if (!o.def.air && !o.ride && o.type !== 'colossus' && (!o.def.vehicle || u.type === 'colossus') && this.hostile(u.team, o.team) && dm.hypot(o.x - u.x, o.y - u.y) < u.def.radius) under.push(o); });
-      for (const o of under) { if (o.def.vehicle) this.damage(o, 500 * dt, u.team, u); else this.killUnit(o); }
+      for (const o of under) { if (o.def.vehicle) this.damage(o, 500 * dt, u.team, u); else { if (u.team === 0) this.tallyKill(o, u); this.killUnit(o); } } // (crushed underfoot: the Colossus's kill)
     }
     if (d.vehicle && !d.air && u.moving && (u.dust -= dt) <= 0) {
       u.dust = 0.12;
@@ -2801,13 +2816,13 @@ export class Game {
     this.hctx.clearRect(0, 0, this.HW, this.HH);
     this.withHud(() => {
       if (this.state === 'title') { if (!this.service.view) this.drawTitle(); } // (the service record covers it)
-      else { if (this.k === 1) { const I = (this.iconBatch ??= new SpriteBatch()); I.begin(this.HW, this.HH); this.drawIcons(vx, vy, I); this.hctx.drawImage(I.end(0), 0, 0); } /* (a big war's thousands of symbols go to the graphics card too) */ this.drawPings(vx, vy); this.drawSidebar(); this.drawCaption(); if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawBanners(); this.drawRadio(); this.drawLesson(); } }
+      else { if (this.k === 1) { const I = (this.iconBatch ??= new SpriteBatch()); I.begin(this.HW, this.HH); this.drawIcons(vx, vy, I); this.hctx.drawImage(I.end(0), 0, 0); } /* (a big war's thousands of symbols go to the graphics card too) */ this.drawPings(vx, vy); this.drawSidebar(); this.drawCaption(); if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawWarRoom(); this.drawBanners(); this.drawRadio(); this.drawLesson(); this.drawWarTip(); } }
       if (this.state === 'paused') this.drawPause();
       if ((this.state === 'won' || this.state === 'lost') && !this.service.view) this.drawEnd();
-      if (this.state === 'play' && this.service.toasts.length) drawToasts(this.host(), this.service.toasts, this.FW - SB - 6, 30);
+      if (this.state === 'play' && this.service.toasts.length) drawToasts(this.host(), this.service.toasts, this.FW - SB - 6, 8 + this.frontsH + this.hudx.badges.length * 15); // (under the badges)
       if (this.service.view) { this.menuRects = []; drawRecords(this.host(), this.service.career, this.service.view); }
       drawNote(); // (a note the service record or the end screen asked for, over everything)
-      if (M.in && (hoverName || verb) && this.state === 'play' && M.x < this.FW - SB) {
+      if (M.in && (hoverName || verb) && this.state === 'play' && M.x < this.FW - SB && !this.hudx.hit(M.x, M.y)) {
         const l = hoverName.toUpperCase(), gap = l && verb ? 6 : 0, w = textWidth(l) + gap + textWidth(verb) + 6;
         this.ctx.fillStyle = 'rgba(13,12,11,0.8)'; this.ctx.fillRect(M.x + 10, M.y + 12, w, 10);
         text(this.ctx, l, M.x + 13, M.y + 14, hoverName.includes('ENEMY') ? C.bad : C.cream);
@@ -3232,15 +3247,21 @@ export class Game {
       if (t.hp <= 0) { if (team === 0 && this.hostile(0, t.team)) this.tallyKill(t, src); this.killUnit(t); }
     } else if (t.hp <= 0 && t.dying < 0) {
       t.dying = 0; t.hp = 0;
-      if (team === 0) { const st = this.stats; if (t.type === 'dam') st.dams++; else if (t.type === 'bridge') st.bridges++; else if (t.type === 'fieldCommand' && this.hostile(0, t.team)) st.hearts++; }
+      this.razedBy(t, team);
       if (t === this.selBld) this.selBld = null;
       if (t.team === 0) this.bark = { who: 'Base', line: `We've lost the ${t.name}!`, t: 3 };
       else if (team === 0) this.bark = { who: 'Field report', line: `Enemy ${t.name} destroyed.`, t: 3 }; // only what your side destroyed: every building falling anywhere was reported, even out in the fog
     }
   }
 
+  // A building brought down by a side: yours count (enemy buildings razed, dams and bridges blown, Field Commands felled)
+  razedBy(b: Bld, team: number) {
+    if (team !== 0) return;
+    const st = this.stats; if (b.type === 'dam') st.dams++; else if (b.type === 'bridge') st.bridges++; else if (this.hostile(0, b.team)) { st.razed[0]++; if (b.type === 'fieldCommand') st.hearts++; }
+  }
   // One of yours destroyed an enemy: by what, and the battle's best unit so far
-  tallyKill(t: Unit, src: Unit | Bld) {
+  tallyKill(t: Unit, src: Unit | Bld | null) {
+    if (t.mother) return; // (a drone: a Hive makes them back endlessly, so they'd farm kills)
     const st = this.stats; st.slain[t.type] = (st.slain[t.type] ?? 0) + 1;
     const by = src && this.isUnit(src) && src.mother ? src.mother : src; if (!by) return; // (a drone's kill is its truck's or hive's)
     st.kills[by.type] = (st.kills[by.type] ?? 0) + 1;
@@ -3347,7 +3368,7 @@ export class Game {
           else this.bark = { who: m.emp ? 'EMP Cannon' : 'Orbital Uplink', line: m.emp ? 'Our pulse was shot down.' : 'Our strike was intercepted.', t: 3 };
         }
       }
-      if (f >= 1 && !m.done) { m.done = true; if (m.emp) this.pulse(m.tx, m.ty); else this.detonate(m.tx, m.ty); }
+      if (f >= 1 && !m.done) { m.done = true; if (m.emp) this.pulse(m.tx, m.ty); else this.detonate(m.tx, m.ty, m.team); }
     }
     this.strikes = this.strikes.filter((m) => !m.done);
   }
@@ -3356,14 +3377,14 @@ export class Game {
     return [ax + (bx - ax) * f, ay + (by - ay) * f - dm.sin(f * Math.PI) * Math.min(700, dm.hypot(bx - ax, by - ay) * 0.5)];
   }
   // An orbital strike lands: everything within five cells is hurt, friend or foe.
-  detonate(gx: number, gy: number) {
+  detonate(gx: number, gy: number, team = -1) { // team: whose strike it was (what it destroys is theirs)
     const R = 5 * CELL, [sx, sy] = this.scr({ x: gx, y: gy });
     for (let i = 0; i < 18; i++) this.blasts.push({ x: sx + (fx() - 0.5) * 110, y: sy - fx() * 70, t: -fx() * 0.6, size: 16 + fx() * 16 });
     this.quake(1.6, sx, sy); audio.explosion(gx, gy, 3);
     const hit: Unit[] = [];
     this.near(gx, gy, R + 30, (u) => { if (dm.hypot(u.x - gx, u.y - gy) < R) hit.push(u); });
-    for (const u of hit) if (this.alive(u)) { u.hp -= 800 * (1 - dm.hypot(u.x - gx, u.y - gy) / R * 0.5); if (u.hp <= 0) this.killUnit(u); }
-    for (const o of [...this.blds]) if (o.max > 0 && o.dying < 0 && this.reach(gx, gy, o) < R) { o.hp -= 2600; if (o.hp <= 0) { o.hp = 0; o.dying = 0; } }
+    for (const u of hit) if (this.alive(u)) { u.hp -= 800 * (1 - dm.hypot(u.x - gx, u.y - gy) / R * 0.5); if (u.hp <= 0) { if (team === 0 && this.hostile(0, u.team)) this.tallyKill(u, null); this.killUnit(u); } }
+    for (const o of [...this.blds]) if (o.max > 0 && o.dying < 0 && this.reach(gx, gy, o) < R) { o.hp -= 2600; if (o.hp <= 0) { o.hp = 0; o.dying = 0; this.razedBy(o, team); } }
     this.scorch(sx, sy, 50); this.knockTrees(gx, gy, R + 20);
     for (let i = 0; i < 5; i++) this.fires.push({ x: sx + (fx() - 0.5) * 80, y: sy + (fx() - 0.5) * 40, t: 20 + fx() * 20, s: 10 });
   }
@@ -3441,8 +3462,7 @@ export class Game {
     const boom = BOOM[b.type]; // fuel goes up, and can set off what's next to them
     if (boom) this.blowUp((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, boom[0], boom[1]);
     if (DEF[b.type]) this.leaveScrap((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, DEF[b.type].cost * 0.3, Math.ceil(Math.max(b.w, b.h) / 2));
-    if (this.hostile(0, b.team)) this.stats.razed[0]++; // enemy buildings brought down
-    else if (b.team === 0 && b.max > 0 && b.type !== 'wall') this.stats.bldsLost++;
+    if (b.team === 0 && b.max > 0 && b.type !== 'wall') this.stats.bldsLost++;
     for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
     if (this.terrain.type[this.terrain.idx(b.cx, b.cy)] === T.WATER) return; // under a flood: the rubble sinks out of sight
@@ -4253,6 +4273,20 @@ export class Game {
   // A big centred banner for the moments that matter (last stands, a charged uplink, a lake
   // running dry), and strips across the top for any last-stand countdowns.
   banner: { title: string; sub: string; t: number; c: string } | null = null;
+  // The war room (see hud.ts): the fronts across the top of the battlefield, and what's waiting on you down its right
+  hudx = new Hud(this); frontsH = 0;
+  clearX() { return this.hints && !this.lesson && this.goals.some((_, i) => !this.goalDone[i]) ? 240 : 6; } // keep clear of the NEXT STEPS box
+  drawWarRoom() {
+    const W = this.FW - SB;
+    this.hudx.update();
+    this.frontsH = this.hudx.drawFronts(this.ctx, this.clearX(), W - 6, 4);
+    this.hudx.drawBadges(this.ctx, W - 4, 4 + this.frontsH);
+  }
+  drawWarTip() { // what a card or badge under the mouse means
+    const M = this.mouse, tip = this.hudx.tip(M.x, M.y); if (!tip) return;
+    const r = this.hudx.hit(M.x, M.y)!, f = ('born' in r ? r.rect : r) as { x: number; y: number; w: number; h: number };
+    this.drawNote(tip[0], tip[1], Math.min(this.FW - SB - 4, Math.max(174, f.x + f.w)), f.y + f.h + 3);
+  }
   drawBanners() {
     const ctx = this.ctx, W = this.FW - SB; // centred over the battlefield, not the side panel
     const lines: [string, string][] = []; // strips across the top: any last stands
@@ -4260,8 +4294,8 @@ export class Game {
       const s = Math.max(0, Math.ceil(until - this.time)), clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, mine = this.friendly(t);
       lines.push([mine ? `LAST STAND: RAISE A FIELD COMMAND   ${clock}` : `${['BLUE', 'RED', '', 'GREEN', 'GOLD'][t]} LAST STAND   ${clock}`, mine && Math.floor(this.time * 2) % 2 ? C.bad : mine ? C.cream : C.gold]);
     }
-    const clearX = this.hints && this.goals.some((_, i) => !this.goalDone[i]) ? 240 : 6; // keep clear of the NEXT STEPS box
-    lines.forEach(([line, c], k) => { const w = textWidth(line) + 14, x = Math.max(clearX, Math.round((W - w) / 2)), y = 6 + k * 18; panel(ctx, x, y, w, 15); text(ctx, line, x + 7, y + 4, c, 1, C.ink); });
+    const clearX = this.clearX();
+    lines.forEach(([line, c], k) => { const w = textWidth(line) + 14, x = Math.max(clearX, Math.round((W - w) / 2)), y = 6 + this.frontsH + k * 18; panel(ctx, x, y, w, 15); text(ctx, line, x + 7, y + 4, c, 1, C.ink); });
     if (this.banner && (this.banner.t -= 1 / 60) > 0) { // the banner: big, centred, fading out
       const b = this.banner, a = Math.min(1, b.t);
       ctx.globalAlpha = a;
@@ -5196,13 +5230,13 @@ export class Game {
     const hot = items[this.menuHot];
     if (this.titlePage === 'setup') {
       const rows = items.filter((m) => m.id !== 'home' && m.id !== 'deploy'), pw = Math.min(this.FW - 16, 300), ph = 17 + rows.length * 16 + 3 * 5;
-      const y = Math.max(12, Math.round((this.FH - (66 + ph + 8 + noteH + 10 + bh)) / 2)), px = Math.round((this.FW - pw) / 2);
-      this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.26));
-      this.logo(y);
-      this.drawSettings(rows, px, y + 66, pw);
-      plate(ctx, `SETTINGS: ${this.R.name}`, px + 8, y + 61);
+      const top = this.FH - 20 >= 66 + ph + 8 + noteH + 10 + bh ? 66 : 12; // (a short screen: no logo, so BACK and START stay on it)
+      const y = Math.max(top === 66 ? 12 : 4, Math.round((this.FH - (top + ph + 8 + noteH + 10 + bh)) / 2)), px = Math.round((this.FW - pw) / 2);
+      if (top === 66) { this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.26)); this.logo(y); }
+      this.drawSettings(rows, px, y + top, pw);
+      plate(ctx, `SETTINGS: ${this.R.name}`, px + 8, y + top - 5);
       this.cardRow = [px, pw];
-      let yy = y + 66 + ph + 8;
+      let yy = y + top + ph + 8;
       this.cardNote(hot?.note || '', C.gold, yy, noteH); yy += noteH + 10;
       const bw = Math.floor((pw - L.gap) / 2);
       this.bigButton(items.find((m) => m.id === 'home')!, px, yy, bw, bh, false);
@@ -5311,7 +5345,7 @@ export class Game {
   }
   // The modes, all in view at once: a card each (see drawCard), as many in a row as fit, the rows evened out.
   cardLayout() {
-    const n = Object.keys(MODES).length, cw = 104, ch = 96, gap = 6, fit = Math.max(1, Math.min(n, Math.floor((this.FW - 10 + gap) / (cw + gap)))), rows = Math.ceil(n / fit), cols = Math.ceil(n / rows), rw = cols * (cw + gap) - gap;
+    const n0 = Object.keys(MODES).length, cw = Math.max(98, Math.min(104, Math.floor((this.FW - 10 + 6) / n0) - 6)), n = n0, ch = 96, gap = 6, fit = Math.max(1, Math.min(n, Math.floor((this.FW - 10 + gap) / (cw + gap)))), rows = Math.ceil(n / fit), cols = Math.ceil(n / rows), rw = cols * (cw + gap) - gap; // (cards a little narrower rather than a second row: two rows ran the page off a small screen)
     return { cw, ch, gap, rows, cols, rw, x0: Math.round((this.FW - rw) / 2) };
   }
   // The one picked stands up, lit in its colour; the rest sit back, a little dimmer, until pointed at. Returns the one pointed at.
@@ -5477,7 +5511,7 @@ export class Game {
     if (rep) {
       const f = Math.min(1, Math.max(0, (this.time - rep.at - 0.6) / 1.6)), cwid = Math.round(W * 0.56), now = rankOf(S.career.xp - rep.battle.xp * (1 - f));
       commander(H, S.career, x0 + 6, sy + 5, cwid - 20, rep.battle.xp, f); // (a gap before the medals column)
-      const opened = [...CHALLENGES, ...RIVALS].filter((ch) => rep.battle.medals.includes(ch.unlock) || (ch.unlock === this.challenge && rep.battle.chal?.grade && rep.battle.chal.better)); // (a new challenge, or the next rival)
+      const opened = [...CHALLENGES, ...RIVALS].filter((ch) => rep.battle.medals.includes(ch.unlock) || (ch.unlock === this.challenge && rep.battle.chal?.first)); // (a new challenge, or the next rival)
       const gift = [...rep.battle.medals.flatMap((id) => rewardsOf(id)), ...RANKS.map((_, i) => i).filter((i) => i > rep.rankWas && i <= now).flatMap((i) => rewardsOf(undefined, i)), ...opened.map((ch) => ({ name: (ch.rival ? 'RIVAL ' : 'CHALLENGE ') + ch.name }))];
       const line = now > rep.rankWas ? `PROMOTED TO ${RANKS[now]}!${gift.length ? '  NEW: ' + gift.map((g) => g.name).join(', ') : ''}` : gift.length ? `UNLOCKED: ${gift.map((g) => g.name).join(', ')} (SERVICE RECORD, ARMOURY)` : rep.battle.xp ? `+${num(rep.battle.xp * f)} XP` : 'SANDBOX: NO EXPERIENCE OR MEDALS';
       text(ctx, line, x0 + 8, sy + 49, now > rep.rankWas || gift.length ? (Math.floor(this.time * 3) % 2 ? C.gold : C.cream) : C.gold, 1, C.ink);
@@ -5513,7 +5547,7 @@ export class Game {
     if (ch.rival) return won ? 'BEATEN!' : 'NOT THIS TIME';
     return g.grade ? `${['', 'BRONZE', 'SILVER', 'GOLD'][g.grade]} ${clockOf(g.score)}${best ? ' (BEST)' : ''}` : 'NO MEDAL';
   }
-  battleInfo() { return { rules: this.rules, level: this.level, side: this.factions[0] ?? 'army', players: this.players, lesson: this.learned(), challenge: this.challenge }; }
+  battleInfo() { return { rules: this.rules, level: this.level, side: this.factions[0] ?? 'army', players: this.players, lesson: this.learned(), challenge: this.challenge, mode: this.players === 4 ? this.mode : 'ffa' }; }
   // Each frame on the page: once a second in a battle, any medal just earned (kept at once, with a toast); as it ends,
   // the battle into the record. (Never in the rules: they never draw.)
   serviceTick() {
@@ -5529,9 +5563,11 @@ export class Game {
     if ((this.state === 'won' || this.state === 'lost') && !S.report) {
       const r = recordBattle(S.career, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1), S.during);
       S.career = r.c; S.report = { battle: r.battle, rankWas: r.rankWas, at: this.time };
-      const os = ordersNow(r.c, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1)); if (os.length) orderDone(r.c, os); // (orders a win completes)
+      const info = this.battleInfo(), real = this.stats.time / (this.R.pace ?? 1), os = ordersNow(r.c, this.stats, info, this.state, real); // orders a win completes, and any medal they complete (FULL WEEK, DUTY CALLS)
+      if (os.length) { orderDone(r.c, os); const more = earnedNow(r.c, { st: this.stats, info, c: r.c, end: this.state, real }); if (more.length) { award(r.c, more); r.battle.medals.push(...more); r.battle.xp += more.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0); } }
+      const done = [...S.orders, ...os]; if (done.length) { r.battle.orders = done; r.battle.xp += done.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0); saveCareer(r.c); }
       S.report.rankWas = rankOf(r.c.xp - r.battle.xp); // (from before everything this battle earned, orders included)
-      const done = [...S.orders, ...os]; if (done.length) { r.battle.orders = done; r.battle.xp += os.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0) + S.orders.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0); saveCareer(r.c); }
+      this.menuHot = 0; // (the end screen's menu: its first item lit, whatever was lit on the way in)
       if (r.battle.medals.length > S.during.length) setTimeout(() => audio.medal(), 900);
     }
   }
@@ -5577,7 +5613,7 @@ export class Game {
   // On the title: your rank and medals, top left; a click opens the service record
   serviceChip() {
     const ctx = this.ctx, c = this.service.career, r = rankOf(c.xp), n = Object.keys(c.medals).length, fresh = n - c.seen, M = this.mouse;
-    const od = c.orders.week === weekNo() ? c.orders.done.length : 0, sub = `${n}/${MEDALS.length} MEDALS${fresh > 0 ? `  ${fresh} NEW` : ''}  ORDERS ${od}/3`, x = 6, y = 6, h = 30, w = 42 + Math.max(textWidth(RANKS[r]), textWidth(sub)), hot = M.hx >= x && M.hx < x + w && M.hy >= y && M.hy < y + h;
+    const od = c.orders.week === weekNo() ? c.orders.done.length : 0, room = (this.FW - textWidth('GROUND RULES', 4)) / 2 - 56, sub = [`${n}/${MEDALS.length} MEDALS`, fresh > 0 ? `${fresh} NEW` : '', `ORDERS ${od}/3`].filter(Boolean).reduce((a, w) => (textWidth(a + '  ' + w) <= room ? a + '  ' + w : a)), x = 6, y = 6, h = 30, w = 42 + Math.max(textWidth(RANKS[r]), textWidth(sub)), hot = M.hx >= x && M.hx < x + w && M.hy >= y && M.hy < y + h; // (sub: as much as fits beside the logo)
     this.menuRects.push({ id: 'records', x, y, w, h });
     panel(ctx, x, y, w, h); inset(ctx, x + 3, y + 3, 28, 24, '#1a1c22'); insignia(ctx, r, x + 6, y + 6);
     text(ctx, RANKS[r], x + 36, y + 6, hot ? C.gold : C.cream, 1, C.ink);
@@ -5615,10 +5651,16 @@ export class Game {
     // credits and power
     const cr = this.R.endless ? '$ ENDLESS' : '$ ' + Math.floor(this.prod.credits).toLocaleString('en-US');
     inset(ctx, x0 + 6, 16, SB - 12, 12, C.screen);
-    text(ctx, cr, Math.round(x0 + SB / 2 - textWidth(cr) / 2), 19, C.gold);
+    const raid = this.raided.get(0) ?? 0, land = Math.round(Math.max(0, (this.territory.area.get(0) ?? 0) - raid) * this.landRate()), rate = Math.round(this.hudx.rate);
+    if (this.R.endless) text(ctx, cr, Math.round(x0 + SB / 2 - textWidth(cr) / 2), 19, C.gold);
+    else { // your money on the left, what's coming in on the right (or that enemy soldiers are standing on your land)
+      text(ctx, cr, x0 + 10, 19, C.gold);
+      const inc = raid > 20 ? 'RAIDED' : rate > 0 ? `+$${rate}/S` : '';
+      text(ctx, inc, x0 + SB - 10 - textWidth(inc), 19, raid > 20 ? (Math.floor(this.time * 2) % 2 ? C.bad : C.redD) : C.ok);
+    }
     const low = this.power.used > this.power.made;
     { // money and power
-    this.hudTips.push({ x: x0 + 6, y: 16, w: SB - 12, h: 12, title: 'MONEY', body: (this.nations(0) ? 'YOUR LAND AND CAPTURED SITES EARN IT.' : 'SCRAP, YOUR LAND AND CAPTURED SITES EARN IT.') + ' BUILDINGS AND TROOPS SPEND IT AS THEY GO UP.' },
+    this.hudTips.push({ x: x0 + 6, y: 16, w: SB - 12, h: 12, title: 'MONEY', body: `EARNING ABOUT $${rate} A SECOND, $${land} OF IT FROM YOUR LAND. ` + (this.nations(0) ? 'YOUR LAND AND CAPTURED SITES EARN IT.' : 'SCRAP, YOUR LAND AND CAPTURED SITES EARN IT.') + ' THE GROUND INSIDE YOUR BORDER (THE BLUE LINE) PAYS EVERY SECOND: BUILD OUTWARD TO STRETCH IT.' + (raid > 20 ? ' RAIDED: ENEMY SOLDIERS ARE ON YOUR LAND, AND THE GROUND THEY STAND ON PAYS NOTHING.' : '') },
       { x: x0 + 6, y: 30, w: SB - 12, h: 11, title: 'POWER', body: `USING ${Math.round(this.power.used)} OF ${Math.round(this.power.made)}. THE BAR IS THE POWER YOU HAVE TO SPARE (THE NUMBER SAYS HOW MUCH): FULL IS PLENTY, AND IT EMPTIES AS YOU BUILD. NEARLY EMPTY: BUILD A GENERATOR. RED: OUT OF POWER, EVERYTHING SLOWS.` });
     if (this.nations(0)) { // (WILD WEST: the Nations make and use no power: say so where the bar would be)
       this.hudTips[this.hudTips.length - 1] = { x: x0 + 6, y: 30, w: SB - 12, h: 11, title: 'NO POWER NEEDED', body: 'THE PLAINS NATIONS NEED NO POWER: THEIR CAMPS JUST WORK, NEVER SLOWED BY A SHORTAGE. OPEN LAND PAYS THEM A QUARTER MORE THAN IT PAYS THE SETTLERS.' };
@@ -5691,8 +5733,6 @@ export class Game {
       for (let k = 0; k < 16; k++) ctx.fillRect(Math.round(px + dm.cos(k / 16 * 6.283) * r), Math.round(py + dm.sin(k / 16 * 6.283) * r), 1, 1);
       ctx.fillRect(px - 1, py - 1, 2, 2);
     }
-    const raid = this.raided.get(0) ?? 0, land = Math.round(Math.max(0, (this.territory.area.get(0) ?? 0) - raid) * this.landRate());
-    if (land || raid) this.hudTips.push({ x: mx + 2, y: my + mm - 11, w: mm - 4, h: 10, title: 'LAND', body: 'THE GROUND INSIDE YOUR BORDER (THE BLUE LINE) EARNS MONEY EVERY SECOND. YOUR BORDER GROWS AROUND YOUR FIELD COMMANDS AND EVERY BUILDING LINKED TO THEM: BUILD OUTWARD TO STRETCH IT.' });
     { // your view: the screen's corners on the ground, so a slightly turned box on the squared-up map (the battlefield's size, not the panel's: zoomed out, the panel's size drew the box a quarter of the size, stopping halfway down the map)
       const [W, Hh] = this.view, cs = [[0, 0], [W, 0], [W, Hh], [0, Hh]].map(([a, b]) => { return [mx + 1 + (this.vx + a - VIEW.x0) * sc, my + 1 + ((this.vy + b - VIEW.y0) / SQ) * sc]; });
       ctx.fillStyle = C.cream;
@@ -5716,11 +5756,6 @@ export class Game {
     }
     ctx.restore();
     glass(ctx, mx, my, mm + 2, mm + 2);
-    if (land || raid) { // what your land earns, last and on its own dark strip, so a busy radar never draws over it
-      const say = 'LAND +$' + land + '/S' + (raid > 20 ? '  RAIDED' : '');
-      ctx.fillStyle = 'rgba(10,12,14,0.85)'; ctx.fillRect(mx + 1, my + mm - 11, Math.min(mm, textWidth(say) + 7), 11);
-      text(ctx, say, mx + 4, my + mm - 9, raid > 20 && Math.floor(this.time * 2) % 2 ? C.bad : DOT[0], 1, C.ink);
-    }
     }
     // what's selected
     const iy = my + mm + 8, ih = 46;
@@ -5815,13 +5850,12 @@ export class Game {
       this.drawSlot(d, sx, sy, cw, ch, M.x > sx && M.x < sx + cw && M.y > sy && M.y < sy + ch);
     });
     // orders along the bottom
-    const by = H - 21, bw = Math.floor((SB - 16) / 3);
-    const idleB = this.builders(0).filter((u) => !u.buildSite && !u.goal && !u.path.length).length;
-    this.buttons.push({ id: 'army', x: x0 + 6, y: by - 18, w: bw, h: 16, label: 'ARMY', key: 'F' }, { id: 'idleArmy', x: x0 + 8 + bw, y: by - 18, w: bw, h: 16, label: 'IDLE', key: '' }, { id: 'idleBuilder', x: x0 + 10 + bw * 2, y: by - 18, w: bw, h: 16, label: idleB ? `BLD ${idleB}` : 'BLD', key: '.' });
+    const by = H - 21, bw = Math.floor((SB - 14) / 2); // (idle builders: a badge by the battlefield, see hud.ts)
+    const idleA = this.army().filter((u) => this.idle(u)).length;
+    this.buttons.push({ id: 'army', x: x0 + 6, y: by - 18, w: bw, h: 16, label: 'ARMY', key: 'F' }, { id: 'idleArmy', x: x0 + 8 + bw, y: by - 18, w: bw, h: 16, label: idleA ? `IDLE ${idleA}` : 'IDLE', key: '' });
     this.hudTips.push( // what each one does, on hover
       { x: x0 + 6, y: by - 18, w: bw, h: 16, title: 'ARMY (F)', body: 'SELECTS EVERY FIGHTING UNIT YOU HAVE. THEN RIGHT-CLICK WHERE TO SEND THEM: THEY FIGHT ANYTHING ON THE WAY.' },
-      { x: x0 + 8 + bw, y: by - 18, w: bw, h: 16, title: 'IDLE (SHIFT+F)', body: 'SELECTS ONLY THE FIGHTING UNITS STANDING ABOUT WITH NOTHING TO DO (NEW TROOPS, ONES WHOSE FIGHT IS OVER), SO YOU CAN SEND THEM WITHOUT PULLING THE REST OUT OF THEIR FIGHTS.' },
-      { x: x0 + 10 + bw * 2, y: by - 18, w: bw, h: 16, title: 'IDLE BUILDERS (.)', body: 'JUMPS TO A BUILDER WITH NOTHING TO DO. THE NUMBER IS HOW MANY ARE IDLE. CLICK AGAIN FOR THE NEXT ONE.' });
+      { x: x0 + 8 + bw, y: by - 18, w: bw, h: 16, title: 'IDLE (SHIFT+F)', body: 'SELECTS ONLY THE FIGHTING UNITS STANDING ABOUT WITH NOTHING TO DO (NEW TROOPS, ONES WHOSE FIGHT IS OVER), SO YOU CAN SEND THEM WITHOUT PULLING THE REST OUT OF THEIR FIGHTS. THE NUMBER IS HOW MANY.' });
     const acts = this.actions(), ab = Math.floor((SB - 12 - (acts.length - 1) * 2) / acts.length); // as many across as there are orders
     acts.forEach((a, i) => { const bw = ab; this.buttons.push({ ...a, x: x0 + 6 + i * (bw + 2), y: by, w: bw, h: 16 }); if (a.id === 'guard') this.hudTips.push({ x: x0 + 6 + i * (bw + 2), y: by, w: bw, h: 16, title: 'GUARD (G)', body: 'THEN CLICK A SPOT OR ONE OF YOUR BUILDINGS: THE UNITS HOLD THE MIDDLE AND GO STRAIGHT TO ANY ENEMY INSIDE THE RING, THEN COME BACK. DRAG A LINE INSTEAD TO PATROL IT. ANY NEW ORDER ENDS IT.' }); if (a.id === 'scout') this.hudTips.push({ x: x0 + 6 + i * (bw + 2), y: by, w: bw, h: 16, title: 'SCOUT (C)', body: 'THE SCOUT GOES EXPLORING ON ITS OWN: GROUND YOU HAVEN\'T SEEN, TOWARD THE ENEMY. IT KEEPS OUT OF FIGHTS AND COMES HOME WHEN BADLY HURT. ANY NEW ORDER STOPS IT.' }); if (a.id === 'fallBack') this.hudTips.push({ x: x0 + 6 + i * (bw + 2), y: by, w: bw, h: 16, title: 'RETREAT (R)', body: 'THE SELECTED UNITS STOP FIGHTING AND RUN FOR THE NEAREST FIELD COMMAND OR REPAIR YARD, FASTER AND HARDER TO HIT, TO HEAL ON HOME GROUND. SURVIVORS KEEP THEIR RANKS.' }); });
     // divisions: a card each (click picks it; new troops join them on their own)
@@ -6075,22 +6109,41 @@ export class Game {
 
   // The middle screen: unit types in the selection (click one to keep only that type), or the
   // selected building's details, or a hint.
-  chips: { type: string; x: number; y: number; w: number; h: number }[] = [];
+  chips: { type: string; x: number; y: number; w: number; h: number; all: boolean }[] = []; // all: a kind in your whole army (nothing selected), not in the selection
   drawInfo(x: number, y: number, w: number) {
     const ctx = this.ctx, sel = this.selected();
     this.chips = [];
-    if (sel.length) {
-      const types = [...new Set(sel.map((u) => u.type))];
-      text(ctx, sel.length === 1 ? sel[0].def.name.toUpperCase() : `${sel.length} UNITS`, x, y, C.gold);
-      types.slice(0, 4).forEach((ty, i) => {
-        const cx = x + i * 32, cy = y + 11, n = sel.filter((u) => u.type === ty).length;
-        this.chips.push({ type: ty, x: cx, y: cy, w: 30, h: 26 });
+    const chipRow = (us: Unit[], cy: number, all: boolean) => { // the units by kind, biggest first, as many chips as fit (the last says how many more)
+      const kinds = [...new Set(us.map((u) => u.type))].map((ty) => [ty, us.filter((u) => u.type === ty)] as [string, Unit[]]).sort((a, b) => b[1].length - a[1].length);
+      const fit = Math.max(1, Math.floor((w + 2) / 32)), shown = kinds.length > fit ? kinds.slice(0, fit - 1) : kinds;
+      shown.forEach(([ty, of], i) => {
+        const cx = x + i * 32, n = of.length;
+        this.chips.push({ type: ty, x: cx, y: cy, w: 30, h: 26, all });
         ctx.fillStyle = C.screenL; ctx.fillRect(cx, cy, 30, 26);
         this.drawIcon({ key: ty, kind: 'unit' } as BuildDef, cx, cy, 30, 22);
-        const hp = sel.filter((u) => u.type === ty).reduce((s, u) => s + u.hp / u.def.hp, 0) / n;
-        bar(ctx, cx + 1, cy + 23, 28, hp);
+        bar(ctx, cx + 1, cy + 23, 28, of.reduce((s, u) => s + u.hp / u.def.hp, 0) / n);
         if (n > 1) text(ctx, String(n), cx + 30 - textWidth(String(n)) - 1, cy + 1, C.gold, 1, C.ink);
+        const vets = of.filter((u) => u.rank).length; if (vets) { ctx.fillStyle = C.gold; ctx.fillRect(cx + 2, cy + 2, 3, 1); ctx.fillRect(cx + 3, cy + 3, 1, 1); } // a gold chevron: veterans among them
       });
+      if (kinds.length > shown.length) { const more = `+${kinds.length - shown.length}`, cx = x + shown.length * 32; ctx.fillStyle = C.screenL; ctx.fillRect(cx, cy, 30, 26); text(ctx, more, cx + Math.round((30 - textWidth(more)) / 2), cy + 9, C.muted); }
+    };
+    if (sel.length === 1 && sel[0].team === 0 && (this.vs(sel[0].type, 0)?.[0] || this.vs(sel[0].type, 0)?.[1])) { // one unit: what it is, how it is, and what it's for
+      const u = sel[0], [good, bad] = this.vs(u.type, 0)!;
+      text(ctx, u.def.name.toUpperCase(), x, y, C.gold);
+      for (let r = 0; r < u.rank; r++) { const cx = x + w - 5 - r * 7; ctx.fillStyle = C.gold; for (let k = 0; k < 3; k++) { ctx.fillRect(cx + k, y + 4 - k, 1, 1); ctx.fillRect(cx + 4 - k, y + 4 - k, 1, 1); } } // its rank: gold chevrons
+      bar(ctx, x, y + 10, w, u.hp / u.def.hp);
+      const fit = (s: string, room: number) => { let t = s; while (t && textWidth(t) > room) { const c = t.lastIndexOf(','); t = c > 0 ? t.slice(0, c) : t.slice(0, -1); } return t; };
+      [['BEATS', good, C.ok], ['WEAK TO', bad, C.bad]].filter(([, s]) => s).forEach(([label, s, col], i) => { // (the hover card on the map has it all; this is the gist)
+        const ly = y + 17 + i * 10, lw = textWidth(label) + 4;
+        text(ctx, label, x, ly, col); text(ctx, fit(s, w - lw), x + lw, ly, C.cream);
+      });
+      return;
+    }
+    if (sel.length) {
+      const vets = sel.filter((u) => u.rank).length;
+      text(ctx, sel.length === 1 ? sel[0].def.name.toUpperCase() : `${sel.length} UNITS`, x, y, C.gold);
+      if (vets) { const v = `${vets} VETERAN${vets > 1 ? 'S' : ''}`; text(ctx, v, x + w - textWidth(v), y, C.goldD); }
+      chipRow(sel, y + 11, false);
       return;
     }
     const b = this.selBld;
@@ -6113,6 +6166,13 @@ export class Game {
       text(ctx, hb.team === 0 ? 'YOURS' : hb.team === 2 ? 'NEUTRAL' : this.hostile(0, hb.team) ? 'ENEMY' : 'ALLY', x, y + 10, C.cream);
       text(ctx, 'SEND INFANTRY IN', x, y + 22, C.muted);
       if (!c.garrison) text(ctx, 'HELD, IT CLAIMS LAND', x, y + 32, C.muted);
+      return;
+    }
+    const army = this.army();
+    if (army.length) {
+      text(ctx, `YOUR ARMY ${army.length}`, x, y, C.cream);
+      const say = 'CLICK A KIND TO PICK'; if (textWidth(`YOUR ARMY ${army.length}`) + 8 + textWidth(say) <= w) text(ctx, say, x + w - textWidth(say), y, C.muted);
+      chipRow(army, y + 11, true);
       return;
     }
     text(ctx, 'NOTHING SELECTED', x, y, C.muted);
@@ -6935,7 +6995,7 @@ export class Game {
     if (u.unloading) {
       const amt = Math.min(UNLOAD_RATE * dt, u.cargo);
       if (u.cargo >= SCRAP_LOAD && u.team === 0) audio.fx('scrap', u.x, u.y); // (as the load starts tipping out)
-      u.cargo -= amt; this.prods[u.team].credits += amt;
+      u.cargo -= amt; this.prods[u.team].credits += amt; if (u.team === 0) this.stats.scrap += amt; // (what scrap paid: the panel's income)
       if (u.cargo <= 0) { u.cargo = 0; u.unloading = false; }
       return;
     }
@@ -6992,6 +7052,7 @@ export class Game {
     const M = this.mouse, hx = M.hx, hy = M.hy;
     const radio = this.radio ? this.buttons.find((b) => b.id.startsWith('radio:') && hx > b.x && hx < b.x + b.w && hy > b.y && hy < b.y + b.h) : null;
     if (radio && btn === 0) { this.order(radio.id); audio.click(); return true; } // (the general's question floats over the battlefield)
+    if (this.state === 'play' && this.hudx.click(hx, hy, btn)) { audio.click(); return true; } // a front's card or a badge
     if (hx < this.HW - SB) return false; // on the battlefield
     if (btn === 0 && this.minimapHit(hx, hy) && this.aiming === 'attack') { const [x, y] = this.minimapPoint(); this.aiming = null; this.command(x, y, true); return true; } // an attack order aimed on the radar goes there
     if (btn === 0 && this.minimapHit(hx, hy) && this.aiming === 'guard') { const [x, y] = this.minimapPoint(); this.aiming = null; this.guardWith(this.groundAt(x, y), null, null); return true; } // or a guard post
@@ -6999,6 +7060,7 @@ export class Game {
     if (btn === 2 && this.minimapHit(hx, hy)) { const [x, y] = this.minimapPoint(); this.command(x, y); return true; }
     const hit = (r: { x: number; y: number; w: number; h: number }) => hx > r.x && hx < r.x + r.w && hy > r.y && hy < r.y + r.h;
     for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else this.order(b.id); audio.click(); return true; }
+    for (const c of this.chips) if (hit(c) && c.all) { this.select(this.army().filter((u) => u.type === c.type), false); return true; } // nothing selected: pick every one of this kind
     for (const c of this.chips) if (hit(c)) { const keep = this.selected().filter((u) => u.type === c.type); this.select(keep, false); if (keep.length) this.centre(keep.reduce((a, u) => a + u.x, 0) / keep.length, keep.reduce((a, u) => a + u.y, 0) / keep.length); return true; } // keep only this type, and go to them
     for (const tb of this.tabs) if (hit(tb)) { this.buildTab = tb.id; if (this.selBld && this.prod.queues[this.selBld.type]) this.selBld = null; audio.click(); return true; }
     for (const sl of this.slots) if (hit(sl)) { this.buildClick(sl.def, btn); return true; }
