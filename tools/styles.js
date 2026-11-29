@@ -13,7 +13,7 @@
 // (Flooding one unit is --force tank, or gunship, bomber, colossus ... on blue.)
 const CELL = 24, dist = (x, y) => Math.sqrt(x * x + y * y); // (sqrt is exact everywhere; Math.hypot isn't)
 const FIGHTERS = ['rifle', 'rocket', 'grenadier', 'scout', 'tank', 'artillery', 'quad', 'gunship', 'bomber', 'colossus'];
-export const STYLES = ['rush', 'turtle', 'boom', 'raid', 'towers', 'hubs', 'towerhubs', ...FIGHTERS.filter((k) => k !== 'scout').map((k) => 'spam-' + k), 'x-early', 'x-stream', 'x-stubborn', 'x-notowers'];
+export const STYLES = ['rush', 'turtle', 'boom', 'raid', 'towers', 'hubs', 'towerhubs', ...FIGHTERS.filter((k) => k !== 'scout').map((k) => 'spam-' + k), 'x-early', 'x-stream', 'x-stubborn', 'x-notowers', 'x-lessinf', 'x-moreinf', 'x-inf3', 'x-inf4'];
 
 export function style(game, team, name) {
   const ai = game.ais.find((a) => a.me === team);
@@ -25,6 +25,10 @@ export function style(game, team, name) {
   if (parts.includes('x-stubborn')) { set({ retreat: 0 }); ai.behind = () => false; }
   if (parts.includes('x-notowers')) set({ towers: 0 });
   // (an idea for the computer itself can be tried here first as an x- style: one that beats the plain computer is worth building in)
+  if (name === 'x-lessinf') set({ infantry: ai.cfg.infantry / 2 }); // half the foot soldiers (the money goes to armour)
+  if (name === 'x-moreinf') set({ infantry: ai.cfg.infantry * 2 });
+  if (name === 'x-inf3') set({ infantry: ai.cfg.infantry * 3 });
+  if (name === 'x-inf4') set({ infantry: ai.cfg.infantry * 4 });
   if (parts.includes('x-stream')) { // every new fighter goes straight on to the fight under way (the computer holds them back for the next wave)
     const think = ai.update.bind(ai);
     ai.update = (dt) => {
