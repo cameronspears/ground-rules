@@ -630,7 +630,7 @@ export class Game {
   // skirmish settings, kept between games
   setting(k: string, d: string) { try { return localStorage.getItem('conquer-' + k) ?? d; } catch { return d; } }
   store(k: string, v: string) { try { localStorage.setItem('conquer-' + k, v); } catch {} }
-  mode = this.setting('mode', 'ffa'); size = ((v) => (SIZES.includes(v) ? v : N))(Number(this.setting('size', String(N)))); money = Number(this.setting('money', '6000')); plan = this.setting('plan', 'random'); hints = this.setting('hints', 'on') === 'on';
+  mode = this.setting('mode', 'ffa'); size = ((v) => (SIZES.includes(v) ? v : N))(Number(this.setting('size', String(N)))); money = Number(this.setting('money', '6000')); plan = this.setting('plan', 'random'); hints = !TOUCH && this.setting('hints', 'on') === 'on'; // (a touch screen: no hints, they're all about building, the general's job there)
   // who you play and who the enemy plays (allies play your side): in Standard the army or the Swarm, in the Wild West the
   // Settlers (the army, redrawn) or the Plains Nations. Kept as chosen; sideFor reads it for the kind of game in hand.
   side = this.setting('side', 'army'); foe = this.setting('foe', 'army');
@@ -1923,7 +1923,8 @@ export class Game {
     return smooth(t, u.x, u.y, out, cr); // (straightened: the shifted points and the route's own can zigzag, and a Colossus turning on each lost a quarter of a minute)
   }
   army() { return this.units.filter((u) => u.team === 0 && u.def.weapon && !u.enter && !u.mother && u.type !== 'builder'); } // your fighting units
-  pickStrike(b: Bld) { // a touch screen's strike button: ready, it's aimed with a tap on the map (again: put away)
+  pickStrike(b: Bld | undefined) { // a touch screen's strike button: ready, it's aimed with a tap on the map (again: put away)
+    if (!b || b.team !== 0) return;
     if (this.aiming === 'strike' && this.selBld === b) { this.aiming = null; this.selBld = null; return; }
     const f = (b.timer ?? 0) / CHARGE[b.type];
     if (f < 1) { this.bark = { who: b.name, line: `Still charging: ${Math.floor(f * 100)}%.`, t: 2.5, pri: 1 }; return; }
@@ -1932,7 +1933,7 @@ export class Game {
   idle(u: Unit) { return !u.goal && !u.path.length && !u.target; }
   order(id: string) {
     if (id === 'deselect') { this.select([], false); this.selBld = null; return; }
-    if (id.startsWith('pick:')) { const b = this.blds[+id.slice(5)]; if (b && b.team === 0 && this.phone) { this.pickStrike(b); return; } if (b && b.team === 0) { this.select([], false); this.selBld = b; this.bark = { who: b.name, line: (b.timer ?? 0) >= CHARGE[b.type] ? 'Ready. Right-click where it should land.' : 'Still charging.', t: 3, pri: 1 }; } return; }
+    if (id.startsWith('pick:')) { const b = this.blds[+id.slice(5)]; if (b && b.team === 0) { this.select([], false); this.selBld = b; this.bark = { who: b.name, line: (b.timer ?? 0) >= CHARGE[b.type] ? 'Ready. Right-click where it should land.' : 'Still charging.', t: 3, pri: 1 }; } return; }
     if (id.startsWith('radio:')) { this.answer(+id.slice(6)); return; }
     if (id.startsWith('stance:') && this.general) { const st = id.slice(7) as 'hold' | 'own' | 'attack'; this.general.setStance(st); this.bark = { who: 'General', line: STANCE[st].said, t: 3, pri: 1 }; return; }
     if (id === 'genPlan' && this.general) { this.general.nextPlan(); this.bark = { who: 'General', line: `Understood: we'll go for ${this.general.planName}.`, t: 3, pri: 1 }; return; }
@@ -6520,7 +6521,7 @@ export class Game {
   // A word of explanation the first time something new matters (once a game each, and only with hints on).
   told = new Set<string>();
   justInTime() {
-    if (!this.hints || this.phone) return; // (a touch screen: these are all about building, the general's job there)
+    if (!this.hints) return;
     this.idleCash = this.prod.credits >= 2500 && !this.R.endless && !this.R.auto && this.spend === 'hand' && this.owns('barracks') ? this.idleCash + 1 : 0; // seconds money has sat piling up while you spend by hand (once there's somewhere to spend it: before that, the steps say what to build). Queuing a rifleman used to hush it while $16,000 sat there
     const tell = (k: string, line: string) => { if (this.told.has(k)) return false; this.told.add(k); this.bark = { who: 'Tip', line, t: 6 }; return true; };
     if ((this.territory.area.get(0) ?? 0) > 0 && this.owns('fieldCommand') && tell('border', 'The blue line is your border. Land inside it earns money. Build outward and it follows: buildings link to any of yours a few squares away.')) return;
@@ -7568,7 +7569,7 @@ export class Game {
     if (btn === 0 && this.minimapHit(hx, hy)) { this.follow = false; this.minimapJump(); M.down = true; M.sx = M.x; M.sy = M.y; M.onMap = true; return true; }
     if (btn === 2 && this.minimapHit(hx, hy)) { const [x, y] = this.minimapPoint(); this.command(x, y); return true; }
     const hit = (r: { x: number; y: number; w: number; h: number }) => { const on = hx > r.x && hx < r.x + r.w && hy > r.y && hy < r.y + r.h; if (on && TOUCH) { this.flash = { x: r.x, y: r.y, w: r.w, h: r.h, t: performance.now() }; this.buzz(8); } return on; };
-    for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else if (b.id === 'follow') { this.follow = !this.follow; this.followOn = null; this.followT = 99; } else this.order(b.id); audio.click(); return true; } // (the sheet's locked tile is the page's own)
+    for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else if (b.id === 'follow') { this.follow = !this.follow; this.followOn = null; this.followT = 99; } else if (this.phone && b.id.startsWith('pick:')) this.pickStrike(this.blds[+b.id.slice(5)]); else this.order(b.id); /* (FOLLOW and a touch screen's strike aiming are the page's own: the rules hear only the launch) */ audio.click(); return true; } // (the sheet's locked tile is the page's own)
     for (const c of this.chips) if (hit(c) && c.all) { this.select(this.army().filter((u) => u.type === c.type), false); return true; } // nothing selected: pick every one of this kind
     for (const c of this.chips) if (hit(c)) { const keep = this.selected().filter((u) => u.type === c.type); this.select(keep, false); if (keep.length) this.centre(keep.reduce((a, u) => a + u.x, 0) / keep.length, keep.reduce((a, u) => a + u.y, 0) / keep.length); return true; } // keep only this type, and go to them
     for (const tb of this.tabs) if (hit(tb)) { this.buildTab = tb.id as 'structure' | 'unit'; if (this.selBld && this.prod.queues[this.selBld.type]) this.selBld = null; audio.click(); return true; }

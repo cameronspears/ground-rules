@@ -299,6 +299,7 @@ export class MainSide {
   boot(saved: Any) {
     const store: [string, string][] = [];
     try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; store.push([k, localStorage.getItem(k)!]); } } catch {}
+    store.push(['conquer-rules', (this.g as Any).rules], ['conquer-hints', (this.g as Any).hints ? 'on' : 'off']); // (what the page plays by, which a touch screen decides for itself: only AUTOPILOT, no hints, whatever was kept)
     this.send({ op: 'init', seed: (this.g as Any).seed, store, saved, screen: [innerWidth, innerHeight, devicePixelRatio] });
   }
   // Each frame: ask for the next step when one is due and the worker is free (one at a time: an action sent meanwhile
