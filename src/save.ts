@@ -5,7 +5,7 @@
 // (a wave's member list, a marauder camp a computer player has spotted) once, then by reference.
 // Stored gzipped in IndexedDB; a small note of each slot sits in localStorage for the menus.
 
-export const SAVE_VERSION = 5; // raise it whenever the map generator changes: a save is the seed plus what play changed, so an old save over a new map lays its roads and changes in the wrong places (2: the playable diamond; 3: the Wild West, bunkers clear of the moat, no wrecks or watchtowers; 4: no dams, lake outlets or streams; 5: map types, mountain ranges, cut passes, 64-bit seeds)
+export const SAVE_VERSION = 6; // raise it whenever the map generator changes: a save is the seed plus what play changed, so an old save over a new map lays its roads and changes in the wrong places (2: the playable diamond; 3: the Wild West, bunkers clear of the moat, no wrecks or watchtowers; 4: no dams, lake outlets or streams; 5: map types, mountain ranges, cut passes, 64-bit seeds; 6: shallows laid once, every prize reachable, the citadel's island kept clear)
 export type Slot = 'save' | 'auto';
 export interface SaveMeta { v: number; seed: string; players: number; size: number; rules?: string; front?: boolean; west?: boolean; time: number; at: number } // rules: its game mode (named on CONTINUE); front: from FRONT LINE, a mode since cut (such a save can't be loaded); west: a WILD WEST desert
 
