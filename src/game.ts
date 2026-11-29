@@ -6165,7 +6165,7 @@ export class Game {
   // you can do now. Every piece's box goes in hudRects, so a tap on one never reaches the battlefield.
   hudRects: { x: number; y: number; w: number; h: number }[] = [];
   tray: null | 'structure' | 'unit' | 'factory' | 'general' = null; // the open build tray, if any ('factory': a selected factory's own units)
-  infoH = 41; trayFor: Bld | null = null; trayNote: BuildDef | null = null; hudFloor = 0; // infoH: how tall the picked building's card came out last frame; trayFor: the factory that opened it; trayNote: the card last touched, named under the tray; hudFloor: the top of the bottom row
+  trayMore = false; trayMoreFor: string | null = null; infoH = 41; trayFor: Bld | null = null; trayNote: BuildDef | null = null; hudFloor = 0; // trayMore: the sheet's locked cards shown (folded again when the sheet changes); infoH: how tall the picked building's card came out last frame; trayFor: the factory that opened it; trayNote: the card last touched, named under the tray; hudFloor: the top of the bottom row
   drawPhone() {
     const ctx = this.ctx, W = this.FW, H = this.FH, M = this.mouse, R = this.hudRects;
     this.buttons = []; this.hudTips = []; this.arrows = []; this.slots = []; this.tabs = []; this.chips = []; this.hoverSlot = null; R.length = 0;
@@ -6301,33 +6301,45 @@ export class Game {
       const w = 186, x = trayR - w, h = Math.min(H - 6, 176);
       box(x, 3, w, h); this.drawGeneral(x + 4, 7, w - 8, 3 + h - 4);
     } else if (this.tray) {
-      const list = this.tray === 'factory' ? defs : all.filter((d) => d.kind === this.tray && !this.barred(d.key, 0));
+      // A short sheet rising from the bottom beside the big button, with only what you can make now: whatever's locked folds
+      // into one tile at the end (a tap opens it, dimmed, each saying why when touched). The lesson's next card always shows.
+      if (this.trayMoreFor !== this.tray) { this.trayMore = false; this.trayMoreFor = this.tray; }
+      const every = this.tray === 'factory' ? defs : all.filter((d) => d.kind === this.tray && !this.barred(d.key, 0));
+      const want = this.lesson ? this.lessonSteps[this.lesson.step].show?.()?.slot : undefined;
+      const open = every.filter((d) => this.available(d) || d.key === want || this.placing === d), shut = every.filter((d) => !open.includes(d));
+      const list: (BuildDef | 'more')[] = [...open, ...(this.trayMore ? shut : []), ...(shut.length ? ['more' as const] : [])];
       const rep = this.tray === 'factory' && factory !== 'fieldCommand' && factory !== 'scrapyard' && !this.R.auto && this.spend === 'hand';
-      let cols = 4, th = 34;
-      const hh = 25; // (its header: the page tabs, SMART and REPEAT, each a thumb tall)
-      for (const [c, h] of [[4, 34], [4, 30], [5, 34], [5, 30], [4, 26], [5, 26], [6, 26], [6, 22]]) { cols = c; th = h; if (hh + Math.ceil(list.length / c) * (h + 2) + 16 <= H - 6) break; }
-      const tw = 42, w = cols * (tw + 2) + 8, rows = Math.ceil(list.length / cols), h = hh + rows * (th + 2) + 16, x = Math.max(3, trayR - w), y = 3;
-      box(x, y, w, h); rivets(ctx, x, y, w, h);
-      if (this.tray !== 'factory') for (const [id, label, i] of [['structure', 'BASE', 0], ['unit', 'ARMY', 1]] as const) { // the tray's two pages
-        const tx = x + 5 + i * 40, on = this.tray === id, fresh = !on && all.some((d) => d.kind === id && this.fresh(d));
+      const note = this.trayNote && every.includes(this.trayNote) ? this.trayNote : null, right = W - 50, bottom = (this.hudFloor < H ? this.hudFloor : H) - 3, hh = 25, nh = note || this.hints ? 13 : 0; // (the line under the cards: what the one touched is, or with hints on, how) // (right: clear of the big button; bottom: on the picked card, else the screen's edge)
+      const room = right - 3 - 8, most = Math.floor((room + 2) / 46); let rows = Math.ceil(list.length / most); const cols = Math.max(3, Math.ceil(list.length / rows)), tw = Math.min(64, Math.floor((room + 2) / cols) - 2); let th = 36; // (as few rows as fit, the cards as wide as that leaves, so their full names show) while (hh + rows * (th + 2) + nh + 6 > bottom - 3 && th > 28) th -= 2; // (a long list: cards a little shorter rather than off the top)
+      rows = Math.ceil(list.length / cols);
+      const head = 84 + (this.R.auto ? 0 : 50) + (rep ? 66 : 0), w = Math.max(head, Math.min(list.length, cols) * (tw + 2) + 8), h = hh + rows * (th + 2) + nh + 4, x = right - w, y = Math.max(3, bottom - h);
+      box(x, y, w, h);
+      if (this.tray !== 'factory') for (const [id, label, i] of [['structure', 'BASE', 0], ['unit', 'ARMY', 1]] as const) { // the sheet's two pages
+        const tx = x + 4 + i * 40, on = this.tray === id, fresh = !on && all.some((d) => d.kind === id && this.fresh(d));
         this.tabs.push({ id, x: tx, y: y + 2, w: 38, h: 22 }); R.push({ x: tx, y: y + 2, w: 38, h: 22 });
-        button(ctx, { id, x: tx, y: y + 2, w: 38, h: 22, label, on } as never, false, false); // (the same button as every other: lit when it's the page on show)
-        if (fresh) { ctx.fillStyle = C.ink; ctx.fillRect(tx + 30, y + 4, 6, 6); ctx.fillStyle = C.gold; ctx.fillRect(tx + 31, y + 5, 4, 4); } // (a gold dot, as on BUILD: something new on that page)
-      }
+        button(ctx, { id, x: tx, y: y + 2, w: 38, h: 22, label, on } as never, false, false); // (lit: the page on show)
+        if (fresh) { ctx.fillStyle = C.ink; ctx.fillRect(tx + 30, y + 4, 6, 6); ctx.fillStyle = C.gold; ctx.fillRect(tx + 31, y + 5, 4, 4); } // (a gold dot: something new on that page)
+      } // (a factory's own sheet has no pages: its name is on its card, just below)
       if (!this.R.auto) this.buttons.push({ id: this.spend === 'smart' ? 'spend:hand' : 'spend:smart', x: x + w - 48, y: y + 2, w: 44, h: 22, label: 'SMART', on: this.spend === 'smart' }); // (how money is spent: here, beside what it buys)
       if (rep && factory) { const on = !!this.prod.repeat[factory]; this.buttons.push({ id: 'repeat', x: x + w - 112, y: y + 2, w: 62, h: 22, label: on ? 'REPEAT ON' : 'REPEAT OFF', on }); }
       list.forEach((d, i) => {
-        const sx = x + 5 + (i % cols) * (tw + 2), sy = y + hh + Math.floor(i / cols) * (th + 2);
+        const sx = x + 4 + (i % cols) * (tw + 2), sy = y + hh + Math.floor(i / cols) * (th + 2);
+        if (d === 'more') { // the locked tile: a padlock and how many; a tap opens or folds them
+          this.buttons.push({ id: 'trayMore', x: sx, y: sy, w: tw, h: th, label: '' });
+          inset(ctx, sx, sy, tw, th, '#18201a'); const lx = sx + Math.round(tw / 2) - 5, ly = sy + Math.round(th / 2) - 10;
+          ctx.fillStyle = C.ink; ctx.fillRect(lx - 1, ly - 1, 12, 14); ctx.fillStyle = C.muted; ctx.fillRect(lx + 2, ly, 6, 2); ctx.fillRect(lx, ly + 2, 2, 4); ctx.fillRect(lx + 8, ly + 2, 2, 4); ctx.fillRect(lx, ly + 6, 10, 6); ctx.fillStyle = C.ink; ctx.fillRect(lx + 4, ly + 8, 2, 3);
+          const say = this.trayMore ? 'HIDE' : `+${shut.length}`; text(ctx, say, sx + Math.round((tw - textWidth(say)) / 2), sy + th - 10, C.muted, 1, C.ink);
+          return;
+        }
         this.slots.push({ def: d, x: sx, y: sy, w: tw, h: th });
         this.drawSlot(d, sx, sy, tw, th, this.trayNote === d);
         if (this.trayNote === d) { ctx.fillStyle = C.gold; ctx.fillRect(sx, sy, tw, 1); ctx.fillRect(sx, sy + th - 1, tw, 1); ctx.fillRect(sx, sy, 1, th); ctx.fillRect(sx + tw - 1, sy, 1, th); }
       });
-      const note = this.trayNote && list.includes(this.trayNote) ? this.trayNote : null;
       const say = note ? `${note.name.toUpperCase()}: ${this.available(note) ? this.ownName(this.role(note.key, 0), 0).split('. ')[0] : this.tipFor(note)}` : this.tray === 'structure' ? 'PICK ONE, SLIDE IT, TAP THE TICK' : 'TAP TO TRAIN, HOLD TO UNDO';
-      inset(ctx, x + 5, y + h - 14, w - 10, 11, C.screen); text(ctx, fit(say.toUpperCase(), w - 16), x + 8, y + h - 12, note ? C.cream : C.muted);
+      if (nh) { inset(ctx, x + 4, y + h - nh - 2, w - 8, nh - 2, C.screen); text(ctx, fit(say.toUpperCase(), w - 14), x + 7, y + h - nh, note ? C.cream : C.muted); }
     }
 
-    for (const b of this.buttons.slice(nb)) { button(ctx, b, false, false); R.push(b); }
+    for (const b of this.buttons.slice(nb)) { if (b.id !== 'trayMore') button(ctx, b, false, false); R.push(b); } // (the locked tile draws itself)
   }
   hudTips: { x: number; y: number; w: number; h: number; title: string; body: string }[] = [];
   hoverOn: object | null = null; hoverT = 0; // what the mouse is over on the map, and since when (a moment's hold brings up its card)
@@ -7472,7 +7484,7 @@ export class Game {
     if (btn === 0 && this.minimapHit(hx, hy)) { this.minimapJump(); M.down = true; M.sx = M.x; M.sy = M.y; M.onMap = true; return true; }
     if (btn === 2 && this.minimapHit(hx, hy)) { const [x, y] = this.minimapPoint(); this.command(x, y); return true; }
     const hit = (r: { x: number; y: number; w: number; h: number }) => { const on = hx > r.x && hx < r.x + r.w && hy > r.y && hy < r.y + r.h; if (on && TOUCH) { this.flash = { x: r.x, y: r.y, w: r.w, h: r.h, t: performance.now() }; this.buzz(8); } return on; };
-    for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else this.order(b.id); audio.click(); return true; }
+    for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else if (b.id === 'trayMore') this.trayMore = !this.trayMore; else this.order(b.id); audio.click(); return true; } // (the sheet's locked tile is the page's own)
     for (const c of this.chips) if (hit(c) && c.all) { this.select(this.army().filter((u) => u.type === c.type), false); return true; } // nothing selected: pick every one of this kind
     for (const c of this.chips) if (hit(c)) { const keep = this.selected().filter((u) => u.type === c.type); this.select(keep, false); if (keep.length) this.centre(keep.reduce((a, u) => a + u.x, 0) / keep.length, keep.reduce((a, u) => a + u.y, 0) / keep.length); return true; } // keep only this type, and go to them
     for (const tb of this.tabs) if (hit(tb) && this.phone) { // (a phone's BUILD opens and closes the tray; its pages switch inside it)
