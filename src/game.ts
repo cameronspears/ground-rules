@@ -1486,6 +1486,8 @@ export class Game {
     document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {});
   }
   askedFull = false;
+  alertSeen = ''; alertAt0 = 0;
+  bannerAt = 0; replied = ''; goalSeen = ''; goalAt0 = 0; // bannerAt: when the banner was last drawn; replied: a unit's last reply (a phone doesn't print it); goalSeen, goalAt0: the step a phone's NEXT line shows, and since when
   capLine = ''; capT = 0; // the radio line on show, and since when (a phone pages through a long one)
   phone = false; big = false; // phone: a phone on its side, with its own layout; big: its interface drawn twice the size (while playing)
 
@@ -1570,7 +1572,7 @@ export class Game {
   say(u: Unit, kind: 'select' | 'move') {
     if (kind === 'move' && u.def.vehicle) audio.fx(u.type === 'gunship' ? 'rotor' : u.type === 'bomber' ? 'jet' : audio.own('engine', this.nations(u.team)), u.x, u.y);
     const lines = u.def.barks[kind];
-    this.bark = { who: u.def.name, line: pick(u.def.name + kind, lines), t: 3, pri: kind === 'select' ? 0 : 1 };
+    this.bark = { who: u.def.name, line: pick(u.def.name + kind, lines), t: 3, pri: kind === 'select' ? 0 : 1 }; this.replied = this.bark.line;
   }
   // What a right-click at this screen point will do with what's selected. The cursor shows it and
   // command() acts on it, so the two never disagree.
@@ -1799,6 +1801,7 @@ export class Game {
   order(id: string) {
     if (id === 'placeOk' && this.placing) { this.orderBlock([this.placeAt(this.placing)]); return; } // (a phone's BUILD: the ghost where it was left)
     if (id === 'placeNo') { this.placing = null; this.aimAt = null; return; }
+    if (id === 'deselect') { this.select([], false); this.selBld = null; return; }
     if (id.startsWith('pick:')) { const b = this.blds[+id.slice(5)]; if (b && b.team === 0) { this.select([], false); this.selBld = b; this.bark = { who: b.name, line: (b.timer ?? 0) >= CHARGE[b.type] ? 'Ready. Right-click where it should land.' : 'Still charging.', t: 3, pri: 1 }; } return; }
     if (id.startsWith('radio:')) { this.answer(+id.slice(6)); return; }
     if (id.startsWith('stance:') && this.general) { const st = id.slice(7) as 'hold' | 'own' | 'attack'; this.general.setStance(st); this.bark = { who: 'General', line: STANCE[st].said, t: 3, pri: 1 }; return; }
@@ -2984,17 +2987,17 @@ export class Game {
       else { if (this.k === 1) { const I = (this.iconBatch ??= new SpriteBatch()); I.begin(this.HW, this.HH); this.drawIcons(vx, vy, I); this.hctx.drawImage(I.end(0), 0, 0); } /* (a big war's thousands of symbols go to the graphics card too) */ this.drawPings(vx, vy); this.drawSidebar(); this.drawCaption(); if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawWarRoom(); this.drawBanners(); this.drawRadio(); this.drawLesson(); if (this.phone) this.drawTray(); if (this.flash && TOUCH) { const f = (performance.now() - this.flash.t) / 140, b = this.flash; if (f < 1) { this.ctx.fillStyle = `rgba(255,240,200,${0.4 * (1 - f)})`; this.ctx.fillRect(b.x, b.y, b.w, b.h); } else this.flash = null; } this.drawWarTip(); } }
       if (this.state === 'paused') this.drawPause();
       if ((this.state === 'won' || this.state === 'lost') && !this.service.view) this.drawEnd();
-      if (this.state === 'play' && this.service.toasts.length) drawToasts(this.host(), this.service.toasts, this.FW - SB - 6, 8 + this.frontsH + this.hudx.badges.length * 15); // (under the badges)
+      if (this.state === 'play' && this.service.toasts.length) drawToasts(this.host(), this.service.toasts, this.phone ? this.FW - MINI.s - 14 : this.FW - SB - 6, this.phone ? 26 : 8 + this.frontsH + this.hudx.badges.length * 15); // (under the badges; a phone: beside the radar)
       if (this.service.view) { this.menuRects = []; drawRecords(this.host(), this.service.career, this.service.view); }
       drawNote(); // (a note the service record or the end screen asked for, over everything)
-      if (M.in && (hoverName || verb) && this.state === 'play' && M.x < this.FW - SB && !this.hudx.hit(M.x, M.y)) {
+      if (M.in && (hoverName || verb) && this.state === 'play' && M.x < this.FW - SB && !this.hudx.hit(M.x, M.y) && (!TOUCH || (this.tch.mode === 'hold' && !M.drag && hoverBody))) { // (a finger: only what it's held on, and only the card)
         const l = hoverName.toUpperCase(), gap = l && verb ? 6 : 0, w = textWidth(l) + gap + textWidth(verb) + 6;
         this.ctx.fillStyle = 'rgba(13,12,11,0.8)'; this.ctx.fillRect(M.x + 10, M.y + 12, w, 10);
         text(this.ctx, l, M.x + 13, M.y + 14, hoverName.includes('ENEMY') ? C.bad : C.cream);
         text(this.ctx, verb, M.x + 13 + textWidth(l) + gap, M.y + 14, verb === 'WEAK' ? C.bad : C.gold);
         if (hoverBody) this.drawNote(l, hoverBody, Math.min(M.x + 184, this.FW - SB - 4), M.y + 26); // held a moment over it: what it is and does
       }
-      if (M.in) cursor(this.ctx, cursorKind, M.x, M.y, this.time);
+      if (M.in && !TOUCH) cursor(this.ctx, cursorKind, M.x, M.y, this.time); // (a finger is its own pointer)
     });
   }
 
@@ -4455,7 +4458,8 @@ export class Game {
     }
     const clearX = this.phone ? 128 : this.clearX(); // (a phone: clear of its left-hand buttons)
     lines.forEach(([line, c], k) => { const w = textWidth(line) + 14, x = Math.max(clearX, Math.round((W - w) / 2)), y = 6 + this.frontsH + k * 18; panel(ctx, x, y, w, 15); text(ctx, line, x + 7, y + 4, c, 1, C.ink); });
-    if (this.banner && (this.banner.t -= 1 / 60) > 0) { // the banner: big, centred, fading out
+    const now = performance.now(), step = Math.min(0.1, (now - (this.bannerAt || now)) / 1000); this.bannerAt = now; // (by the clock: counted in frames, a slow phone kept it up three times as long)
+    if (this.banner && (this.banner.t -= step) > 0) { // the banner: big, centred, fading out
       const b = this.banner, a = Math.min(1, b.t);
       ctx.globalAlpha = a;
       if (this.phone) { // a phone: plain size, in the clear between the left-hand buttons and the BUILD column, the words wrapped to fit
@@ -6102,25 +6106,26 @@ export class Game {
       const cw = 104, types = [...new Set(sel.map((u) => u.type))], n = String(sel.length), hp = sel.reduce((a, u) => a + u.hp / u.def.hp, 0) / sel.length;
       box(3, H - 25, cw, 22);
       const name = types.length === 1 ? sel[0].def.name.toUpperCase() : 'UNITS';
-      text(ctx, fit(name, cw - 14 - textWidth(n)), 8, H - 20, C.cream, 1, C.ink); text(ctx, n, cw - 2 - textWidth(n), H - 20, C.gold, 1, C.ink);
-      bar(ctx, 8, H - 10, cw - 10, hp);
+      text(ctx, fit(name, cw - 36 - textWidth(n)), 8, H - 20, C.cream, 1, C.ink); text(ctx, n, cw - 24 - textWidth(n), H - 20, C.gold, 1, C.ink);
+      bar(ctx, 8, H - 10, cw - 32, hp);
+      btn({ id: 'deselect', x: cw - 18, y: H - 23, w: 18, h: 18, label: 'X' }); // (let go: a tap on the map sends them, so this is the way out)
       const ab = Math.min(47, Math.floor((W - cw - 9 - (acts.length - 1) * 2) / Math.max(1, acts.length)));
       acts.forEach((a, i) => btn({ id: a.id, label: a.label, on: a.on, x: cw + 6 + i * (ab + 2), y: H - 25, w: ab, h: 22 }));
       floor = H - 25;
     } else if (mine) {
       const iw = 136, ih = 50, iy = H - ih - 3;
       box(3, iy, iw, ih); inset(ctx, 6, iy + 2, iw - 6, ih - 4, C.screen);
-      ctx.save(); ctx.beginPath(); ctx.rect(7, iy + 3, iw - 8, ih - 6); ctx.clip(); this.drawInfo(10, iy + 5, iw - 16); ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.rect(7, iy + 3, iw - 8, ih - 6); ctx.clip(); this.drawInfo(10, iy + 5, iw - 32); ctx.restore();
+      btn({ id: 'deselect', x: iw - 18, y: iy + 3, w: 16, h: 14, label: 'X' });
       acts.forEach((a, i) => btn({ id: a.id, label: a.label, on: a.on, x: iw + 6 + i * 49, y: H - 25, w: 47, h: 22 }));
       floor = iy;
     }
     this.hudFloor = Math.min(floor, H - 25);
 
-    // down the left edge, only what there is: ARMY and IDLE once you have fighters, idle builders when there are any, a card per division
-    const fighters = this.units.filter((u) => u.team === 0 && u.def.weapon && !u.enter), idle = fighters.filter((u) => !u.goal && !u.path.length && !u.target).length;
+    // down the left edge, only what there is: a card per division (ARMY too, with more than one), and idle builders when there are any
     const idleB = this.builders(0).filter((u) => !u.buildSite && !u.goal && !u.path.length).length;
     let rx = 3; const row = (id: string, label: string) => { const w = textWidth(label) + 10; btn({ id, x: rx, y: 26, w, h: 20, label }); rx += w + 2; };
-    if (fighters.length) row('army', 'ARMY'); if (idle) row('idleArmy', `IDLE ${idle}`); if (idleB) row('idleBuilder', `BLD ${idleB}`);
+    if (live.length > 1) row('army', 'ARMY'); if (idleB) row('idleBuilder', `BLD ${idleB}`); // (one division: its card picks them all; idle troops are no news on a phone, an idle builder is)
     const cards: [number, number][] = [], top = rx > 3 ? 48 : 26;
     for (const k of live) {
       const y = top + cards.length * 22; if (y + 20 > floor - 2) break;
@@ -6136,7 +6141,8 @@ export class Game {
       btn({ id: 'placeOk', x, y, w: 46, h: 22, label: 'BUILD', on: ok }); btn({ id: 'placeNo', x: x + 48, y, w: 46, h: 22, label: 'CANCEL' });
     }
     // the alert, top middle: a tap looks
-    if (this.alertAt) { const w = textWidth('ALERT  >') + 14; btn({ id: 'alert', x: Math.round((W - w) / 2), y: 3, w, h: 18, label: 'ALERT  >', on: false }); }
+    const ak = this.alertAt ? String(this.alertAt) : ''; if (ak !== this.alertSeen) { this.alertSeen = ak; this.alertAt0 = performance.now(); } // (a new alert shows 6 seconds, then steps aside: the radar's red rings keep it)
+    if (this.alertAt && performance.now() - this.alertAt0 < 6000) { const w = textWidth('ALERT  >') + 14; btn({ id: 'alert', x: Math.round((W - w) / 2), y: 3, w, h: 18, label: 'ALERT  >', on: false }); }
 
     for (const b of this.buttons) { const hot = M.in && M.x > b.x && M.x < b.x + b.w && M.y > b.y && M.y < b.y + b.h; button(ctx, b, false, hot && M.down); }
     const al = this.buttons.find((b) => b.id === 'alert'); if (al) { ctx.fillStyle = blink ? C.red : C.redD; ctx.fillRect(al.x + 1, al.y + 1, al.w - 2, al.h - 2); text(ctx, al.label, al.x + 7, al.y + 6, C.cream, 1, C.ink); }
@@ -6294,7 +6300,9 @@ export class Game {
     if (this.idleCash > 15) { open.unshift(['MONEY PILING UP: CLICK SMART (TOP RIGHT)', -1]); this.glowAt(this.buttons.find((b) => b.id === 'spend:smart')); }
     if (!open.length) return;
     const ctx = this.ctx;
-    if (this.phone) { // a phone: just the next step, one line between the left-hand buttons and the radar
+    if (this.phone) { // a phone: just the next step, one line, for 8 seconds when it's new; then only the radar's gold ring keeps it
+      if (this.goalSeen !== open[0][0]) { this.goalSeen = open[0][0]; this.goalAt0 = performance.now(); }
+      if (performance.now() - this.goalAt0 > 8000) { const f = open.find(([, i]) => i >= 0 && this.goals[i][2]?.()); this.goalAt = f ? this.goals[f[1]][2]!() : null; return; }
       const x0 = 128, x1 = this.FW - MINI.s - 14; let say = 'NEXT: ' + open[0][0].replace('CLICK SMART (TOP RIGHT)', 'SMART, IN BUILD');
       while (say.length > 8 && textWidth(say) > x1 - x0 - 12) say = say.slice(0, -3) + '..';
       const w = textWidth(say) + 12, x = Math.round((x0 + x1 - w) / 2);
@@ -6542,6 +6550,7 @@ export class Game {
   drawCaption() {
     if (this.bark.t <= 0) return;
     const ctx = this.ctx, who = this.bark.who.toUpperCase() + ': ', line = this.bark.line.toUpperCase();
+    if (this.phone && line === this.replied.toUpperCase()) return; // (a phone keeps the screen for what matters: a unit's reply is heard, not printed)
     if (this.phone) { // a phone: over the bottom row, clear of the tabs, and wrapped rather than cut off
       const room = this.FW - 72, rows: string[] = []; let row = who;
       for (const word of line.split(' ')) { const t = row + (row === who ? '' : ' ') + word; if (textWidth(t) > room - 12 && row !== who) { rows.push(row); row = word; } else row = t; }
