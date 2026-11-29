@@ -30,7 +30,7 @@ export interface Internals { Unit: new (type: string, def: Any, team: number, x:
 // The page's own: the camera, input and selection, the menus and settings (both sides apply the same menu clicks), the
 // pictures and anything only drawing keeps. Never sent.
 // (radio: the general's question; its answers' actions stay here, and the page sends back which was picked)
-const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook lifeLooks lifeWalk agents birds hoverBld FW FH k zoomStep vx vy goalX goalY ' +
+const PAGE = new Set(('turrets canvas ctx hud hctx kH HW HH looks treeLooks stumpLook lifeLooks lifeWalk agents birds hoverBld FW FH k zoomStep vx vy goalX goalY ' +
   'state level mode size money plan hints side foe rules menuRects loadStep loadTotal mouse keys linePath lineCache planFrom placeWhy sellArm sellT placing selBld ' +
   'icons buildTab slots tabs aiming guardFrom fogMini landMini buttons volume brightness menuHot menuOver loadReport workerFirst loadFirst clouds dotLayer ' +
   'over overCtx surface iconBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +

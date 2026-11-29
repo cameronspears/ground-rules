@@ -260,7 +260,7 @@ const PHONE_SAY: [RegExp, string][] = [[/IN THE PANEL ON THE RIGHT/, 'UNDER BUIL
 function wrapTo(str: string, w: number) { const out: string[] = []; let line = ''; for (const word of str.split(' ')) { const t = line ? line + ' ' + word : word; if (line && textWidth(t) > w) { out.push(line); line = word; } else line = t; } if (line) out.push(line); return out; }
 const CALLS: Record<string, { name: string; cost: number; note: string }> = {
   reinforce: { name: 'REINFORCE', cost: 1200, note: '2 TANKS, 2 RIFLEMEN AND 2 ROCKET SOLDIERS ARRIVE AT ONCE AT YOUR MOST FORWARD SITE.' },
-  barrage: { name: 'BARRAGE', cost: 1500, note: 'CLICK IT, THEN CLICK THE MAP: SHELLS RAIN ON THE SPOT FOR A FEW SECONDS. DEADLY TO A CROWD, FRIEND OR FOE.' },
+  barrage: { name: 'BARRAGE', cost: 1500, note: 'CLICK IT, THEN CLICK THE MAP: SHELLS RAIN ON THE SPOT FOR A FEW SECONDS. DEADLY TO AN ENEMY CROWD.' },
   orbital: { name: 'ORBITAL STRIKE', cost: 4000, note: 'CLICK IT, THEN CLICK THE MAP: A HUGE BLAST FROM ORBIT A FEW SECONDS LATER. IT ONLY DENTS A FIELD COMMAND.' },
 };
 const MODES: Record<string, Rules> = {
@@ -268,7 +268,7 @@ const MODES: Record<string, Rules> = {
   sandbox: { name: 'SANDBOX', tag: 'BUILD ANYTHING', icon: 'builder', note: 'EASY FUN: ENDLESS MONEY, INSTANT BUILDING, EVERY BUILDING UNLOCKED AND THE WHOLE MAP IN VIEW. BUILD ANYTHING.', goal: 'ENDLESS MONEY. BUILD ANYTHING.', build: 20, endless: true, see: true, unlock: true },
   blitz: { name: 'BLITZ', tag: '10-MINUTE WAR', icon: 'scout', note: 'A 10-MINUTE WAR: EVERYTHING RUNS THREE TIMES AS FAST FOR EVERY SIDE, AND WHOEVER HOLDS THE MOST GROUND WHEN THE CLOCK RUNS OUT WINS.', goal: 'MOST GROUND IN 10 MINUTES WINS', pace: 3, clock: 600 },
   autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS AND STRIKES ONLY YOU CAN USE.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
-  west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: '' },
+  west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
   nightmare: { name: 'NIGHTMARE', tag: 'SURVIVE', icon: 'colossus', note: 'HOW LONG CAN YOU LAST? THE ENEMY EARNS TRIPLE, HITS HALF AGAIN AS HARD, AND YOU GET NO LAST STAND. YOUR BEST TIME IS KEPT.', goal: 'SURVIVE AS LONG AS YOU CAN', survive: true, earn: 3, start: 2, hit: 1.5, sudden: true },
 };
 // How each mode's card looks on the New Game page: its sky (top band first), its ground (fill, top edge) and its colour
@@ -970,6 +970,7 @@ export class Game {
     for (const u of this.units) if (u.team !== 0) u.heading = u.tHead = Math.PI * 0.75;
     for (const st of t.sites) this.addBld(st.kind, 2, st.cx, st.cy, st.w, st.h, CAPTURE[st.kind]?.name ?? 'House');
     mark('sites');
+    t.driveable(); // (worked out on the map as made, before play or a save changes it)
     this.placeMarauders();
     mark('marauders');
     this.addBridges();
@@ -992,16 +993,35 @@ export class Game {
   // Every side starts with its Field Command, Generator and Scrapyard standing (and the Scrapyard's Salvager), as most
   // strategy games do: the first three minutes used to be putting those up, with no choices in it.
   readyBase() {
-    const t = this.terrain;
-    for (const team of this.sides) {
-      const [bx, by] = t.bases[this.baseOf(team)], toMid = dm.atan2(N / 2 - by, N / 2 - bx), ax = dm.cos(toMid), ay = dm.sin(toMid);
-      this.autoPlace('fieldCommand', team, Math.round(bx - ax * 5 - 1), Math.round(by - ay * 5 - 1));
-      if (this.nations(team)) this.autoPlace('barracks', team, Math.round(bx - ay * 5), Math.round(by + ax * 5)); // (WILD WEST: no power and no digging: a warrior lodge instead)
+    // The first base is laid out, and every other is its exact twin (turned or mirrored as the map is): laid out one by one,
+    // rounding and search order put one side's scrapyard 3 squares from its scrap and the other's 5
+    const t = this.terrain, order = [...this.sides].sort((a, b) => this.baseOf(a) - this.baseOf(b)), laid: [string, number, number][] = [];
+    const twin = (key: string, cx: number, cy: number, j: number): [number, number, boolean] => { // the footprint's copy round the orbit (j: which twin), and whether it's the same shape
+      const d = DEF[key], cells = [[cx, cy], [cx + d.w! - 1, cy + d.h! - 1]].map(([x, y]) => t.orbit([x, y])[j]), x0 = Math.min(cells[0][0], cells[1][0]), y0 = Math.min(cells[0][1], cells[1][1]);
+      return [x0, y0, Math.abs(cells[0][0] - cells[1][0]) + 1 === d.w && Math.abs(cells[0][1] - cells[1][1]) + 1 === d.h];
+    };
+    for (const team of order) {
+      const j = this.baseOf(team), lead = j === 0, [bx, by] = t.bases[j], toMid = dm.atan2(N / 2 - by, N / 2 - bx), ax = dm.cos(toMid), ay = dm.sin(toMid);
+      const twinOk = !lead && t.orbit(t.bases[0])[j]?.[0] === bx && t.orbit(t.bases[0])[j]?.[1] === by;
+      let k = 0;
+      const put = (key: string, gx: number, gy: number) => { // the lead base finds its spot; the others take the lead's, copied
+        const mine = laid[k++];
+        if (twinOk && mine && DEF[mine[0]].w === DEF[key].w && DEF[mine[0]].h === DEF[key].h) {
+          const [x, y, same] = twin(key, mine[1], mine[2], j);
+          if (same && this.fits(key, x, y)) { this.addBld(key, team, x, y, DEF[key].w!, DEF[key].h!, DEF[key].name); return true; }
+          if (!same) { gx = x; gy = y; } // (a building that isn't square can't turn: as near the turned spot as it fits)
+        }
+        if (!this.autoPlace(key, team, gx, gy)) { if (lead) laid.push([key, NaN, NaN]); return false; } // (kept in step: the twins then find their own spot)
+        if (lead) { const b = this.blds[this.blds.length - 1]; laid.push([key, b.cx, b.cy]); }
+        return true;
+      };
+      put('fieldCommand', Math.round(bx - ax * 5 - 1), Math.round(by - ay * 5 - 1));
+      if (this.nations(team)) put('barracks', Math.round(bx - ay * 5), Math.round(by + ax * 5)); // (WILD WEST: no power and no digging: a warrior lodge instead)
       else {
-      this.autoPlace('generator', team, Math.round(bx - ay * 5), Math.round(by + ax * 5));
+      put('generator', Math.round(bx - ay * 5), Math.round(by + ax * 5));
       let sx = bx + ay * 5, sy = by - ax * 5, sd = 1e9; // the Scrapyard by the nearest scrap
       for (let y = by - 14; y <= by + 14; y++) for (let x = bx - 14; x <= bx + 14; x++) if (t.inside(x, y) && t.scrap[t.idx(x, y)] > 0) { const d = dm.hypot(x - bx, y - by); if (d > 5 && d < sd) { sd = d; sx = x - Math.sign(x - bx) * 3; sy = y - Math.sign(y - by) * 3; } }
-      if (this.autoPlace('scrapyard', team, Math.round(sx), Math.round(sy))) { const b = this.blds[this.blds.length - 1], [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = dm.atan2(oy, ox); }
+      if (put('scrapyard', Math.round(sx), Math.round(sy))) { const b = this.blds[this.blds.length - 1], [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = dm.atan2(oy, ox); }
       }
       const hq = this.hq(team); // a squad at the door from the first second (four riflemen and a scout), so the race to the first crates and sites starts at once
       if (hq) ['rifle', 'rifle', 'scout', 'rifle', 'rifle'].forEach((k, i) => { this.turnOut(DEF[k], team, hq, i - 2); this.stats.built[team]--; if (team === 0) this.stats.made[k]--; });
@@ -1517,6 +1537,7 @@ export class Game {
         this.store('rules', 'standard'); this.store('players', '2'); location.reload(); return;
       }
       this.service.view = null; this.challenge = ch.id; this.rules = 'standard'; this.level = ch.level; this.plan = ch.plan; this.money = 6000; this.lesson = null;
+      if (this.side !== 'army' || this.foe !== 'army') { this.side = this.foe = 'army'; this.setFactions(); for (const t of this.sides) for (const k of Object.keys(SWARM)) if (ART[k]) this.bakeUnit(k, t); } // (army against army, as every brief is written: AGAINST THE SKY was fought against drone trucks on the ground. Your settings are kept)
       this.menu('deploy'); return;
     }
     if (id === 'setup' || id === 'home') { this.titlePage = id; this.menuHot = id === 'home' ? Math.max(0, this.menuItems.findIndex((m) => m.id === 'setup')) : 0; return; }
@@ -3013,11 +3034,17 @@ export class Game {
   friendly(t: number) { return t !== 2 && this.ally[t] === this.ally[0]; } // you or your ally
   // a unit's pictures for one team: a Swarm side's own model where it has one (SWARM in art.ts)
   unitLooks: Record<string, Look[]> = {}; // each kind of unit's look for each side, as the frame asks for it (this.looks bakes on first asking, and asking it costs)
+  // the model a side's piece is drawn from (the Swarm's own, the Wild West's, the Nations'), or none
+  unitModel(key: string, team: number) {
+    const make = (this.swarm(team) && SWARM[key]) || ART[key] || (key === 'camp' ? NATIONS.camp : undefined); if (!make) return undefined;
+    if (key === 'camp' && !this.nations(team)) return undefined; // (WILD WEST: only a side that plays the Nations ever moves its camp)
+    return model(key, make, this.nations(team))();
+  }
+  turrets = new Map<string, boolean>(); // whether each side's piece has a turret, read once from its model
   bakeUnit(key: string, team: number) {
     this.unitLooks = {};
-    const make = (this.swarm(team) && SWARM[key]) || ART[key] || (key === 'camp' ? NATIONS.camp : undefined); if (!make) return;
-    if (key === 'camp' && !this.nations(team)) return; // (WILD WEST: only a side that plays the Nations ever moves its camp)
-    const def = model(key, make, this.nations(team))(), n = DEFS[key]?.facings ?? (SWARM[key] ? 32 : 1), o = { facings: n, team: TEAMS[team], yaw: n === 1 ? YAW : 0, lit: n === 1 }; // (WILD WEST: the frontier's look, and the Nations' own)
+    const def = this.unitModel(key, team); if (!def) return;
+    const n = DEFS[key]?.facings ?? (SWARM[key] ? 32 : 1), o = { facings: n, team: TEAMS[team], yaw: n === 1 ? YAW : 0, lit: n === 1 }; // (WILD WEST: the frontier's look, and the Nations' own)
     const body = bake(def, 'body', o); this.looks[key + team] = { def, body, turret: def.turret ? bake(def, 'turret', { facings: n, team: TEAMS[team] }) : undefined, frames: bakeFrames(def, body, o) };
     if (key === 'fieldCommand' && team === 0) this.icons[key] = bake(def, 'body', { team: TEAMS[0], yaw: YAW, scale: 0.3 })[0];
   }
@@ -3039,7 +3066,7 @@ export class Game {
   vs(key: string, team: number) { return (this.swarm(team) && SWARM_VS[key]) || VS[key]; }
   builds(team: number) { return this.swarm(team) ? SBUILDS : BUILDS; } // the build menu, in its order
   // whether a unit's model has a turret (it swings that to aim, not the hull): asked of its look once, then kept (every unit asks every step)
-  turreted(u: Unit) { return (u.turret ??= !!this.looks[u.type + u.team]?.turret); }
+  turreted(u: Unit) { if (u.turret === null) { const k = u.type + u.team; if (!this.turrets.has(k)) this.turrets.set(k, !!this.unitModel(u.type, u.team)?.turret); u.turret = this.turrets.get(k)!; } return u.turret; } // (from the model itself, not its baked picture: the rules' worker and the simulator bake none, and gave the Nations' riders and the Hive a turret they don't have)
   hostile(a: number, b: number) { return a !== b && a !== 2 && b !== 2 && this.ally[a] !== this.ally[b]; }
   // distance from a point to a unit's edge or a building's footprint
   reach(x: number, y: number, t: Unit | Bld) {
@@ -3580,7 +3607,7 @@ export class Game {
     for (let k = 0; k < 60; k++) {
       const a0 = Math.random() * Math.PI * 2, r0 = 18 + Math.random() * 22; // round the citadel's moat
       const x = mid ? Math.round(N / 2 + dm.cos(a0) * r0) : 6 + Math.floor(Math.random() * (N - 12)), y = mid ? Math.round(N / 2 + dm.sin(a0) * r0) : 6 + Math.floor(Math.random() * (N - 12)), set = t.orbit([x, y]);
-      if (set.some(([a, b]) => !t.open(a, b, false) || t.type[t.idx(a, b)] > T.DIRT || t.bases.some(([bx, by]) => dm.hypot(bx - a, by - b) < 25))) continue;
+      if (set.some(([a, b]) => !t.open(a, b, false) || t.type[t.idx(a, b)] > T.DIRT || !t.driveable()[t.idx(a, b)] || t.bases.some(([bx, by]) => dm.hypot(bx - a, by - b) < 25))) continue;
       for (const [a, b] of set) this.crates.push({ x: (a + 0.5) * CELL, y: (b + 0.5) * CELL });
       return;
     }
@@ -4615,14 +4642,14 @@ export class Game {
       if (!k) u.path = path; // none reached: head as near as the first search got
     }
   }
-  cancelSite(b: Bld) {
+  cancelSite(b: Bld, quiet = false) {
     const d = DEF[b.type];
     if (d) this.prods[b.team].credits += Math.round(d.cost * (this.nations(b.team) ? LODGE_COST : 1) * b.rise);
     this.dropBld(b);
     this.clearSpot(b); // (its squares free again, and a derrick's oil)
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
     if (b === this.selBld) this.selBld = null;
-    audio.click();
+    if (!quiet) audio.click();
   }
   // A side's build queue: its unfinished sites, oldest first (a wall line is one job, laid block by block).
   queueOf(team: number) {
@@ -6846,7 +6873,7 @@ export class Game {
   radio: { line: string; picks: { label: string; act: () => string }[]; safe: number; t: number } | null = null;
   radioNext = 150; radioCheck = 0; asked = new WeakSet<object>(); askedPrize = -1;
   ask(line: string, picks: { label: string; act: () => string }[], safe: number, gap = 100) {
-    this.radio = { line, picks, safe, t: RADIO_T }; this.radioNext = this.stats.time + gap;
+    this.radio = { line, picks, safe, t: RADIO_T }; this.radioNext = Math.max(this.radioNext, this.stats.time + gap); // (a supply drop's question, asked sooner, mustn't bring the next one forward)
     this.bark = { who: 'General', line, t: 5, pri: 1 }; // (a question waiting on you is never held back as routine news)
   }
   answer(k: number) {
