@@ -354,6 +354,13 @@ export class Audio {
     [523, 659, 784, 1047].forEach((f, i) => this.tone(out, t + i * 0.07, i === 3 ? 0.3 : 0.09, 'triangle', f, f, 0.12));
   }
 
+  // a medal earned: a bright little peal, higher than the start's fanfare
+  medal() {
+    if (!this.ctx) return;
+    const out = this.ui(0.9), t = this.ctx.currentTime;
+    [784, 988, 1175, 1568, 1976].forEach((f, i) => this.tone(out, t + i * 0.06, i === 4 ? 0.5 : 0.08, 'triangle', f, f, 0.1));
+  }
+
   // A warning on screen: two soft notes, like a console chime.
   alarm() {
     if (!this.ctx || this.throttle('alm', 3000)) return;

@@ -36,10 +36,10 @@ const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook li
   'over overCtx surface iconBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +
   'frame drawLag lightLayer lctx objLayer octx hillR hillH hillMax shadeMap shadeImg shadeRow shadeWant shadeShown shadeD flareGlow lightCache beam glow ' +
   'borderVer borderHash borderSeen borderTiles modeArts cardRow hudTips hoverOn hoverT hoverSlot chips mm pickCtx stages depthBlocks mountains fogMask ' +
-  'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed players ground0 lessonSteps goals goalDone arrows view shadeWorker treeAt treeSort unitLooks').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
+  'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed players ground0 lessonSteps goals goalDone arrows view shadeWorker treeAt treeSort unitLooks service').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
 // The rules' own working tables (grids, route caches, the fog's bookkeeping): never needed on the page.
 const RULES = new Set(('grid gridUsed bgridUsed gx gy gid gair grad gveh gridAt slot gridTeams teamsOk gridR eyes eyesStale bgrid pathBudget lit litOf fogT ' +
-  'fogAt fogWide fogMark treeCells fallingRows claimed claimMark wellNear wellsOf asked nextAuto').split(' '));
+  'fogAt fogWide fogMark treeCells fallingRows claimed claimMark wellNear wellsOf asked nextAuto sampleAt mapArea').split(' '));
 // With a way of their own across (below)
 const OWN = new Set('all culled units trees blds puffs blasts tracers fires flares bodies shells vis floodMask territory terrain ais ai time'.split(' '));
 const STREAMS = ['puffs', 'blasts', 'tracers', 'fires', 'flares', 'bodies'] as const; // only ever drawn: the worker keeps none
@@ -186,7 +186,7 @@ export class WorkerSide {
   // A player's action from the page: what the page had selected and where it was looking, then the call
   call(name: string, args: Any[], ctx: Any) {
     this.calls++;
-    if (name === 'menu' && RELOADS.has(args[0])) return; // (the page reloads: nothing for the rules to do)
+    if (name === 'menu' && (RELOADS.has(args[0]) || String(args[0]).startsWith('rec'))) return; // (the page reloads, or it's the service record, the page's own: nothing for the rules to do)
     this.context(ctx);
     this.applying = true;
     try { return (this.g as Any)[name](...this.decoder()(args)); }
@@ -328,6 +328,7 @@ export class MainSide {
     const G = this.g as Any;
     if (m.op === 'ready') { this.ready = true; return; }
     if (m.op === 'error') { console.error('rules worker:', m.message); return; }
+    if (m.op === 'store') { G.store(m.k, m.v); return; }
     if (m.op === 'tool') { this.toolDone?.(m.result); this.toolDone = null; return; }
     if (m.op === 'saved') { void this.write(m); return; }
     if (m.op !== 'step') return;

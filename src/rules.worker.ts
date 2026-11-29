@@ -25,6 +25,7 @@ async function init(m: Any) {
     try { const json = JSON.stringify(this.snapshot()); post({ op: 'saved', slot, json, meta: { v: save.SAVE_VERSION, seed: this.seed, players: this.players, size: terrain.N, rules: this.rules, west: terrain.WEST, time: this.stats.time, at: Date.now() } }); }
     catch (e) { post({ op: 'error', message: 'save: ' + String(e) }); }
   };
+  const keep = g.store.bind(g); g.store = (k: string, v: string) => { keep(k, v); post({ op: 'store', k, v }); }; // a setting the rules keep (your best Nightmare time, Learn to Play finished) is the page's to store: this thread's own storage is gone when it is
   side.forget(); // (the page drew its own load; the first step sends the whole battle)
   post({ op: 'ready' });
 }

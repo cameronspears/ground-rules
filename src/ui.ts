@@ -5,7 +5,8 @@ import { text, textWidth } from './font';
 
 export const C = {
   metal: '#2b2e35', metalL: '#454a55', metalLL: '#5d6370', metalD: '#17181c', rivet: '#8a8e96',
-  screen: '#10140f', screenL: '#1c2419', red: '#b8281c', redD: '#7a1810', gold: '#f0c030', goldD: '#9a7418',
+  screen: '#10140f', screenL: '#1c2419', red: '#b8281c', redD: '#7a1810', redL: '#e04a34', // red: the console's trim and buttons (a medal's reward recolours it: see career.ts TRIMS)
+  gold: '#f0c030', goldD: '#9a7418',
   cream: '#e8dcc0', muted: '#8a8a7a', ok: '#7ee08a', warn: '#f0c030', bad: '#e8503a', ink: '#0d0c0b',
 };
 

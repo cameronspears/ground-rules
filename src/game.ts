@@ -26,6 +26,9 @@ import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
 import { C, panel, rivets, inset, button, Button, cursor, bar, glass } from './ui';
 import { MainSide, type Internals } from './split';
+import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo } from './career';
+import { CHALLENGE, CHALLENGES, RIVALS, graded } from './challenges';
+import { type View, type Toast, type Host, drawRecords, drawToasts, drawNote, commander, chart, medalIcon, insignia, num } from './records';
 import { hillRows } from './hills';
 
 // Decoration (smoke, sparks, blasts, rubble, flares, wildlife and the people of the towns) draws its own random numbers,
@@ -150,7 +153,22 @@ const SEATS: Record<string, number> = { tank: 4, scout: 2, quad: 2 };
 const GROUND = ['type', 'elev', 'forest', 'occupied', 'scrap'] as const; // the map's tables that play changes
 const AUTOSAVE = 180; // seconds of play between automatic saves
 // the Game's own fields a save keeps (alongside units, buildings, the map's changes and the computer players)
-const SAVED = ['time', 'stats', 'level', 'mode', 'ally', 'out', 'vx', 'vy', 'goalX', 'goalY', 'divisions', 'divT', 'prods', 'powers', 'seen', 'idleCycle', 'jobSeq', 'waitNo', 'placing', 'selBld', 'buildTab',
+const clockOf = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+// A battle's numbers. built, lost and razed are per side (razed[t]: buildings side t brought down); the rest are yours:
+// units trained, destroyed and lost by kind, the sites, crates and drops you took, what you blew up, and a sample every
+// 30 seconds of both armies' worth and land (the battle report's chart). Counted by the rules, so they cross to the page
+// and save like any other field; only ever read, so they never change how a battle plays.
+export function newStats() {
+  return {
+    built: [0, 0, 0, 0, 0, 0], lost: [0, 0, 0, 0, 0, 0], razed: [0, 0, 0, 0, 0, 0], time: 0,
+    made: {} as Record<string, number>, kills: {} as Record<string, number>, slain: {} as Record<string, number>, fell: {} as Record<string, number>, // made: you trained; kills: by your kind that did it; slain: enemies by kind; fell: yours lost
+    uplinkT: 0, caps: 0, crates: 0, drops: 0, bounties: 0, dams: 0, bridges: 0, hearts: 0, strikes: 0, pulses: 0, flanks: 0, vets: 0, elites: 0, bldsLost: 0, earned: 0, // hearts: enemy Field Commands brought down; strikes: orbital, pulses: EMP
+    peakArmy: 0, peakLand: 0, peakHubs: 0, low: 99, // low: your army's worth against the strongest enemy's at its worst (after minute 5)
+    mvp: { type: '', kills: 0, rank: 0, id: 0 }, chart: [] as number[][], // chart: [seconds, your army's worth, the strongest enemy's, your land %, theirs]
+  };
+}
+export type Stats = ReturnType<typeof newStats>;
+const SAVED = ['time', 'stats', 'challenge', 'level', 'mode', 'ally', 'out', 'vx', 'vy', 'goalX', 'goalY', 'divisions', 'divT', 'prods', 'powers', 'seen', 'idleCycle', 'jobSeq', 'waitNo', 'placing', 'selBld', 'buildTab',
   'endCheck', 'vis', 'town', 'fort', 'fallen', 'reshaped', 'strikes', 'shells', 'crates', 'claimT', 'crateT', 'prize', 'prizeT', 'prizeN', 'twister', 'twisterT', 'claims', 'factions', 'stampedes', 'hadHub', 'lastStand', 'raided', 'lastLinked', 'lastHubs', 'cutT',
   'burning', 'fireT', 'dams', 'drains', 'recedes', 'floodMask', 'floods', 'camps', 'marauderT', 'cloakT', 'told', 'goalDone', 'idleCash', 'unlockT', 'okBefore', 'rules', 'endWhy', 'points'];
 const ROOMY = 80; // squares a unit must be able to reach for its spot to count as open ground, not a pocket
@@ -268,7 +286,9 @@ const MODE_CAST: Record<string, Cast[]> = {
   // the enemy's Colossus looming over one of your tanks
   nightmare: [cast('colossus', 18, -4, 0, { team: 1, left: true }), cast('tank', -46, 8)],
 };
-const MODE_FIT: Record<string, [number, number]> = { standard: [400, 46], sandbox: [400, 46], blitz: [92, 42], autopilot: [400, 44], nightmare: [400, 58] }, FIT: [number, number] = [80, 44]; // (most fit by height and may run off both sides)
+MODE_CAST.armoury = [cast('generator', -10, -16, 0, { size: 0.55 }), cast('tank', -8, 2, 0, { size: 1.15 }), cast('scout', 24, 10, 0, { size: 1.1 })]; // (the ARMOURY's paint cards: your army in each paint)
+MODE_CAST.armourySmall = MODE_CAST.armoury;
+const MODE_FIT: Record<string, [number, number]> = { armoury: [120, 70], armourySmall: [96, 40], standard: [400, 46], sandbox: [400, 46], blitz: [92, 42], autopilot: [400, 44], nightmare: [400, 58] }, FIT: [number, number] = [80, 44]; // (most fit by height and may run off both sides)
 // AUTOPILOT: the big calls you can give your general
 const STANCE: Record<'hold' | 'own' | 'attack', { label: string; tip: string; said: string }> = {
   hold: { label: 'BUILD', tip: 'BUILD UP: YOUR GENERAL GROWS THE BASE AND THE ARMY AND SENDS NO ATTACKS (ONE UNDER WAY COMES HOME). IT STILL DEFENDS.', said: 'Understood. We dig in and build up.' },
@@ -406,7 +426,7 @@ class Unit {
   lx = NaN; ly = NaN; fwd = 0; lurch = 0; lurchV = 0; // vehicles (looks only): where it was last frame, its speed ahead, and the hull rocking on its springs (pixels along its heading)
   cloak = 0; firedAt = -99; // cloak: which alliances can't see it right now (a bit each); firedAt: when it last shot
   face: number | null = null; // the way to turn once it arrives (the front of its formation)
-  xp = 0; reload2 = 0; target2: Unit | Bld | null = null;
+  xp = 0; kills = 0; reload2 = 0; target2: Unit | Bld | null = null; // kills: enemies it has destroyed (the battle report's best unit)
   turret: boolean | null = null; // whether its model has a turret that swings on its own (see turreted) // veterancy: the damage it has dealt; the second gun
   get rank() { if (this.mother) return 0; const m = Math.max(this.def.hp, (DEF[this.type]?.cost ?? 0) * 2); return this.xp >= m * 8 ? 3 : this.xp >= m * 3 ? 2 : this.xp >= m ? 1 : 0; } // a rank for dealing its own health (or its price, if that's more) in damage, then three and eight times it (kills went only to the last hit, so 95% of units never ranked)
   fallBack = false; scouting = false; flankT = 0; // falling back: running home, not shooting, harder to hit; flankT: when 'FLANKED' last showed over it
@@ -573,7 +593,8 @@ export class Game {
     return (grass ? (h < 0.6 ? 8 + ((h * 5) | 0) % 3 : 2 + ((h * 37) | 0) % 6) : (h < 0.25 ? (h * 8) | 0 : 2 + ((h * 37) | 0) % 6)) % this.treeLooks.length; // (the simulator keeps fewer looks: any will do there)
   }
   speedOf(u: Unit) { return u.def.speed * (this.nations(u.team) && HORSES.has(u.type) ? RIDE : 1); } // (WILD WEST: the Nations' horses are quicker)
-  barred(key: string, team: number) { return this.nations(team) && NATION_NOT.has(key); } // (WILD WEST: what the Nations never build)
+  barred(key: string, team: number) { return (this.nations(team) && NATION_NOT.has(key)) || (team === 0 && !!CHALLENGE[this.challenge]?.bar?.includes(key)); } // (WILD WEST: what the Nations never build; a challenge battle: what it bars you)
+  challenge = ''; // a challenge battle being fought (challenges.ts), or ''
   short(key: string) { return (this.nations(0) && NATION_SHORT[key]) || (this.swarm(0) && SWARM_SHORT[key]) || SHORT[key]; } // a build card's name: yours
   needsOf(key: string, team: number) { const n = this.catalog(team)[key]?.needs ?? []; return this.nations(team) ? NATION_NEEDS[key] ?? n : n; } // what has to stand first
   sideName(v: string, west = this.rules === 'west') { const s = sideFor(v, west); return west ? (s === 'nations' ? 'NATIONS' : 'SETTLERS') : s.toUpperCase(); }
@@ -582,6 +603,10 @@ export class Game {
   get R() { return MODES[this.rules] ?? MODES.standard; }
   ai: AI | null = null; ais: AI[] = []; out = new Set<number>(); // computer players; sides knocked out
   menuRects: { id: string; x: number; y: number; w: number; h: number }[] = [];
+  // Your service record (career.ts), on the page only: the record itself; the medals this battle has earned so far and
+  // their toasts; once it ends, its report; and the SERVICE RECORD screen when it's open over the title or the end
+  // screen (view: null when closed; BACK closes it, where you were).
+  service = { career: loadCareer() as Career, during: [] as string[], orders: [] as string[], toasts: [] as Toast[], checkAt: 0, report: null as null | { battle: Battle; rankWas: number; at: number }, view: null as View | null };
   loadStep = 0; loadTotal = 1;
   mouse = { x: 0, y: 0, hx: 0, hy: 0, down: false, sx: 0, sy: 0, drag: false, mid: false, last: 0, in: false, onMap: false, rdown: false, rsx: 0, rsy: 0 }; // rdown, rsx, rsy: a right-drag and where it began (map pixels)
   keys = new Set<string>();
@@ -618,7 +643,7 @@ export class Game {
   fogT = 0; fogMini = document.createElement('canvas');
   town = new Set<Bld>(); fort = new Set<Bld>(); // town centre and fortified line bonuses (see updateLand)
   territory = new Territory(); landT = 0; landMini = document.createElement('canvas'); // who owns what, and its picture on the radar
-  stats = { built: [0, 0, 0, 0, 0, 0], lost: [0, 0, 0, 0, 0, 0], razed: [0, 0, 0, 0, 0, 0], time: 0 }; // razed[t]: buildings team t destroyed
+  stats = newStats(); // the battle's numbers, for the end screen, the battle report and the medals (see newStats)
   private _bark: { who: string; line: string; t: number; pri?: Pri } = { who: '', line: '', t: 0 };
   get bark() { return this._bark; }
   set bark(b) { const L = this.nations(0) ? NATION_LINES : WEST_LINES; if (WEST && L[b.line]) b = { ...b, line: L[b.line] }; this._bark = b; if (b.t > 0) audio.voice(b.who, b.line, b.pri); } // every line on screen comes over the radio (pri: 0 a unit answering a click, 1 answering an order, else news)
@@ -632,6 +657,7 @@ export class Game {
   // sense there: no changing the money mid-war.
   learned() { try { return localStorage.getItem('conquer-learned') === '1'; } catch { return false; } }
   get menuItems(): { id: string; label: string; note?: string }[] {
+    if (this.service.view) return [{ id: 'rec:back', label: 'BACK' }]; // (the service record answers clicks itself; Enter and Escape go back)
     const sound = { id: 'sound', label: `SOUND: ${VOLUMES[this.volume][0]}`, note: 'HOW LOUD THE GAME IS: OFF, QUIET, NORMAL OR LOUD.' };
     const bright = { id: 'brightness', label: `BRIGHTNESS: ${BRIGHTS[this.brightness][0]}`, note: 'BRIGHTER IF YOUR SCREEN OR ROOM MAKES THE BATTLEFIELD HARD TO SEE.' };
     if (this.state === 'title') {
@@ -652,14 +678,15 @@ export class Game {
         ...this.loadItems(),
         ...(this.learned() || this.loadItems().length ? [learn] : []),
         { id: 'hints', label: `HINTS: ${this.hints ? 'ON' : 'OFF'}`, note: 'THE NEXT-STEPS LIST AND TIPS WHILE YOU PLAY. SUGGESTED ON UNTIL YOU KNOW YOUR WAY ROUND.' },
+        { id: 'records', label: 'SERVICE RECORD', note: 'YOUR RANK, YOUR MEDALS, EVERY BATTLE\'S FULL REPORT, AND THE ARMY PAINTS AND CONSOLE COLOURS THEY UNLOCK.' },
         { id: 'newmap', label: 'NEW MAP', note: 'MAKE A DIFFERENT MAP TO PLAY ON.' },
         sound, bright,
       ];
     }
     if (this.state === 'paused') return [{ id: 'resume', label: 'RESUME', note: 'BACK TO THE BATTLE.' }, { id: 'save', label: this.saveNote(), note: 'SAVE THIS BATTLE TO CARRY ON LATER (IT ALSO SAVES ITSELF NOW AND THEN).' }, { id: 'restart', label: 'RESTART', note: 'START THIS BATTLE AGAIN FROM THE BEGINNING.' }, sound, bright, { id: 'quit', label: 'QUIT TO TITLE', note: 'LEAVE THE BATTLE FOR THE FRONT DOOR.' }];
-    return [{ id: 'restart', label: 'PLAY AGAIN' }, { id: 'quit', label: 'TITLE SCREEN' }];
+    return [{ id: 'restart', label: 'PLAY AGAIN' }, { id: 'records', label: 'SERVICE RECORD' }, { id: 'quit', label: 'TITLE SCREEN' }];
   }
-  inMenu() { return this.state === 'title' || this.state === 'paused' || this.state === 'won' || this.state === 'lost'; }
+  inMenu() { return this.state === 'title' || this.state === 'paused' || this.state === 'won' || this.state === 'lost' || !!this.service.view; }
   // How your money gets spent: by hand, each factory repeating its last unit, or SMART SPEND (a computer general spends
   // it all: buildings, builders, salvagers and a sensible army that answers what the enemy fields; the army's orders stay
   // yours). Worked out from what's actually running, so it can't disagree with itself.
@@ -690,6 +717,7 @@ export class Game {
   // opts.worker: the battle's rules run on a thread of their own (see split.ts); this Game then only draws and listens
   constructor(host: HTMLElement, opts: { worker?: boolean } = {}) {
     if (opts.worker && typeof Worker !== 'undefined') this.split = new MainSide(this, internals(), audio);
+    this.wear(); // (your paint before anything is baked)
     host.append(this.canvas, this.over, this.hud);
     for (const c of [this.over, this.hud]) Object.assign(c.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none' });
     this.resize();
@@ -775,7 +803,10 @@ export class Game {
     void this.bakeRest();
     let skip = false;
     try { skip = sessionStorage.getItem('conquer-skip') === '1'; sessionStorage.removeItem('conquer-skip'); } catch {}
-    if (skip) this.menu('deploy'); // 'restart' goes straight back into battle
+    let chal = ''; try { chal = sessionStorage.getItem('conquer-challenge') ?? ''; sessionStorage.removeItem('conquer-challenge'); } catch {}
+    if (chal) this.menu('challenge:' + chal); // (a challenge started or restarted, once the map was made again)
+    else if (skip) this.menu('deploy'); // 'restart' goes straight back into battle
+    try { const tab = sessionStorage.getItem('conquer-records'); sessionStorage.removeItem('conquer-records'); if (tab) this.service.view = { tab: tab as View['tab'], sel: 0 }; } catch {} // (back where you were after a new paint)
   }
 
   // The pictures not yet baked, a few at a time between frames, while you're on the menu
@@ -957,7 +988,7 @@ export class Game {
       if (this.autoPlace('scrapyard', team, Math.round(sx), Math.round(sy))) { const b = this.blds[this.blds.length - 1], [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = dm.atan2(oy, ox); }
       }
       const hq = this.hq(team); // a squad at the door from the first second (four riflemen and a scout), so the race to the first crates and sites starts at once
-      if (hq) ['rifle', 'rifle', 'scout', 'rifle', 'rifle'].forEach((k, i) => { this.turnOut(DEF[k], team, hq, i - 2); this.stats.built[team]--; });
+      if (hq) ['rifle', 'rifle', 'scout', 'rifle', 'rifle'].forEach((k, i) => { this.turnOut(DEF[k], team, hq, i - 2); this.stats.built[team]--; if (team === 0) this.stats.made[k]--; });
     }
     this.landT = 0;
   }
@@ -1092,6 +1123,7 @@ export class Game {
     s.U.forEach((f: any, i: number) => fill(this.units[i], f));
     s.B.forEach((f: any, i: number) => fill(this.blds[i], f));
     for (const k of SAVED) if (k in s.G) me[k] = dec(s.G[k]);
+    this.stats = { ...newStats(), ...this.stats }; // (a save from before a number was counted)
     if (!(this.rules in MODES)) this.rules = 'standard'; // (a mode since retired, such as OUTNUMBERED: carry on as the game as designed)
     for (const p of this.prods) { for (const k of Object.keys(new Production().queues)) p.queues[k] = (p.queues[k] ?? []).filter((j) => j.def); for (const k in p.last) if (!p.last[k]) delete p.last[k]; } // a save from before a factory line existed (salvagers at the scrapyard), or with a unit since retired on order
     for (const b of this.blds.filter((o) => RETIRED_BLDS.includes(o.type))) this.dropBld(b); // a building since retired (its job folded into another)
@@ -1175,7 +1207,8 @@ export class Game {
       if (this.sound) audio.start(); // (browsers allow sound only after a click or a key: either one switches it on)
       if (this.inMenu()) {
         const n = this.menuItems.length;
-        if (this.state === 'title' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { const order = Object.keys(MODES); this.menu('mode:' + order[(order.indexOf(this.rules) + order.length + (e.code === 'ArrowRight' ? 1 : -1)) % order.length]); }
+        if (e.code === 'Escape' && this.service.view) { this.menu('rec:back'); return; }
+        if (this.state === 'title' && !this.service.view && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { const order = Object.keys(MODES); this.menu('mode:' + order[(order.indexOf(this.rules) + order.length + (e.code === 'ArrowRight' ? 1 : -1)) % order.length]); }
         if (e.code === 'ArrowDown') { this.menuHot = (this.menuHot + 1) % n; audio.blip(); }
         if (e.code === 'ArrowUp') { this.menuHot = (this.menuHot + n - 1) % n; audio.blip(); }
         if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); this.menu(this.menuItems[this.menuHot].id); }
@@ -1247,7 +1280,7 @@ export class Game {
       this.traceLine();
       if (M.down && dm.hypot(M.x - M.sx, M.y - M.sy) > 3) M.drag = true;
       if (M.down && M.onMap) this.minimapJump();
-      if (this.inMenu()) { const hit = this.menuHit(); if (hit !== this.menuOver) { this.menuOver = hit; if (hit) audio.blip(); } if (hit) this.menuHot = this.menuItems.findIndex((m) => m.id === hit); } // (a blip as the pointer reaches something new)
+      if (this.inMenu()) { const hit = this.menuHit(); if (hit !== this.menuOver) { this.menuOver = hit; if (hit) audio.blip(); } if (hit) this.menuHot = Math.max(0, this.menuItems.findIndex((m) => m.id === hit)); } // (a blip as the pointer reaches something new)
     });
     addEventListener('pointerup', (e) => {
       if (e.button === 0 && this.planFrom && this.placing) { const d = this.placing, from = this.planFrom; if (d.key === 'line') this.orderLine(); /* (while the drag is still known) */ this.planFrom = null; if (d.key === 'line') return; if (d.key === 'wall') { const [ax, ay] = this.placeAt(d, from); this.orderWall([ax, ay], this.placeAt(d)); } else this.orderBlock(this.blockAt(d, from)); }
@@ -1295,9 +1328,16 @@ export class Game {
 
   setRally(b: Bld, gx: number, gy: number) { b.rally = [gx, gy]; }
   menu(id: string) {
+    if (id === 'records' || id.startsWith('rec:')) { audio.start(); audio.bloop(); this.serviceMenu(id); return; }
     audio.start(); if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
     if (id === 'learn') { this.level = 'easy'; this.rules = 'standard'; this.lesson = { step: 0, t: this.time }; this.menu('deploy'); return; } // a guided first game against an easy enemy that waits
     if (id === 'skipLesson') { this.lesson = null; return; }
+    if (id.startsWith('challenge:')) { // a challenge battle: a Standard one-on-one with its own enemy and rules, at the usual $6,000
+      const ch = CHALLENGE[id.slice(10)]; if (!ch) return;
+      if (WEST || storedPlayers() !== 2) { this.store('rules', 'standard'); this.store('players', '2'); try { sessionStorage.setItem('conquer-challenge', ch.id); } catch {} location.reload(); return; } // (a Standard two-side map first)
+      this.service.view = null; this.challenge = ch.id; this.rules = 'standard'; this.level = ch.level; this.plan = ch.plan; this.money = 6000; this.lesson = null;
+      this.menu('deploy'); return;
+    }
     if (id === 'deploy') {
       if (this.size !== N || (this.rules === 'west') !== WEST || (WEST && (this.factions[0] !== sideFor(this.side, true) || this.factions[1] !== sideFor(this.foe, true)))) { try { sessionStorage.setItem('conquer-skip', '1'); } catch {} location.reload(); return; } // a new map size, or the Wild West in or out (or its sides changed), needs a fresh load
       if (storedPlayers() !== this.players) { try { sessionStorage.setItem('conquer-skip', '1'); } catch {} location.reload(); return; } // a different number of sides needs a new map
@@ -1307,10 +1347,11 @@ export class Game {
       this.ais = this.sides.filter((t) => t !== 0).map((t) => new AI(this, this.level, t, t === 1 && this.plan !== 'random' ? (this.plan as Plan) : undefined));
       if (this.R.auto) this.ais.push(new AI(this, this.level, 0)); // (AUTOPILOT: your own general, as good as the enemy's, but the enemy earns more: left alone it slowly loses, and your calls are what win)
       this.ai = this.ais[0];
-      for (const t of this.sides) this.prods[t].credits = this.money * (this.hostile(0, t) ? this.R.start ?? 1 : 1);
+      for (const t of this.sides) this.prods[t].credits = this.money * (this.hostile(0, t) ? CHALLENGE[this.challenge]?.foeStart ?? this.R.start ?? 1 : 1);
       if (!this.lesson) this.readyBase(); // (the lesson teaches putting these up)
       { const [bx, by] = this.terrain.bases[0]; this.centre(bx * CELL, by * CELL); this.vx = this.goalX; this.vy = this.goalY; } // back home: the title screen drifts the camera across the map, and a few minutes on it left you staring at fog
-      if (this.R.goal && !this.lesson) this.banner = { title: this.R.name, sub: this.R.goal, t: 6, c: C.gold }; // (every game starts with its goal; the lesson has its own words)
+      if (CHALLENGE[this.challenge]) this.banner = { title: CHALLENGE[this.challenge].name, sub: CHALLENGE[this.challenge].brief, t: 7, c: C.gold }; // (a challenge: its goal and its catch)
+      else if (this.R.goal && !this.lesson) this.banner = { title: this.R.name, sub: this.R.goal, t: 6, c: C.gold }; // (every game starts with its goal; the lesson has its own words)
       this.say(this.units[0], 'select');
     }
     if (id === 'plan') { const order = ['random', 'armour', 'air', 'siege', 'colossus']; this.plan = order[(order.indexOf(this.plan) + 1) % order.length]; this.store('plan', this.plan); }
@@ -1338,7 +1379,7 @@ export class Game {
       try { sessionStorage.setItem('conquer-load', slot); sessionStorage.setItem('conquer-seed', String(m.seed)); } catch {}
       location.reload(); return;
     }
-    if (id === 'restart' || id === 'quit') { try { sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : ''); } catch {} location.reload(); }
+    if (id === 'restart' || id === 'quit') { try { sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : ''); if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); } catch {} location.reload(); } // (a challenge restarts as itself)
   }
 
   // ------------------------------------------------------------------ orders
@@ -1913,6 +1954,7 @@ export class Game {
     if (this.lesson) this.updateLesson();
     if ((this.fogT -= dt) <= 0) { this.fogT = 0.25; this.updateFog(); }
     this.stats.time += dt;
+    if (this.stats.time >= this.sampleAt) { this.sampleAt = this.stats.time + 5; this.sampleStats(); }
     if (this.stats.time >= this.nextAuto) { this.nextAuto = this.stats.time + AUTOSAVE; void this.saveGame('auto'); }
     if ((this.endCheck -= dt) <= 0) { this.endCheck = 1; this.checkEnd(); }
     // steam from cooling towers, smoke from scrapyard chimneys (model block coordinates: x, z on the ground, then height)
@@ -2320,6 +2362,7 @@ export class Game {
   // in flight set back to match. All put back exactly after (the rules read them).
   drawLag = 0; // how far behind the rules' clock the screen is (kept while paused, so what moves on its own carries on)
   render() {
+    this.serviceTick();
     this.frame = { selected: this.units.filter((u) => u.selected), builder: this.builders(0).length > 0, shown: [] };
     const f = Math.min(1, this.since / STEP);
     if (this.state === 'play') this.drawLag = this.shownAt ? this.time - (this.shownAt - (1 - f) * STEP) : 0; // (before the first step, nothing to slide)
@@ -2748,10 +2791,13 @@ export class Game {
     // the interface layer: side panel, caption, menus and the cursor, at a fixed pixel size
     this.hctx.clearRect(0, 0, this.HW, this.HH);
     this.withHud(() => {
-      if (this.state === 'title') this.drawTitle();
+      if (this.state === 'title') { if (!this.service.view) this.drawTitle(); } // (the service record covers it)
       else { if (this.k === 1) { const I = (this.iconBatch ??= new SpriteBatch()); I.begin(this.HW, this.HH); this.drawIcons(vx, vy, I); this.hctx.drawImage(I.end(0), 0, 0); } /* (a big war's thousands of symbols go to the graphics card too) */ this.drawPings(vx, vy); this.drawSidebar(); this.drawCaption(); if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawBanners(); this.drawRadio(); this.drawLesson(); } }
       if (this.state === 'paused') this.drawPause();
-      if (this.state === 'won' || this.state === 'lost') this.drawEnd();
+      if ((this.state === 'won' || this.state === 'lost') && !this.service.view) this.drawEnd();
+      if (this.state === 'play' && this.service.toasts.length) drawToasts(this.host(), this.service.toasts, this.FW - SB - 6, 30);
+      if (this.service.view) { this.menuRects = []; drawRecords(this.host(), this.service.career, this.service.view); }
+      drawNote(); // (a note the service record or the end screen asked for, over everything)
       if (M.in && (hoverName || verb) && this.state === 'play' && M.x < this.FW - SB) {
         const l = hoverName.toUpperCase(), gap = l && verb ? 6 : 0, w = textWidth(l) + gap + textWidth(verb) + 6;
         this.ctx.fillStyle = 'rgba(13,12,11,0.8)'; this.ctx.fillRect(M.x + 10, M.y + 12, w, 10);
@@ -3147,6 +3193,7 @@ export class Game {
         const [sx, sy] = this.posOf(src), off = Math.abs(angDiff(t.heading, dm.atan2(sy - t.y, sx - t.x)));
         if (off > Math.PI / 3) {
           amt *= off > (2 * Math.PI) / 3 ? 1.5 : 1.25;
+          if (team === 0) this.stats.flanks++;
           if (this.time - t.flankT > 1.5) { t.flankT = this.time; this.words.push({ x: t.x, y: t.y, t: 0, s: off > (2 * Math.PI) / 3 ? 'REAR HIT' : 'FLANKED' }); }
         }
       }
@@ -3158,6 +3205,7 @@ export class Game {
     if (this.isUnit(t) && t.riders.length && amt > 0) { const rs = [...t.riders]; for (const r of rs) this.dismount(r); for (const r of rs) this.damage(r, amt * 0.35, team, src); } // riders are exposed: a hit hurts them and knocks them off
     if (src && this.isUnit(src) && this.hostile(src.team, t.team)) { // experience: the damage that landed (half for buildings)
       const before = src.rank; src.xp += Math.min(amt, Math.max(0, t.hp)) * (this.isUnit(t) ? 1 : 0.5);
+      if (src.rank > before && src.team === 0) { const st = this.stats; if (before === 0) st.vets++; if (src.rank === 3) st.elites++; }
       if (src.rank > before && src.team === 0 && this.chatter('promoted')) this.bark = { who: src.def.name, line: ['Promoted!', 'Veteran now.', 'Elite!'][src.rank - 1], t: 2, pri: 0 }; // (chatter: in a big fight promotions come in strings)
     }
     t.hp -= amt;
@@ -3173,21 +3221,41 @@ export class Game {
         if (this.sides.includes(team) && this.hostile(team, t.team) && src && this.isUnit(src)) this.points[team] += v;
         this.points[t.team] += v;
       }
-      if (t.hp <= 0) this.killUnit(t);
+      if (t.hp <= 0) { if (team === 0 && this.hostile(0, t.team)) this.tallyKill(t, src); this.killUnit(t); }
     } else if (t.hp <= 0 && t.dying < 0) {
       t.dying = 0; t.hp = 0;
+      if (team === 0) { const st = this.stats; if (t.type === 'dam') st.dams++; else if (t.type === 'bridge') st.bridges++; else if (t.type === 'fieldCommand' && this.hostile(0, t.team)) st.hearts++; }
       if (t === this.selBld) this.selBld = null;
       if (t.team === 0) this.bark = { who: 'Base', line: `We've lost the ${t.name}!`, t: 3 };
       else if (team === 0) this.bark = { who: 'Field report', line: `Enemy ${t.name} destroyed.`, t: 3 }; // only what your side destroyed: every building falling anywhere was reported, even out in the fog
     }
   }
 
+  // One of yours destroyed an enemy: by what, and the battle's best unit so far
+  tallyKill(t: Unit, src: Unit | Bld) {
+    const st = this.stats; st.slain[t.type] = (st.slain[t.type] ?? 0) + 1;
+    const by = src && this.isUnit(src) && src.mother ? src.mother : src; if (!by) return; // (a drone's kill is its truck's or hive's)
+    st.kills[by.type] = (st.kills[by.type] ?? 0) + 1;
+    if (this.isUnit(by) && ++by.kills >= st.mvp.kills) st.mvp = { type: by.type, kills: by.kills, rank: by.rank, id: by.id };
+  }
+  // Every 5 seconds: the peaks, your worst moment, and every 30 seconds a point on the battle report's chart
+  sampleAt = 0; mapArea = 0;
+  sampleStats() {
+    const st = this.stats, val = new Map<number, number>(); let army = 0;
+    for (const u of this.units) if (u.hp > 0 && !u.mother && u.def.weapon && u.type !== 'builder' && this.sides.includes(u.team)) { val.set(u.team, (val.get(u.team) ?? 0) + this.costOf(u.type, u.team)); if (u.team === 0) army++; }
+    if (!this.mapArea) { const t = this.terrain; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (t.inside(x, y)) this.mapArea++; } // (the whole playable map, counted once)
+    const land = (t: number) => ((this.territory.area.get(t) ?? 0) / Math.max(1, this.mapArea)) * 100; // (a share of the whole map, not of the land claimed so far)
+    const foes = this.sides.filter((t) => this.hostile(0, t) && !this.out.has(t)), mine = val.get(0) ?? 0, theirs = Math.max(0, ...foes.map((t) => val.get(t) ?? 0));
+    st.peakArmy = Math.max(st.peakArmy, army); st.peakLand = Math.max(st.peakLand, Math.round(land(0))); st.peakHubs = Math.max(st.peakHubs, this.hubs(0));
+    if (st.time > 300 && theirs > 3000) st.low = Math.min(st.low, Math.round((mine / theirs) * 100) / 100);
+    if (st.chart.length <= Math.floor(st.time / 30)) st.chart.push([Math.round(st.time), Math.round(mine), Math.round(theirs), Math.round(land(0) * 10) / 10, Math.round(Math.max(0, ...foes.map(land)) * 10) / 10]);
+  }
   killUnit(u: Unit) {
     this.drop(u);
     if (u.type === 'drone') { const [sx, sy] = this.scr(u); this.blasts.push({ x: sx, y: sy - ALT, t: 0, size: 5 }); for (let i = 0; i < 4; i++) this.puffs.push({ x: sx, y: sy - ALT, vx: (fx() - 0.5) * 30, vy: -10 - fx() * 10, t: 0, life: 0.6, c: '#3a3a3e', s: 1, g: 90 }); return; } // a drone: a pop in the air and some falling bits, nothing more
     if (WEST) { this.carrion.push({ x: u.x, y: u.y, t: this.time }); if (this.carrion.length > 60) this.carrion.shift(); } // (WILD WEST: the vultures come)
     if (u.team === 0 && u.rank >= 2 && (!this.bark || this.bark.t < 1) && this.chatter('veteranLost')) this.bark = { who: 'Command', line: u.rank === 3 ? 'We lost an elite crew.' : 'We lost a veteran.', t: 2.5 };
-    this.stats.lost[u.team === 2 ? 0 : u.team]++;
+    this.stats.lost[u.team === 2 ? 0 : u.team]++; if (u.team === 0) this.stats.fell[u.type] = (this.stats.fell[u.type] ?? 0) + 1;
     for (const d of this.divisions) if (d) { d.units = d.units.filter((o) => o !== u); d.fresh = d.fresh.filter((o) => o !== u); d.companies = (d.companies ?? []).map((c) => c.filter((o) => o !== u)).filter((c) => c.length); }
     const [sx, sy] = this.scr(u);
     if (!u.def.vehicle) { // he falls where he stood, in a puff of dust, and lies there a while
@@ -3220,6 +3288,7 @@ export class Game {
   launch(b: Bld, tx: number, ty: number) {
     if (!CHARGE[b.type] || (b.timer ?? 0) < CHARGE[b.type]) return false;
     b.timer = 0;
+    if (b.team === 0) { if (b.type === 'empCannon') this.stats.pulses++; else this.stats.strikes++; }
     const sx = (b.cx + 1) * CELL, sy = (b.cy + 1) * CELL, emp = b.type === 'empCannon';
     if (emp && this.nations(b.team)) { // WILD WEST: the Nations' Stampede Grounds drive a herd down the line to the mark and on past it
       const d = dm.hypot(tx - sx, ty - sy) || 1;
@@ -3241,6 +3310,7 @@ export class Game {
       if (b.rise < 1 || b.dying >= 0 || b.team === 2) continue;
       const rate = (b.team === MARAUDER ? 1 : this.powerEff(b.team));
       if (b.type === 'uplink') { // charges only while one side holds it; a new holder starts from nothing
+        if (b.team === 0) this.stats.uplinkT += dt; // (HOLD THE CITADEL's clock)
         if (b.holder !== b.team) { b.holder = b.team; b.timer = 0; }
         const before = b.timer ?? 0; b.timer = Math.min(UPLINK_TIME, before + dt);
         const who = this.friendly(b.team) ? 'Our' : 'The enemy';
@@ -3333,7 +3403,7 @@ export class Game {
       if (!by) continue;
       const who = (by as Unit).team;
       d.team = who; d.hp = d.def.hp * 0.6; d.turret = null; this.teamsOk = false;
-      if (who === 0) { this.bark = { who: d.def.name, line: 'Abandoned machine claimed. Back in the fight.', t: 3 }; }
+      if (who === 0) { this.bark = { who: d.def.name, line: 'Abandoned machine claimed. Back in the fight.', t: 3 }; this.stats.drops++; }
     }
     // crates: first come, first paid
     this.crates = this.crates.filter((c) => {
@@ -3342,6 +3412,7 @@ export class Game {
       if (!by) return true;
       const who = (by as Unit).team;
       this.prods[who].credits += 800;
+      if (who === 0) this.stats.crates++;
       if (who === 0) { this.bark = { who: 'Supply crate', line: '+$800', t: 2 }; audio.fx('crate', c.x, c.y); }
       const [sx, sy] = this.scr(c);
       for (let i = 0; i < 6; i++) this.puffs.push({ x: sx + (fx() - 0.5) * 8, y: sy - 4, vx: (fx() - 0.5) * 12, vy: -12, t: 0, life: 0.6, c: '#ffd040', s: 1 });
@@ -3363,6 +3434,7 @@ export class Game {
     if (boom) this.blowUp((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, boom[0], boom[1]);
     if (DEF[b.type]) this.leaveScrap((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, DEF[b.type].cost * 0.3, Math.ceil(Math.max(b.w, b.h) / 2));
     if (this.hostile(0, b.team)) this.stats.razed[0]++; // enemy buildings brought down
+    else if (b.team === 0 && b.max > 0 && b.type !== 'wall') this.stats.bldsLost++;
     for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
     if (this.terrain.type[this.terrain.idx(b.cx, b.cy)] === T.WATER) return; // under a flood: the rubble sinks out of sight
@@ -3592,6 +3664,10 @@ export class Game {
     const left = this.clockLeft();
     if (left !== null && left <= 60 && !this.told.has('clock60')) { this.told.add('clock60'); this.warn('ONE MINUTE LEFT: MOST GROUND WINS!'); }
     if (left !== null && left <= 0) { const [mine, theirs] = this.groundShares(); this.state = mine > theirs ? 'won' : 'lost'; this.endWhy = `TIME! YOU HELD ${mine}% OF THE LAND, THE ENEMY ${theirs}%.`; this.menuHot = 0; return; } // (BLITZ: the clock decides)
+    const ch = CHALLENGE[this.challenge], t = this.stats.time; // a challenge's own goal and time limit
+    if (ch && ch.goal === 'hold' && this.stats.uplinkT >= ch.need!) { this.state = 'won'; this.endWhy = 'THE CITADEL IS OURS: FIVE MINUTES ON THE UPLINK.'; this.menuHot = 0; return; }
+    if (ch && ch.goal === 'survive' && t >= ch.need! && !beaten(0)) { this.state = 'won'; this.endWhy = 'THE LINE HELD. TWENTY MINUTES AGAINST THE ODDS.'; this.menuHot = 0; return; }
+    if (ch?.limit && t >= ch.limit) { this.state = 'lost'; this.endWhy = 'TIME IS UP.'; this.menuHot = 0; return; }
     if (beaten(0)) { this.state = 'lost'; this.menuHot = 0; }
     else if (this.sides.every((t) => !this.hostile(0, t) || this.out.has(t))) { this.state = 'won'; this.menuHot = 0; }
     if (this.R.survive && this.state !== 'play' && this.stats.time > this.bestSurvival()) { this.store('best-' + this.rules, String(Math.floor(this.stats.time))); this.endWhy = `A NEW BEST: YOU LASTED ${Math.floor(this.stats.time / 60)}:${String(Math.floor(this.stats.time % 60)).padStart(2, '0')}!`; } // (NIGHTMARE: a new best)
@@ -4351,6 +4427,7 @@ export class Game {
       const who = Number(Object.entries(near).sort((a, b) => b[1] - a[1])[0]?.[0] ?? -1);
       if (who < 0) continue;
       this.prods[who].credits += CAMP_BOUNTY;
+      if (who === 0) this.stats.bounties++;
       if (who === 0) { this.bark = { who: 'Marauder camp', line: `Cleared! Bounty: +$${CAMP_BOUNTY}.`, t: 3 }; }
       const [sx, sy] = this.scr(c);
       for (let i = 0; i < 12; i++) this.puffs.push({ x: sx + (fx() - 0.5) * 20, y: sy - 4, vx: (fx() - 0.5) * 14, vy: -14, t: 0, life: 0.8, c: '#ffd040', s: 1 });
@@ -4685,7 +4762,7 @@ export class Game {
     if (c.garrison) b.garrison++;
     if (u.team === 0) { audio.fx('capture', u.x, u.y); this.bark = { who: c.name, line: was === 0 ? 'Another one inside. Cosy.' : 'Captured. The previous owners left in a hurry.', t: 3 }; audio.click(); }
     else if (was === 0) this.warn(`The enemy has taken our ${c.name}!`, this.posOf(b));
-    if (was !== u.team) { b.timer = 0; this.siteBonus(b, true); }
+    if (was !== u.team) { b.timer = 0; this.siteBonus(b, true); if (u.team === 0) this.stats.caps++; }
   }
 
   // Captured sites pay out: vehicles from the motor pool, infantry from the recruiting office.
@@ -5072,7 +5149,7 @@ export class Game {
     ctx.fillStyle = C.ink; ctx.fillRect(x - 5, by + 1, w + 12, 7);
     ctx.fillStyle = C.redD; ctx.fillRect(x - 6, by, w + 12, 6);
     ctx.fillStyle = C.red; ctx.fillRect(x - 6, by, w + 12, 4);
-    ctx.fillStyle = '#e04a34'; ctx.fillRect(x - 6, by, w + 12, 1);
+    ctx.fillStyle = C.redL; ctx.fillRect(x - 6, by, w + 12, 1);
     for (let i = x; i < x + w; i += 10) { ctx.fillStyle = C.gold; ctx.fillRect(i, by + 1, 2, 2); }
   }
 
@@ -5108,6 +5185,7 @@ export class Game {
     this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.26));
     this.logo(y);
     this.menuRects = []; this.drawNewGame(this.drawModeCards(y + 58) + 8);
+    this.serviceChip();
     if (this.loadNote) text(ctx, this.loadNote, Math.round((this.FW - textWidth(this.loadNote)) / 2), y + 56, C.bad, 1, C.ink);
     const foot = 'DRAG TO SELECT   RIGHT-CLICK TO MOVE   SWIPE TO SCROLL';
     text(ctx, foot, Math.round((this.FW - textWidth(foot)) / 2), this.FH - 16, C.muted, 1, C.ink);
@@ -5123,7 +5201,7 @@ export class Game {
       this.menuRects.push({ id: m.id, x: px, y: ty - 3, w: pw, h: 14 });
       if (hot) {
         ctx.fillStyle = C.red; ctx.fillRect(px + 6, ty - 3, pw - 12, 13);
-        ctx.fillStyle = '#e04a34'; ctx.fillRect(px + 6, ty - 3, pw - 12, 1);
+        ctx.fillStyle = C.redL; ctx.fillRect(px + 6, ty - 3, pw - 12, 1);
         ctx.fillStyle = C.redD; ctx.fillRect(px + 6, ty + 9, pw - 12, 1);
         const bob = Math.floor(this.time * 4) % 2; // a small pointer that nudges in and out
         text(ctx, '>', px + 10 + bob, ty, C.gold, 1, C.ink); text(ctx, '<', px + pw - 15 - bob, ty, C.gold, 1, C.ink);
@@ -5204,13 +5282,13 @@ export class Game {
   // frame, so a 3-pixel rifleman and a building both come out crisp and the same size on screen, then outlined in ink so
   // it stands out from the sky. (Blowing up the game's small icons came out blurry, tiny or cut off.)
   private modeArts = new Map<string, { img: HTMLCanvasElement; feet: [number, number, number][] }>(); // (feet: where each model stands in the picture, and how wide its shadow)
-  modeArt(k: string): { img: HTMLCanvasElement; feet: [number, number, number][] } {
-    const had = this.modeArts.get(k); if (had) return had;
+  modeArt(k: string, coat?: number[]): { img: HTMLCanvasElement; feet: [number, number, number][] } { // coat: your army in another paint (the armoury)
+    const had = this.modeArts.get(coat ? k + coat.join() : k); if (had) return had;
     const W = 480, H = 360, paint = (sc: number) => {
       const c = document.createElement('canvas'); c.width = W; c.height = H; const cg = c.getContext('2d')!, feet: [number, number, number][] = [];
       for (const { m: key, x: dx, y: dy, haze, size, team, left } of [...MODE_CAST[k]].sort((p, q) => p.y - q.y)) { // (back row first)
         const u = haze ? document.createElement('canvas') : c, g = u.getContext('2d')!; if (haze) { u.width = W; u.height = H; }
-        const yaw = left ? Math.PI - CARD_YAW : CARD_YAW, def = ((k === 'west' && WILD[key]) || ART[key] || BASE[key])(), px = W / 2 + dx * sc, py = H * 0.7 + dy * sc, opts = { team: TEAMS[team ?? 0], yaw, scale: sc * (size ?? 1), tilt: { axis: { x: 1, y: 0, z: 0 }, angle: CARD_TILT } };
+        const yaw = left ? Math.PI - CARD_YAW : CARD_YAW, def = ((k === 'west' && WILD[key]) || ART[key] || BASE[key])(), px = W / 2 + dx * sc, py = H * 0.7 + dy * sc, opts = { team: coat && !team ? coat : TEAMS[team ?? 0], yaw, scale: sc * (size ?? 1), tilt: { axis: { x: 1, y: 0, z: 0 }, angle: CARD_TILT } };
         const body = bake(def, 'body', opts)[0]; feet.push([px, py, opts.scale * (BASE[key] || key === 'fieldCommand' || key === 'colossus' ? 22 : 12)]);
         g.drawImage(body.img, Math.round(px - body.ax), Math.round(py - body.ay));
         if (def.turret) { // on its body where the game puts it: its mount turned and tipped like the body, then seen as the bake's camera sees it
@@ -5230,7 +5308,7 @@ export class Game {
     const og = out.getContext('2d')!; for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) og.drawImage(ink, ox, oy);
     og.drawImage(pic.c, pic.x0, pic.y0, pic.w, pic.h, 1, 1, pic.w, pic.h);
     const art = { img: out, feet: pic.feet.map(([fx, fy, fw]): [number, number, number] => [fx - pic.x0 + 1, fy - pic.y0 + 1, fw]) };
-    this.modeArts.set(k, art);
+    this.modeArts.set(coat ? k + coat.join() : k, art);
     return art;
   }
   // Each mode card's motif, painted in its sky above the horizon gy.
@@ -5280,8 +5358,8 @@ export class Game {
       const hot = items[this.menuHot]?.id === m.id || over(x, yy, bw, bh), sc = textWidth(m.label, s2) + 24 <= bw ? s2 : 1;
       this.menuRects.push({ id: m.id, x, y: yy, w: bw, h: bh });
       ctx.fillStyle = C.ink; ctx.fillRect(x - 1, yy - 1, bw + 2, bh + 3);
-      ctx.fillStyle = red ? (hot ? '#d03a26' : C.red) : (hot ? C.metalLL : C.metalL); ctx.fillRect(x, yy, bw, bh);
-      ctx.fillStyle = red ? (hot ? '#f06a4a' : '#e04a34') : (hot ? '#7a8a9a' : C.metalLL); ctx.fillRect(x, yy, bw, 1); ctx.fillStyle = red ? C.redD : C.metalD; ctx.fillRect(x, yy + bh - 2, bw, 2);
+      ctx.fillStyle = red ? (hot ? C.redL : C.red) : (hot ? C.metalLL : C.metalL); ctx.fillRect(x, yy, bw, bh);
+      ctx.fillStyle = red ? (hot ? '#ffffff80' : C.redL) : (hot ? '#7a8a9a' : C.metalLL); ctx.fillRect(x, yy, bw, 1); ctx.fillStyle = red ? C.redD : C.metalD; ctx.fillRect(x, yy + bh - 2, bw, 2);
       text(ctx, m.label, Math.round(x + (bw - textWidth(m.label, sc)) / 2), yy + Math.round((bh - 2 - 7 * sc) / 2), red || hot ? C.gold : C.cream, sc, C.ink);
       if (hot) { const bob = Math.floor(t * 4) % 2; text(ctx, '>', x + 8 + bob, yy + Math.round((bh - 9) / 2), C.gold, 1, C.ink); text(ctx, '<', x + bw - 13 - bob, yy + Math.round((bh - 9) / 2), C.gold, 1, C.ink); }
     };
@@ -5290,7 +5368,7 @@ export class Game {
     bigButton(go, bx, !newHere);
     yy += bh + 8;
     // the small things, as links
-    const links = items.filter((m) => ['loadsave', 'learn', 'hints', 'newmap', 'sound', 'brightness'].includes(m.id) && m !== alt), lw = links.reduce((a, m) => a + textWidth(m.label), 0) + (links.length - 1) * 18;
+    const links = items.filter((m) => ['loadsave', 'learn', 'records', 'hints', 'newmap', 'sound', 'brightness'].includes(m.id) && m !== alt), lw = links.reduce((a, m) => a + textWidth(m.label), 0) + (links.length - 1) * 18;
     let lx = Math.round(rx + (rw - lw) / 2);
     for (const m of links) {
       const w = textWidth(m.label), hot = items[this.menuHot]?.id === m.id || over(lx - 3, yy - 3, w + 6, 13);
@@ -5337,21 +5415,116 @@ export class Game {
     }
   }
 
-  // Victory or defeat: a poster-style panel with the battle's numbers.
+  // Victory or defeat: the battle's report. Its numbers and its chart (both armies' worth and land, minute by minute),
+  // then what it did for your service record: the medals it earned, the experience filling in, a promotion, and
+  // anything newly unlocked.
   drawEnd() {
-    const ctx = this.ctx, won = this.state === 'won';
-    ctx.fillStyle = won ? 'rgba(8,10,8,0.5)' : 'rgba(14,6,6,0.6)'; ctx.fillRect(0, 0, this.FW, this.FH);
-    const y = Math.round(this.FH * 0.2), title = won ? 'VICTORY' : 'DEFEAT', s = 4, w = textWidth(title, s), x = Math.round((this.FW - w) / 2);
-    if (won) this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.24));
+    const ctx = this.ctx, won = this.state === 'won', S = this.service, rep = S.report;
+    ctx.fillStyle = won ? 'rgba(8,10,8,0.55)' : 'rgba(14,6,6,0.65)'; ctx.fillRect(0, 0, this.FW, this.FH);
+    const st = this.stats, real = st.time / (this.R.pace ?? 1), kills = Object.values(st.slain).reduce((a, b) => a + b, 0); // (real minutes: BLITZ runs three to the minute)
+    const rows: [string, string][] = [['BATTLE TIME', clockOf(real)], ['UNITS TRAINED', num(st.built[0])], ['UNITS LOST', num(st.lost[0])], ['ENEMIES DESTROYED', num(kills)], ['BUILDINGS RAZED', num(st.razed[0])], ['SITES CAPTURED', num(st.caps)],
+      ...(this.R.endless ? [] : [['MONEY EARNED', '$' + num(st.earned)]] as [string, string][]), ['BIGGEST ARMY', num(st.peakArmy)],
+      ...this.ais.filter((a) => this.hostile(0, a.me)).map((a) => [`${['', 'RED', '', 'GREEN', 'GOLD'][a.me]} STRATEGY`, a.planName.toUpperCase()] as [string, string]),
+      ...(CHALLENGE[this.challenge] ? [[CHALLENGE[this.challenge].rival ? 'RIVAL' : 'CHALLENGE', this.challengeResult()]] as [string, string][] : []),
+      ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : [])];
+    const FW = this.FW - SB, W = Math.min(FW - 12, 580), x0 = Math.round((FW - W) / 2), wide = W >= 440, ph = Math.max(rows.length * 11 + 10, 104), tall = 50 + ph + 6 + 62 + 8 + this.menuItems.length * 16 + 16; // (centred over the battlefield, clear of the side panel)
+    const y = Math.max(6, Math.round((this.FH - tall) / 2) - 6), title = won ? 'VICTORY' : 'DEFEAT', s = 4, x = Math.round((FW - textWidth(title, s)) / 2);
+    if (won) this.sunburst(Math.round(FW / 2), y + 14, Math.round(Math.min(FW, this.FH) * 0.24));
     text(ctx, title, x + 3, y + 3, C.ink, s); text(ctx, title, x, y, won ? C.gold : C.bad, s);
     const quip = this.endWhy || (won ? 'THE MINISTRY THANKS YOU FOR YOUR PATIENCE.' : 'YOUR BASE HAS BEEN REZONED.');
-    text(ctx, quip, Math.round((this.FW - textWidth(quip)) / 2), y + 38, C.cream, 1, C.ink);
-    const st = this.stats, real = st.time / (this.R.pace ?? 1), m = Math.floor(real / 60), sec = String(Math.floor(real % 60)).padStart(2, '0'); // (real minutes: BLITZ runs three to the minute)
-    const rows: [string, string][] = [['BATTLE TIME', `${m}:${sec}`], ['UNITS BUILT', String(st.built[0])], ['UNITS LOST', String(st.lost[0])], ['ENEMY UNITS DESTROYED', String(st.lost[1])], ['BUILDINGS RAZED', String(st.razed[0])], ...this.ais.filter((a) => this.hostile(0, a.me)).map((a) => [`${['', 'RED', '', 'GREEN', 'GOLD'][a.me]} STRATEGY`, a.planName.toUpperCase()] as [string, string]), ...(this.R.survive ? [['YOUR BEST', `${Math.floor(this.bestSurvival() / 60)}:${String(this.bestSurvival() % 60).padStart(2, '0')}`]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : [])];
-    const pw = 190, px = Math.round((this.FW - pw) / 2), py = y + 54, ph = rows.length * 11 + 10;
+    text(ctx, quip, Math.round((FW - textWidth(quip)) / 2), y + 36, C.cream, 1, C.ink);
+    // the numbers, and beside them the chart
+    const pw = wide ? 232 : W, px = x0, py = y + 50;
     panel(ctx, px, py, pw, ph); rivets(ctx, px, py, pw, ph);
     rows.forEach(([k, v], i) => { text(ctx, k, px + 10, py + 7 + i * 11, C.muted); text(ctx, v, px + pw - 10 - textWidth(v), py + 7 + i * 11, C.gold); });
-    this.drawMenu(Math.round((this.FW - 120) / 2), py + ph + 8, 120);
+    if (wide) { const cx = px + pw + 6, cw = W - pw - 6; panel(ctx, cx, py, cw, ph); chart(ctx, st.chart, cx + 4, py + 4, cw - 8, ph - 18); text(ctx, 'YOU', cx + 8, py + ph - 11, '#7aa6e8', 1, C.ink); text(ctx, 'STRONGEST ENEMY', cx + 32, py + ph - 11, C.bad, 1, C.ink); }
+    // your service record: experience filling in, medals, a promotion, what's new
+    const sy = py + ph + 6, H = this.host();
+    panel(ctx, x0, sy, W, 62); rivets(ctx, x0, sy, W, 62);
+    if (rep) {
+      const f = Math.min(1, Math.max(0, (this.time - rep.at - 0.6) / 1.6)), cwid = Math.round(W * 0.56), now = rankOf(S.career.xp - rep.battle.xp * (1 - f));
+      commander(H, S.career, x0 + 6, sy + 5, cwid - 12, rep.battle.xp, f);
+      const opened = [...CHALLENGES, ...RIVALS].filter((ch) => rep.battle.medals.includes(ch.unlock) || (ch.unlock === this.challenge && rep.battle.chal?.grade && rep.battle.chal.better)); // (a new challenge, or the next rival)
+      const gift = [...rep.battle.medals.flatMap((id) => rewardsOf(id)), ...RANKS.map((_, i) => i).filter((i) => i > rep.rankWas && i <= now).flatMap((i) => rewardsOf(undefined, i)), ...opened.map((ch) => ({ name: (ch.rival ? 'RIVAL ' : 'CHALLENGE ') + ch.name }))];
+      const line = now > rep.rankWas ? `PROMOTED TO ${RANKS[now]}!${gift.length ? '  NEW: ' + gift.map((g) => g.name).join(', ') : ''}` : gift.length ? `UNLOCKED: ${gift.map((g) => g.name).join(', ')} (SERVICE RECORD, ARMOURY)` : rep.battle.xp ? `+${num(rep.battle.xp * f)} XP` : 'SANDBOX: NO EXPERIENCE OR MEDALS';
+      text(ctx, line, x0 + 8, sy + 49, now > rep.rankWas || gift.length ? (Math.floor(this.time * 3) % 2 ? C.gold : C.cream) : C.gold, 1, C.ink);
+      const mx = x0 + cwid + 4, mw = W - cwid - 10;
+      text(ctx, rep.battle.medals.length ? `MEDALS EARNED: ${rep.battle.medals.length}` : 'NO NEW MEDALS', mx, sy + 6, C.muted, 1, C.ink);
+      rep.battle.medals.forEach((id, i) => { const m = MEDAL[id], at = mx + i * 20; if (!m || at + 18 > mx + mw) return; if (this.time - rep.at > 0.4 + i * 0.25) { medalIcon(ctx, m, at, sy + 17, true, this.time); if (this.mouse.hx >= at && this.mouse.hx < at + 18 && this.mouse.hy >= sy + 17 && this.mouse.hy < sy + 43) this.endNote(m.name, m.how, at + 9, sy + 17); } });
+      if (!rep.battle.medals.length) { // the medal you're closest to, and how close
+        const k = { st: this.blank, info: this.battleInfo(), c: S.career, end: null, real: 0 }, near = MEDALS.filter((m) => !S.career.medals[m.id]).map((m) => ({ m, p: m.test(k) })).filter((q) => q.p[1] > 1 && q.p[0] < q.p[1]).sort((a, b) => b.p[0] / b.p[1] - a.p[0] / a.p[1])[0];
+        if (near) { text(ctx, 'CLOSEST TO EARNING:', mx, sy + 20, C.muted, 1, C.ink); text(ctx, near.m.name, mx, sy + 30, C.cream, 1, C.ink); text(ctx, `${num(near.p[0])} / ${num(near.p[1])}`, mx, sy + 40, C.gold, 1, C.ink); }
+      }
+    }
+    this.drawMenu(Math.round((FW - 120) / 2), sy + 70, 120);
+  }
+  endNote(title: string, body: string, x: number, y: number) { const ctx = this.ctx, w = Math.max(textWidth(title), textWidth(body)) + 12; const nx = Math.round(Math.max(4, Math.min(this.FW - w - 4, x - w / 2))); panel(ctx, nx, y - 30, w, 26); text(ctx, title, nx + 6, y - 26, C.gold, 1, C.ink); text(ctx, body, nx + 6, y - 16, C.cream, 1, C.ink); }
+
+  // ------------------------------------------------------------------ the service record (career.ts, records.ts)
+  // Your paint and console colour, as the record says (the paint before anything is baked: changing it reloads)
+  wear() {
+    const c = this.service.career, p = PAINTS.find((q) => q.id === c.paint && unlocked(q, c)), t = TRIMS.find((q) => q.id === c.trim && unlocked(q, c)) ?? TRIMS[0];
+    if (p && p.id !== 'field') TEAMS[0] = p.team; // (FIELD BLUE is the army's own: left exactly as it is)
+    [C.red, C.redD, C.redL] = t.c;
+  }
+  // What the service record's screen needs from the game
+  private blank = newStats();
+  host(): Host {
+    return { ctx: this.ctx, FW: this.FW, FH: this.FH, time: this.time, mouse: this.mouse, blank: this.blank,
+      rect: (id, x, y, w, h) => this.menuRects.push({ id, x, y, w, h }), icon: (k, x, y, w, h) => { if (!DEF[k]) return; const z = w >= 44 && h >= 40 ? 2 : 1, g = this.ctx; g.save(); g.imageSmoothingEnabled = false; g.translate(x, y); g.scale(z, z); this.drawIcon(DEF[k], 0, 0, w / z, h / z); g.restore(); }, // (twice the size where there's room)
+      unitName: (k) => this.catalog(0)[k]?.name ?? DEF[k]?.name ?? k, modeName: (k) => MODES[k]?.name ?? k.toUpperCase(),
+      paintArt: (id, big) => { const p = PAINTS.find((q) => q.id === id); return p ? this.modeArt(big ? 'armoury' : 'armourySmall', p.team).img : null; } };
+  }
+  challengeResult() { // how this challenge battle went, in words
+    const ch = CHALLENGE[this.challenge], won = this.state === 'won', g = graded(ch, won, this.stats.time), best = this.service.report?.battle.chal?.better;
+    if (ch.rival) return won ? 'BEATEN!' : 'NOT THIS TIME';
+    return g.grade ? `${['', 'BRONZE', 'SILVER', 'GOLD'][g.grade]} ${clockOf(g.score)}${best ? ' (BEST)' : ''}` : 'NO MEDAL';
+  }
+  battleInfo() { return { rules: this.rules, level: this.level, side: this.factions[0] ?? 'army', players: this.players, lesson: this.learned(), challenge: this.challenge }; }
+  // Each frame on the page: once a second in a battle, any medal just earned (kept at once, with a toast); as it ends,
+  // the battle into the record. (Never in the rules: they never draw.)
+  serviceTick() {
+    const S = this.service;
+    if (this.state === 'play' && this.time >= S.checkAt && this.rules !== 'sandbox') {
+      S.checkAt = this.time + 1;
+      const info = this.battleInfo(), real = this.stats.time / (this.R.pace ?? 1), c = withBattle(S.career, this.stats, info, null, real), ids = earnedNow(S.career, { st: this.stats, info, c, end: null, real });
+      if (ids.length) { award(S.career, ids); S.during.push(...ids); for (const id of ids) S.toasts.push({ id, t: this.time }); audio.medal(); }
+      const os = ordersNow(S.career, this.stats, info, null, real); // this week's orders, the moment they're done
+      if (os.length) { orderDone(S.career, os); S.orders.push(...os); for (const id of os) S.toasts.push({ id, t: this.time, order: true }); audio.medal(); }
+    }
+    if (S.toasts.length) S.toasts = S.toasts.filter((q) => this.time - q.t < 6);
+    if ((this.state === 'won' || this.state === 'lost') && !S.report) {
+      const r = recordBattle(S.career, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1), S.during);
+      S.career = r.c; S.report = { battle: r.battle, rankWas: r.rankWas, at: this.time };
+      const os = ordersNow(r.c, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1)); if (os.length) orderDone(r.c, os); // (orders a win completes)
+      S.report.rankWas = rankOf(r.c.xp - r.battle.xp); // (from before everything this battle earned, orders included)
+      const done = [...S.orders, ...os]; if (done.length) { r.battle.orders = done; r.battle.xp += os.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0) + S.orders.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0); saveCareer(r.c); }
+      if (r.battle.medals.length > S.during.length) setTimeout(() => audio.medal(), 900);
+    }
+  }
+  serviceMenu(id: string) {
+    const S = this.service, c = S.career;
+    if (id === 'records') { S.view = { tab: 'overview', sel: 0 }; this.menuHot = 0; return; }
+    if (!S.view) return;
+    if (id === 'rec:back') { S.view = null; this.menuHot = 0; return; }
+    if (id.startsWith('rec:tab:')) { S.view.tab = id.slice(8) as View['tab']; if (S.view.tab === 'medals') { c.seen = Object.keys(c.medals).length; saveCareer(c); } return; }
+    if (id.startsWith('rec:battle:')) { S.view.sel = Number(id.slice(11)) || 0; return; }
+    if (id.startsWith('rec:form:')) { S.view = { tab: 'battles', sel: Number(id.slice(9)) || 0 }; return; }
+    if (id.startsWith('rec:trim:')) { const t = TRIMS.find((q) => q.id === id.slice(9)); if (t && unlocked(t, c)) { c.trim = t.id; saveCareer(c); this.wear(); } return; }
+    if (id.startsWith('rec:paint:')) { // the army's pictures are baked in their paint as the page loads: a new paint loads it again, back here
+      const p = PAINTS.find((q) => q.id === id.slice(10));
+      if (p && unlocked(p, c) && c.paint !== p.id) { c.paint = p.id; saveCareer(c); try { sessionStorage.setItem('conquer-records', 'armoury'); } catch {} location.reload(); }
+    }
+  }
+  // On the title: your rank and medals, top left; a click opens the service record
+  serviceChip() {
+    const ctx = this.ctx, c = this.service.career, r = rankOf(c.xp), n = Object.keys(c.medals).length, fresh = n - c.seen, M = this.mouse;
+    const od = c.orders.week === weekNo() ? c.orders.done.length : 0, sub = `${n}/${MEDALS.length} MEDALS${fresh > 0 ? `  ${fresh} NEW` : ''}  ORDERS ${od}/3`, x = 6, y = 6, h = 30, w = 42 + Math.max(textWidth(RANKS[r]), textWidth(sub)), hot = M.hx >= x && M.hx < x + w && M.hy >= y && M.hy < y + h;
+    this.menuRects.push({ id: 'records', x, y, w, h });
+    panel(ctx, x, y, w, h); inset(ctx, x + 3, y + 3, 28, 24, '#1a1c22'); insignia(ctx, r, x + 6, y + 6);
+    text(ctx, RANKS[r], x + 36, y + 6, hot ? C.gold : C.cream, 1, C.ink);
+    text(ctx, sub, x + 36, y + 17, fresh > 0 && Math.floor(this.time * 2) % 2 ? C.gold : C.muted, 1, C.ink);
+    if (hot) { ctx.fillStyle = C.gold; ctx.fillRect(x + 3, y + h - 2, w - 6, 1); }
   }
 
   // ------------------------------------------------------------------ the side panel
@@ -5365,7 +5538,10 @@ export class Game {
     this.buttons = []; this.hudTips = []; this.arrows = [];
     // header: name and a pause button
     ctx.fillStyle = C.red; ctx.fillRect(x0 + 7, 4, 6, 6); ctx.fillStyle = C.gold; ctx.fillRect(x0 + 9, 6, 2, 2);
-    if (this.rules === 'standard') text(ctx, 'GROUND RULES', x0 + 16, 4, C.gold, 1, C.ink);
+    if (CHALLENGE[this.challenge]) { // a challenge: its name, or how it's going against its goal
+      const ch = CHALLENGE[this.challenge], st = this.stats;
+      text(ctx, ch.goal === 'hold' ? `UPLINK HELD ${clockOf(st.uplinkT)} OF ${clockOf(ch.need!)}` : ch.goal === 'survive' ? `LASTED ${clockOf(st.time)} OF ${clockOf(ch.need!)}` : ch.limit ? `${ch.name} ${clockOf(Math.max(0, ch.limit - st.time))}` : ch.name, x0 + 16, 4, C.gold, 1, C.ink);
+    } else if (this.rules === 'standard') text(ctx, 'GROUND RULES', x0 + 16, 4, C.gold, 1, C.ink);
     else { // a mode game says so all game; BLITZ shows its clock and NIGHTMARE how long you've lasted
       const clk = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`, left = this.clockLeft(), [mine, theirs] = this.groundShares();
       const head = left !== null ? `${this.R.name}  ${clk(Math.max(0, left))}` : this.R.survive ? `${this.R.name}  ${clk(this.stats.time)}` : `${this.R.name} MODE`;
@@ -5554,7 +5730,7 @@ export class Game {
       const on = tab === tb.id;
       ctx.fillStyle = C.metalD; ctx.fillRect(tb.x, tb.y, tb.w, tb.h);
       ctx.fillStyle = on ? C.red : C.metal; ctx.fillRect(tb.x + 1, tb.y + 1, tb.w - 2, tb.h - 2);
-      if (on) { ctx.fillStyle = '#e04a34'; ctx.fillRect(tb.x + 1, tb.y + 1, tb.w - 2, 1); }
+      if (on) { ctx.fillStyle = C.redL; ctx.fillRect(tb.x + 1, tb.y + 1, tb.w - 2, 1); }
       const label = tb.id === 'structure' ? 'BASE' : factory ? (this.short(factory) ? (textWidth(this.short(factory)[0]) <= tb.w - 4 ? this.short(factory)[0] : this.short(factory)[1]) : 'ARMY') : 'ARMY'; // a selected factory's own name
       const idle = tb.id === 'unit' && Object.keys(this.prod.queues).some((k) => k !== 'fieldCommand' && k !== 'scrapyard' && !this.prod.queues[k].length && this.owns(k)); // (builders and salvagers are bought now and then, not kept coming) // a factory standing idle
       const fresh = !on && (idle || BUILDS.some((d) => d.kind === tb.id && this.fresh(d))) && Math.floor(this.time * 3) % 2;
@@ -5712,8 +5888,8 @@ export class Game {
       for (const b of this.blds) if (b.team === 2 && CAPTURE[b.type] && b.dying < 0 && b.type !== 'uplink') { const d = dm.hypot(b.cx - hx, b.cy - hy); if (d < bd) { bd = d; best = b; } }
       return best ? [(best.cx + best.w / 2) * CELL, (best.cy + best.h / 2) * CELL] : null;
     }], // (first: the squad at the door can do it in the first minute, while the Barracks waits on money)
-    ['BUILD A BARRACKS, TRAIN SOLDIERS', () => this.owns('barracks') && this.units.some((u) => u.team === 0 && !u.def.vehicle)],
-    ['BUILD A VEHICLE DEPOT', () => this.owns('depot')],
+    ['BUILD A BARRACKS, TRAIN SOLDIERS', () => this.barred('barracks', 0) || this.owns('barracks') && this.units.some((u) => u.team === 0 && !u.def.vehicle)],
+    ['BUILD A VEHICLE DEPOT', () => this.barred('depot', 0) || this.owns('depot')], // (a challenge may bar it)
     ['TAKE THE ORBITAL UPLINK', () => this.blds.some((b) => b.team === 0 && b.type === 'uplink' && Math.abs(b.cx - N / 2) < 3 && Math.abs(b.cy - N / 2) < 3), () => [(N / 2) * CELL, (N / 2) * CELL]],
   ];
   goalDone: boolean[] = [];
@@ -5787,7 +5963,7 @@ export class Game {
     const l = this.lesson!, step = this.lessonSteps[l.step];
     if (!step.done()) return;
     audio.click();
-    if (l.step + 1 >= this.lessonSteps.length) { this.lesson = null; try { localStorage.setItem('conquer-learned', '1'); } catch {} return; } // (the front door stops suggesting it)
+    if (l.step + 1 >= this.lessonSteps.length) { this.lesson = null; this.store('learned', '1'); return; } // (the front door stops suggesting it)
     l.step++; l.t = this.time;
     this.lessonSteps[l.step].start?.();
   }
@@ -6019,6 +6195,7 @@ export class Game {
     for (const b of this.blds) if (b.type === 'fuelDepot' && b.team !== 2 && this.blds.some((o) => o.team === b.team && o.max > 0 && o.dying < 0 && o.type !== 'wall')) this.prods[b.team].credits += dt * 8 * (this.territory.linked.has(b) ? 2 : 1); // captured fuel sells: double once linked
     for (const b of this.blds) if (b.type === 'derrick' && b.rise >= 1 && b.dying < 0 && b.team !== 2) this.prods[b.team].credits += dt * (b.pw === 200 ? 10 : 5) * this.link(b); // oil sells: $5 a second, $10 on a big strike (half if cut off)
     if (this.R.earn) for (const team of this.sides) if (this.hostile(0, team)) this.prods[team].credits += (this.prods[team].credits - was[team]) * (this.R.earn - 1);
+    if (!this.R.endless) this.stats.earned += this.prods[0].credits - was[0]; // (what your land, towns and oil paid)
     if (this.R.endless) this.prods[0].credits = Math.max(this.prods[0].credits, 1e6);
     this.updateConstruction(dt);
     if ((this.helpT -= dt) <= 0) { this.helpT = 0.5; this.builderHelp(); }
@@ -6325,6 +6502,7 @@ export class Game {
       const w: Weapon = { ...WEAPONS.howitzer, dmg: { inf: 80, veh: 90, bld: 30 }, splash: 30 };
       for (let k = 0; k < 18; k++) { const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * 3.5 * CELL, gx = x + dm.cos(a) * r, gy = y + dm.sin(a) * r, [es, esy] = this.scr({ x: gx, y: gy }); this.shells.push({ x: 0, y: 0, sx: es + 60, sy: esy - 420, tx: es, ty: esy - 2, t: -k * 0.18, life: 0.9, w, team, arc: 0, gx, gy, src: home }); }
     }
+    if (kind === 'orbital' && team === 0) this.stats.strikes++;
     if (kind === 'orbital') { const sx = (home.cx + 1) * CELL, sy = (home.cy + 1) * CELL; this.strikes.push({ team, sx, sy, tx: x, ty: y, t: 0, dur: Math.max(6, dm.hypot(x - sx, y - sy) / 320) }); audio.explosion(sx, sy, 1.6); }
     if (team === 0 && kind === 'reinforce') audio.fx('reinforce');
     if (team === 0) this.bark = { who: 'Command', line: kind === 'reinforce' ? 'Reinforcements on the way.' : kind === 'barrage' ? 'Barrage incoming.' : 'Strike called down from orbit.', t: 3 };
@@ -6336,7 +6514,7 @@ export class Game {
     const [ex, ey, ox, oy] = this.door(f, DEFS[d.key].crush), u = this.addUnit(d.key, team, ex + twin * 0.8 * CELL, ey);
     u.heading = u.tHead = dm.atan2(oy, ox);
     if (d.key === 'builder') u.base = f; // it works for the Field Command that trained it
-    this.stats.built[team]++;
+    this.stats.built[team]++; if (team === 0) this.stats.made[d.key] = (this.stats.made[d.key] ?? 0) + 1;
     const r = f.rally ?? [ex + ox * 2 * CELL + (Math.random() - 0.5) * 30, ey + oy * 2 * CELL]; // a couple of squares out from the door
     u.goal = [r[0], r[1]]; u.path = this.route(u, r[0], r[1]);
     if (team === 0 && u.type === 'scout' && !this.computerLeads) u.scouting = true; // a new scout goes exploring on its own, outside any division (a computer playing your side runs its own)

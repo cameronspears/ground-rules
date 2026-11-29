@@ -5,7 +5,7 @@
 //   node tools/check-maths.mjs        prints "0 strays" when clean
 import { readFileSync, readdirSync } from 'node:fs';
 
-const LOOKS = ['art', 'audio', 'bake', 'voxel', 'hills', 'hills.worker', 'look', 'surface', 'sprites', 'shade', 'font', 'models', 'paint.worker', 'dmath', 'west/'];
+const LOOKS = ['art', 'audio', 'bake', 'voxel', 'hills', 'hills.worker', 'look', 'surface', 'sprites', 'shade', 'font', 'models', 'paint.worker', 'dmath', 'west/', 'records', 'career']; // (records, career: the service record, on the page only)
 const BAD = [/\bMath\.(sin|cos|tan|asin|acos|atan2?|sinh|cosh|tanh|asinh|acosh|atanh|hypot|exp|expm1|log|log1p|log2|log10|pow|cbrt)\b/, /[\w)\]]\s*\*\*\s*[\w(.]/];
 const root = new URL('../src/', import.meta.url);
 const strays = [];
