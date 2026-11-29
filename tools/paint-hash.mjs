@@ -10,8 +10,8 @@ const { mods: [TER], close } = await load('/src/terrain.ts');
 const { Terrain, toScreen, CELL, CH } = TER;
 const out = {}, times = [];
 const paint = (t, key, i) => {
-  const s = performance.now(), { d, glints } = t.chunkPixels(i); times.push(performance.now() - s);
-  out[key] = createHash('sha1').update(d).update(String(glints)).digest('hex').slice(0, 16);
+  const s = performance.now(), { d } = t.chunkPixels(i); times.push(performance.now() - s);
+  out[key] = createHash('sha1').update(d).digest('hex').slice(0, 16);
 };
 const chunkAt = (t, gx, gy) => { const [sx, sy] = toScreen(gx, gy); return Math.floor((sy + 24) / CH) * t.cw + Math.floor(sx / CH); };
 for (const seed of [7919, 31676]) for (const players of [2, 4]) {

@@ -36,10 +36,34 @@ precision highp float; uniform vec4 col; out vec4 o; void main() { o = col; }`;
 const VP = `#version 300 es
 layout(location=0) in vec2 corner; void main() { gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0); }`;
 const FP = `#version 300 es
-precision highp float; uniform sampler2D scene; uniform int k; uniform vec4 col; uniform vec4 v; uniform vec2 size; out vec4 o;
+precision highp float; uniform sampler2D scene; uniform sampler2D lights; uniform int k; uniform vec4 col; uniform vec4 v; uniform vec4 w; uniform vec2 size; out vec4 o;
 float soft(float b, float s) { if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b); float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b); return b + (2.0 * s - 1.0) * (d - b); }
+uint mixu(uint h) { h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16; return h; }
+float hash(vec2 p) { ivec2 i = ivec2(floor(p)); return float(mixu(uint(i.x) * 1597334677u ^ mixu(uint(i.y) + 0x9e3779b9u))) / 4294967295.0; }
+float noise(vec2 p) { vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+vec3 shoulder(vec3 x) { return mix(x, 0.8 + 0.2 * (1.0 - exp(-(x - 0.8) * 5.0)), step(0.8, x)); } // (over-bright eases into white instead of clipping flat)
 void main() {
-  if (k == 0) { // soft light: the scene under a colour (col.rgb, straight; col.a its strength)
+  if (k == 3) { // the time of day: the world lit by the sky (col.rgb in the darks, v.rgb in the lights) plus the lamps' light map, then its saturation (col.a) and contrast (v.a)
+    vec3 c = texelFetch(scene, ivec2(gl_FragCoord.xy), 0).rgb, L = texelFetch(lights, ivec2(gl_FragCoord.xy), 0).rgb;
+    float y = dot(c, vec3(0.299, 0.587, 0.114));
+    vec3 r = c * (mix(col.rgb, v.rgb, smoothstep(0.08, 0.7, y)) + L * w.x) + L * L * w.y; // (w.x: how strongly lamps light what's under them; w.y: how much they glow themselves)
+    r = mix(vec3(dot(r, vec3(0.299, 0.587, 0.114))), r, col.a);
+    o = vec4(shoulder(max((r - 0.42) * v.a + 0.42, 0.0)), 1.0);
+  } else if (k == 4) { // open water: where the ground's water tag (alpha w.a) still shows, slow ripples that carry the sky's colour (col.rgb) and glints of sun or moon (w.rgb); v: the view's corner in map pixels and the time
+    vec4 b = texelFetch(scene, ivec2(gl_FragCoord.xy), 0);
+    float m = clamp(1.0 - abs(b.a - w.a) / 0.02, 0.0, 1.0); // (anything drawn over the water since, a unit or a shadow, has raised the alpha and wiped the tag out)
+    if (m <= 0.0) { o = b; return; }
+    vec2 p = floor(vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) + v.xy); float t = v.z; // (whole map pixels, so the ripples are pixel art and stay put on the map as the view moves)
+    vec2 q = p * vec2(1.0, 2.0); // (the ground is drawn squashed: ripples run wide)
+    float n = noise(q * vec2(0.05, 0.035) + vec2(t * 0.3, t * 0.11)) * 0.6 + noise(q * vec2(0.11, 0.07) - vec2(t * 0.21, -t * 0.27)) * 0.4;
+    float band = floor(n * 6.0) / 6.0; // (in steps, as the rest of the art is shaded)
+    vec3 c = b.rgb / b.a; // (the tag dimmed it a hair)
+    vec3 r = mix(c, col.rgb * 0.46, 0.12 + 0.4 * band * band); // the sky in the water, more on the swells
+    r += col.rgb * step(0.74, n) * 0.07; // swells catching the light
+    float h = hash(p * 1.0 + 7.0), s = sin(t * 2.3 + h * 600.0);
+    r = mix(r, w.rgb, step(0.985, hash(p)) * step(0.975, s) * step(0.5, n)); // now and then a pixel flashes with the sun
+    o = vec4(mix(b.rgb, r, m), b.a);
+  } else if (k == 0) { // soft light: the scene under a colour (col.rgb, straight; col.a its strength)
     vec4 b = texelFetch(scene, ivec2(gl_FragCoord.xy), 0);
     vec3 r = vec3(soft(b.r, col.r), soft(b.g, col.g), soft(b.b, col.b));
     o = vec4(mix(b.rgb, r, col.a), b.a);
@@ -77,20 +101,20 @@ export class Surface extends SpriteBatch {
     this.qProg = this.compile(VQ, FQ); this.tProg = this.compile(VT, FT); this.pProg = this.compile(VP, FP);
     this.tBuf = gl.createBuffer()!; this.tVao = gl.createVertexArray()!; gl.bindVertexArray(this.tVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.tBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
-    this.scene = []; this.sw = this.sh = 0; this.small = null; this.bigs.clear(); this.loc.clear();
+    this.scene = []; this.sw = this.sh = 0; this.small = null; this.lightMap = null; this.into = null; this.bigs.clear(); this.loc.clear();
   }
   private u(p: WebGLProgram, name: string) { const k = name + (p === this.qProg ? 'q' : p === this.tProg ? 't' : p === this.pProg ? 'p' : 's'); if (!this.loc.has(k)) this.loc.set(k, this.gl.getUniformLocation(p, name)); return this.loc.get(k)!; }
 
   // ---- the frame ----
-  begin(w: number, h: number) {
+  begin(w: number, h: number, bg = '#000') {
     super.begin(w, h);
     const gl = this.gl;
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     if (this.sw !== w || this.sh !== h) this.makeScene(w, h);
-    this.frameNo++; this.cur = 0; this.stack = []; this.tf = [1, 0, 0, 1, 0, 0]; this.paths = [];
+    this.frameNo++; this.cur = 0; this.rimNow = [0, 0, 0]; this.stack = []; this.tf = [1, 0, 0, 1, 0, 0]; this.paths = [];
     this.globalCompositeOperation = this.applied = 'source-over'; this.imageSmoothingEnabled = false; this.clipped = false;
     gl.viewport(0, 0, w, h); gl.disable(gl.STENCIL_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene[0].fbo); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene[0].fbo); const c = this.rgba(bg); gl.clearColor(c[0], c[1], c[2], 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT); gl.clearColor(0, 0, 0, 1); // (alpha 0: what's drawn raises it, which is how water() knows where open water still shows)
   }
   private makeScene(w: number, h: number) {
     const gl = this.gl;
@@ -108,7 +132,63 @@ export class Surface extends SpriteBatch {
     });
     this.sw = w; this.sh = h;
   }
-  private target() { this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.scene[this.cur].fbo); }
+  private target() { this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.into?.fbo ?? this.scene[this.cur].fbo); }
+  // ---- the light map ----
+  // Between lightsOn and lightsOff, everything drawn goes on a layer of its own, cleared black: the lamps, fires, blasts and
+  // headlights of the night as light, not paint. daylight() then lights the world by the sky plus that layer, so a lamp shows
+  // the true colours of the ground under it instead of washing it orange.
+  private lightMap: { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number } | null = null; private into: { fbo: WebGLFramebuffer } | null = null; private wasStencil = false;
+  private sizeLights() {
+    const gl = this.gl, w = this.w, h = this.h;
+    if (this.lightMap && this.lightMap.w === w && this.lightMap.h === h) return this.lightMap;
+    if (this.lightMap) { gl.deleteTexture(this.lightMap.tex); gl.deleteFramebuffer(this.lightMap.fbo); }
+    const tex = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const fbo = gl.createFramebuffer()!; gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 1);
+    return (this.lightMap = { tex, fbo, w, h });
+  }
+  lightsOn() {
+    this.flush();
+    const gl = this.gl, m = this.sizeLights();
+    this.wasStencil = gl.isEnabled(gl.STENCIL_TEST); gl.disable(gl.STENCIL_TEST); // (the light map has no clip: daylight() is clipped instead)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, m.fbo); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 1);
+    this.into = m;
+  }
+  lightsOff() { this.flush(); this.into = null; if (this.wasStencil) this.gl.enable(this.gl.STENCIL_TEST); }
+  // Open water ripples and shows the sky: sky, the colour it reflects; glint, the sun's or moon's; tag, the alpha the ground's
+  // water is painted with (terrain.ts WATER_A); vx, vy the view's corner in map pixels; t the time in seconds
+  water(sky: number[], glint: number[], tag: number, vx: number, vy: number, t: number) {
+    this.flush();
+    const gl = this.gl, from = this.scene[this.cur], to = this.scene[1 - this.cur];
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.fbo);
+    gl.blitFramebuffer(0, 0, this.w, this.h, 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo); gl.disable(gl.BLEND);
+    const stencil = gl.isEnabled(gl.STENCIL_TEST); gl.disable(gl.STENCIL_TEST);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, from.tex);
+    this.pass(4, (p) => {
+      gl.uniform4f(this.u(p, 'col'), sky[0], sky[1], sky[2], 1); gl.uniform4f(this.u(p, 'w'), glint[0], glint[1], glint[2], tag / 255);
+      gl.uniform4f(this.u(p, 'v'), vx, vy, t % 3600, 0); gl.uniform2f(this.u(p, 'size'), this.w, this.h); // (the time wrapped, so the ripples never lose precision in a long game)
+    });
+    gl.activeTexture(gl.TEXTURE0); gl.enable(gl.BLEND); if (stencil) gl.enable(gl.STENCIL_TEST); this.cur = 1 - this.cur;
+  }
+  // The world lit by the time of day (inside the clip, if there is one): dark parts by `low`, light parts by `high` (so shadows
+  // can go cool while the sun stays warm), plus the light map at strength `lamp` (glowing a little itself at `glow`); then
+  // saturation and contrast. (Call it after lightsOn/lightsOff have drawn this frame's light map.)
+  daylight(low: number[], high: number[], sat: number, con: number, lamp: number, glow: number) {
+    this.flush();
+    const gl = this.gl, m = this.sizeLights(), from = this.scene[this.cur], to = this.scene[1 - this.cur];
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.fbo); // (what the clip leaves out stays as it was)
+    gl.blitFramebuffer(0, 0, this.w, this.h, 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo); gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, from.tex);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, m.tex);
+    this.pass(3, (p) => {
+      gl.uniform1i(this.u(p, 'lights'), 3);
+      gl.uniform4f(this.u(p, 'col'), low[0], low[1], low[2], sat); gl.uniform4f(this.u(p, 'v'), high[0], high[1], high[2], con); gl.uniform4f(this.u(p, 'w'), lamp, glow, 0, 0);
+    });
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.enable(gl.BLEND); this.cur = 1 - this.cur;
+  }
   // puts the finished frame on screen
   end(): HTMLCanvasElement {
     this.flush();
@@ -150,11 +230,16 @@ export class Surface extends SpriteBatch {
   flush() {
     if (!this.ni) return;
     const gl = this.gl;
-    this.target(); gl.useProgram(this.prog); gl.uniform2f(this.u(this.prog, 'view'), this.w, this.h);
+    this.target(); gl.useProgram(this.prog); gl.uniform2f(this.u(this.prog, 'view'), this.w, this.h); gl.uniform3f(this.u(this.prog, 'rim'), this.rimNow[0], this.rimNow[1], this.rimNow[2]);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex); gl.uniform1i(this.u(this.prog, 'sheets'), 0);
     gl.bindVertexArray(this.vao); this.drawList(this.items, this.ni); gl.bindVertexArray(null);
     this.ni = 0;
   }
+
+  // Rim light on what's drawn from here until rim(0): each picture's edge facing (dx, dy) brightens by a (0.3: a third), as a
+  // low sun catches the edges of things. The time of day's grade then warms it at sunset and silvers it by the moon.
+  private rimNow = [0, 0, 0];
+  rim(a: number, dx = 0, dy = -1) { if (a === this.rimNow[2] && dx === this.rimNow[0] && dy === this.rimNow[1]) return; this.flush(); this.rimNow = [dx, dy, a]; }
 
   // ---- drawing ----
   fillRect(x: number, y: number, w: number, h: number) {
@@ -323,7 +408,7 @@ export class Surface extends SpriteBatch {
       const stencil = gl.isEnabled(gl.STENCIL_TEST); gl.disable(gl.STENCIL_TEST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 1);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(this.prog); gl.uniform2f(this.u(this.prog, 'view'), w, h);
+      gl.useProgram(this.prog); gl.uniform2f(this.u(this.prog, 'view'), w, h); gl.uniform3f(this.u(this.prog, 'rim'), 0, 0, 0); // (shadows have no rim)
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex); gl.uniform1i(this.u(this.prog, 'sheets'), 0);
       gl.bindVertexArray(this.vao); this.drawList(this.shadows, this.ns);
       this.target(); gl.useProgram(this.prog2); gl.bindVertexArray(this.quad);

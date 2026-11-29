@@ -13,3 +13,6 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// Installed on a phone's home screen it plays full screen, and offline once it has loaded (see public/sw.js). Not on the dev server: its files change as you work.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
