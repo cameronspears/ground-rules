@@ -1937,7 +1937,6 @@ export class Game {
   army() { return this.units.filter((u) => u.team === 0 && u.def.weapon && !u.enter && !u.mother && u.type !== 'builder'); } // your fighting units
   idle(u: Unit) { return !u.goal && !u.path.length && !u.target; }
   order(id: string) {
-    if (id === 'placeOk' && this.placing) { this.orderBlock([this.placeAt(this.placing)]); return; } // (a phone's BUILD: the ghost where it was left)
     if (id === 'placeNo') { this.placing = null; this.aimAt = null; return; }
     if (id === 'deselect') { this.select([], false); this.selBld = null; return; }
     if (id.startsWith('pick:')) { const b = this.blds[+id.slice(5)]; if (b && b.team === 0) { this.select([], false); this.selBld = b; this.bark = { who: b.name, line: (b.timer ?? 0) >= CHARGE[b.type] ? 'Ready. Right-click where it should land.' : 'Still charging.', t: 3, pri: 1 }; } return; }
@@ -7637,7 +7636,7 @@ export class Game {
     if (btn === 0 && this.minimapHit(hx, hy)) { this.minimapJump(); M.down = true; M.sx = M.x; M.sy = M.y; M.onMap = true; return true; }
     if (btn === 2 && this.minimapHit(hx, hy)) { const [x, y] = this.minimapPoint(); this.command(x, y); return true; }
     const hit = (r: { x: number; y: number; w: number; h: number }) => { const on = hx > r.x && hx < r.x + r.w && hy > r.y && hy < r.y + r.h; if (on && TOUCH) { this.flash = { x: r.x, y: r.y, w: r.w, h: r.h, t: performance.now() }; this.buzz(8); } return on; };
-    for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else if (b.id === 'trayMore') this.trayMore = !this.trayMore; else this.order(b.id); audio.click(); return true; } // (the sheet's locked tile is the page's own)
+    for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else if (b.id === 'trayMore') this.trayMore = !this.trayMore; else if (b.id === 'placeOk') { if (this.placing) this.orderBlock([this.placeAt(this.placing)]); } else this.order(b.id); audio.click(); return true; } // (the sheet's locked tile is the page's own; and a phone's BUILD HERE sends the spot its ghost was left, which only the page knows: the rules only see the finger, on the button)
     for (const c of this.chips) if (hit(c) && c.all) { this.select(this.army().filter((u) => u.type === c.type), false); return true; } // nothing selected: pick every one of this kind
     for (const c of this.chips) if (hit(c)) { const keep = this.selected().filter((u) => u.type === c.type); this.select(keep, false); if (keep.length) this.centre(keep.reduce((a, u) => a + u.x, 0) / keep.length, keep.reduce((a, u) => a + u.y, 0) / keep.length); return true; } // keep only this type, and go to them
     for (const tb of this.tabs) if (hit(tb) && this.phone) { // (a phone's BUILD opens and closes the tray; its pages switch inside it)
