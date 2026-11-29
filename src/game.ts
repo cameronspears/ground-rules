@@ -14,7 +14,7 @@ import { BUILDS, DEF, POWER, Production, BuildDef, Job, UPLINK_TIME, EMP_R, EMP_
 import { AI, Level, Plan, LEVELS } from './ai';
 import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta, makeBackup, readBackup, restoreBackup } from './save';
 import { teamColors, TEAMS, ModelDef, VB } from './models';
-import { findPath, sharedPath, roadRoute, pathStats, reachable, clear as clearLine } from './path';
+import { findPath, sharedPath, roadRoute, pathStats, reachable, smooth, clear as clearLine } from './path';
 import { Territory } from './territory';
 import { audio, pick, useSide, type Pri } from './audio';
 import { text, textWidth, TOUCH } from './font';
@@ -174,7 +174,7 @@ const ROOMY = 80; // squares a unit must be able to reach for its spot to count 
 // the squares a sight of r squares covers, as offsets (dx, dy, dx, dy ...), made once for each r
 const DISCS: number[][] = [];
 function discOf(r: number) { const d: number[] = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + r) d.push(dx, dy); return d; }
-const PATH_WORK = 60000, REPLAN = 12000, SHARED_FAR = 12; // REPLAN: a quick re-plan on the move searches less than a fresh order; SHARED_FAR: squares off, past which a re-plan reads the shared map
+const PATH_WORK = 60000, REPLAN = 12000, SHARED_FAR = 12; // REPLAN: a quick search close by (a chase, a builder's spot) searches less; SHARED_FAR: squares off, past which a re-plan reads the shared map
 const hash1 = (n: number) => { const x = dm.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); }; // a steady random number for a seed
 // One full day every ten minutes, starting mid-morning: the first dusk comes about four minutes in,
 // and a 35-minute match sees three or four nights. Phase 0 is midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset.
@@ -429,7 +429,7 @@ class Unit {
   revT = -99; // when its engine was last heard (builders and salvagers rumble now and then as they drive)
   home: [number, number] | null = null; // marauders: the spot they guard and drift back to
   hitAt = -99; // when it last took damage (home ground repairs only out of the fight)
-  queue: [number, number][] = []; pace = 0; avoid = 0; progT = 0; px0 = 0; py0 = 0; // progT: watching for a unit that has a route but isn't getting anywhere // avoid: times it gave up on a goal
+  queue: [number, number][] = []; pace = 0; avoid = 0; progT = 0; px0 = 0; py0 = 0; pw: [number, number] | null = null; pd = 0; // progT: watching for a unit that has a route but isn't getting anywhere (from where it stood, px0 py0, and how far it was then, pd, from its next point, pw) // avoid: times it gave up on a goal
   strike: Unit | Bld | null = null; // marching on this target, to hit it once there
   spot: [number, number] | null = null; // riding: its own place at the end of the march (once off, it walks there, into the soldiers' row)
   ride: Unit | null = null; seat = 0; riders: Unit[] = []; wave: { members: Unit[]; first: number } | null = null; mopUp: [number, number] | null = null; gather: { members: Unit[]; first: number; go: [number, number]; released: boolean } | null = null; // infantry riding on a vehicle for a long march (and the vehicle's passengers)
@@ -1776,7 +1776,7 @@ export class Game {
     for (let k = 0; k < Math.min(p.length, 3); k++) {
       if (dm.hypot(p[k][0] - u.x, p[k][1] - u.y) > 12 * CELL) break;
       const way = findPath(t, u.x, u.y, p[k][0], p[k][1], u.def.crush, 400);
-      if (pathStats.reached && !pathStats.instead && way.length) return way.concat(p.slice(k + 1));
+      if (pathStats.reached && !pathStats.instead && way.length) return smooth(t, u.x, u.y, way.concat(p.slice(k + 1)), u.def.crush); // (straightened: the way back and the rest of the route can double back on each other)
     }
     return null;
   }
@@ -1789,39 +1789,40 @@ export class Game {
     const cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length, spread = Math.max(...us.map((u) => dm.hypot(u.x - cx, u.y - cy)));
     const bunches = new Map<number, Unit[]>();
     for (const u of us) { if (u.def.air) continue; const k = spread < 10 * CELL ? 0 : Math.floor(u.y / (10 * CELL)) * 1000 + Math.floor(u.x / (10 * CELL)); const b = bunches.get(k); if (b) b.push(u); else bunches.set(k, [u]); }
-    for (const b of bunches.values()) if (b.length >= 3) { const bx = b.reduce((s, u) => s + u.x, 0) / b.length, by = b.reduce((s, u) => s + u.y, 0) / b.length, r = this.sharedRoutes(bx, by, x, y); for (const u of b) lead.set(u, { r, cx: bx, cy: by }); }
+    for (const b of bunches.values()) if (b.length >= 3) { const bx = b.reduce((s, u) => s + u.x, 0) / b.length, by = b.reduce((s, u) => s + u.y, 0) / b.length, r = this.sharedRoutes(bx, by, x, y, b); for (const u of b) lead.set(u, { r, cx: bx, cy: by }); }
     return lead;
   }
-  // One route for the whole group (one for vehicles that can crush trees, one for those that can't).
-  sharedRoutes(cx: number, cy: number, tx: number, ty: number): [[number, number][], [number, number][]] {
-    return [this.groupRoute(cx, cy, tx, ty, false), this.groupRoute(cx, cy, tx, ty, true)];
+  // One route for the whole group: one for vehicles that can crush trees and one for those that can't, each only if the
+  // group has any (both, every time, was half the planning when a computer sent a wave of soldiers)
+  sharedRoutes(cx: number, cy: number, tx: number, ty: number, us: Unit[]): [[number, number][], [number, number][]] {
+    return [us.some((u) => !u.def.crush) ? this.groupRoute(cx, cy, tx, ty, false) : [], us.some((u) => u.def.crush) ? this.groupRoute(cx, cy, tx, ty, true) : []];
   }
-  // a group's route: read off the shared map toward the target's area from far off (a computer's army of thousands orders
-  // bunch after bunch), searched as before close by or where the map can't reach
-  groupRoute(cx: number, cy: number, tx: number, ty: number, crush: boolean) {
-    const t = this.terrain;
-    if (Math.max(Math.abs(t.cellOf(tx) - t.cellOf(cx)), Math.abs(t.cellOf(ty) - t.cellOf(cy))) > SHARED_FAR) { const p = sharedPath(t, cx, cy, tx, ty, crush, Infinity); if (p && p !== 'wait') return p; }
-    return findPath(t, cx, cy, tx, ty, crush);
-  }
+  // a group's route, searched (the shared distance maps flood most of the map for one route: a fifth of a second for a
+  // computer's wave of a few groups)
+  groupRoute(cx: number, cy: number, tx: number, ty: number, crush: boolean) { return findPath(this.terrain, cx, cy, tx, ty, crush); }
   // Each unit follows the group's route shifted by its place in the group, ending at its own spot; if it bumps into
   // something it plans its own way round. A point is shifted only where it can drive from the point before to the
   // shifted one and across from the route to it (shifting onto any open square used to put a unit on the cliff top beside a
-  // ramp, with no way down to the next point). Where it can't drive to the group's first point at all (it stands across a
-  // cliff or a river from the group's middle), it plans its own route.
+  // ramp, with no way down to the next point). Where it can't drive straight to the group's first point, a short search takes
+  // it there; only if none does (it stands across a cliff or a river from the group's middle) does it plan its own route.
   followRoute(u: Unit, route: [number, number][], cx: number, cy: number, g: [number, number]): [number, number][] {
+    if (dm.hypot(u.x - cx, u.y - cy) > 6 * CELL) return this.route(u, g[0], g[1]); // (far from the group's middle the group's way can be a poor one for it: a Colossus at the edge of a wide group went half as far again)
     const t = this.terrain, cr = u.def.crush, ox = (u.x - cx) * 0.5, oy = (u.y - cy) * 0.5, out: [number, number][] = [];
     let ax = u.x, ay = u.y, last: [number, number] | null = null; // (where it drives from; the route's own point before, if the one before was shifted)
-    let i0 = Math.min(3, route.length - 2); // it joins the route as far along its first few points as it can drive straight to (from the group's far side, its first point lay behind it: back to the middle, then on, through everyone else)
-    while (i0 > 0 && !clearLine(t, ax, ay, route[i0][0] + ox, route[i0][1] + oy, cr) && !clearLine(t, ax, ay, route[i0][0], route[i0][1], cr)) i0--;
+    // it joins the route at the point furthest along that it can drive straight to, close by (from the group's far side its
+    // first point lay behind it: back to the middle, then on, through everyone else; and a group astride a cliff, its middle
+    // on the cliff top, sent those on the road below the long way to where the route came down, and back)
+    let i0 = 0;
+    for (let k = route.length - 2; k > 0; k--) { const [x, y] = route[k]; if (dm.hypot(x - ax, y - ay) < 16 * CELL && (clearLine(t, ax, ay, x + ox, y + oy, cr) || clearLine(t, ax, ay, x, y, cr))) { i0 = k; break; } }
     for (let i = Math.max(0, i0); i < route.length - 1; i++) {
       const [x, y] = route[i], sx = x + ox, sy = y + oy;
       if (clearLine(t, ax, ay, sx, sy, cr) && clearLine(t, x, y, sx, sy, cr)) { out.push([sx, sy]); ax = sx; ay = sy; last = [x, y]; continue; }
       if (last && !clearLine(t, ax, ay, x, y, cr)) out.push(last); // back onto the route first
-      else if (!last && i === Math.max(0, i0) && !clearLine(t, ax, ay, x, y, cr)) return this.route(u, g[0], g[1]);
+      else if (!last && i === Math.max(0, i0) && !clearLine(t, ax, ay, x, y, cr)) { const way = findPath(t, ax, ay, x, y, cr, 400); if (!pathStats.reached || pathStats.instead) return this.route(u, g[0], g[1]); out.push(...way.slice(0, -1)); } // (a short way onto the route; its own whole route only if there's none)
       out.push([x, y]); ax = x; ay = y; last = null;
     }
     out.push(g);
-    return out;
+    return smooth(t, u.x, u.y, out, cr); // (straightened: the shifted points and the route's own can zigzag, and a Colossus turning on each lost a quarter of a minute)
   }
   army() { return this.units.filter((u) => u.team === 0 && u.def.weapon && !u.enter && !u.mother && u.type !== 'builder'); } // your fighting units
   idle(u: Unit) { return !u.goal && !u.path.length && !u.target; }
@@ -2294,7 +2295,7 @@ export class Game {
         if (u.target && d.weapon && this.reach(u.x, u.y, u.target) <= WEAPONS[d.weapon].range) return; // stopped to fight on the way: not stuck, it carries on once the fight's over (it used to count each pause as a failed try and give up)
         if (this.pathBudget <= 0 || pathStats.work > PATH_WORK) return; // enough route planning this frame: try again next frame
         if (u.stuck < 3) {
-          this.pathBudget--; const p = this.replan(u, u.goal, u.stuck ? undefined : REPLAN); if (!p) return; u.path = p; // (none yet: the shared map works on, next step)
+          this.pathBudget--; const p = this.replan(u, u.goal); if (!p) return; u.path = p; // (none yet: the shared map works on, next step. A full search, not a quick one: a quick one that fell short sent it to whatever square it got nearest, up dead ends onto plateaus)
           let reached = pathStats.reached;
           if (pathStats.instead) { u.goal = pathStats.instead; reached = true; } // its spot can't be reached at all (across water, up a cliff): the nearest spot that can is where it's going now
           const end = u.path[u.path.length - 1];
@@ -2307,10 +2308,12 @@ export class Game {
       return;
     }
     if ((u.progT += dt) > 3) { // three seconds with a route and no real progress: squeeze past, or plan again
-      if (dm.hypot(u.x - u.px0, u.y - u.py0) < d.speed * 3 * 0.35) u.squeeze = this.time + 3; // hemmed in for a while: politeness gives way, it squeezes past whoever is in the way
+      const nearer = u.path[0] !== u.pw || dm.hypot(u.path[0][0] - u.x, u.path[0][1] - u.y) < u.pd - d.speed * 3 * 0.35; // (got on: past its next point, or well on toward it)
+      if (!nearer) u.squeeze = this.time + 3; // hemmed in for a while: politeness gives way, it squeezes past whoever is in the way (judged by getting on, not by moving: shoved backwards down a canyon by a Colossus coming the other way, it moved plenty)
       if (dm.hypot(u.x - u.px0, u.y - u.py0) < 6 && !u.target) { const r = u.rejoined ? null : this.rejoin(u); u.path = r ?? []; u.rejoined = !!r; } // no headway at all: back onto its route from here, or (again no headway) plan afresh (it used to skip the waypoint and cut straight at whatever it was going round, then drop the order)
       u.progT = 0; u.px0 = u.x; u.py0 = u.y;
       if (!u.path.length) return;
+      u.pw = u.path[0]; u.pd = dm.hypot(u.pw[0] - u.x, u.pw[1] - u.y);
     }
     // Pushed aside on its way (by its neighbours, a swerve, a slide along an edge): from where it now stands the straight way to
     // its next point may clip a cliff or a corner it was going round. Checked on entering each new square, and if so, back
@@ -2367,6 +2370,7 @@ export class Game {
         if (parked && !same) { // one of ours standing about in the way: it shuffles aside to let us by, as a soldier would for a passing tank
           const side = Math.abs(bestLat) < 2 ? 1 : Math.sign(bestLat), need = room - Math.abs(bestLat) + 2, k = Math.min(need, (u.pace || d.speed) * dt * 1.5), ox = o.x, oy = o.y; // (straight ahead: it steps to our right)
           this.nudge(o, -fy * side * k, fx * side * k);
+          if (o.x === ox && o.y === oy) this.nudge(o, fy * side * k, -fx * side * k); // (that side is water or a wall: the other side, rather than be shoved backwards along a lakeside road)
           gave = o.x !== ox || o.y !== oy;
           if (gave && bestAhead < room * 0.6) ease = Math.min(ease, 0.6); // right on top of it: ease off while it gets clear
         }
@@ -2396,7 +2400,7 @@ export class Game {
     else if (by !== ay && t.step(ax, ay, ax, by, d.crush) && Math.abs(ny - u.y) > 0.05) u.y = ny; // rather than stopping to plan a whole new route
     else if (Math.abs(dx) > 1 && t.step(ax, ay, t.cellOf(u.x + Math.sign(dx) * step), ay, d.crush)) u.x += Math.sign(dx) * step; // still blocked: sidestep a full stride toward the next waypoint
     else if (Math.abs(dy) > 1 && t.step(ax, ay, ax, t.cellOf(u.y + Math.sign(dy) * step), d.crush)) u.y += Math.sign(dy) * step; // (a route straight past a corner, or a unit nudged into a building's edge, otherwise never got going again)
-    else { if (this.pathBudget-- > 0 && pathStats.work < PATH_WORK) { const r = this.rejoin(u); if (r) u.path = r; else { u.path = this.replan(u, u.goal ?? [px, py], REPLAN) ?? []; u.stuck++; } } return; }
+    else { if (this.pathBudget-- > 0 && pathStats.work < PATH_WORK) { const r = this.rejoin(u); if (r) u.path = r; else { u.path = this.replan(u, u.goal ?? [px, py]) ?? []; u.stuck++; } } return; }
     if (!u.target) u.tHead = u.heading;
     u.moving = step > 0.01;
     if (u.moving && u.team === 0 && (u.type === 'builder' || u.type === 'harvester') && this.time - u.revT > 9) { u.revT = this.time; audio.fx(audio.own('engine', this.nations(u.team)), u.x, u.y); }

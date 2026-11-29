@@ -4,7 +4,11 @@
 //   node tools/stuck-hunt.mjs                    24 maps (two of every map type), the full roster
 //   node tools/stuck-hunt.mjs --maps 40 --kind caldera --only scout
 //   node tools/stuck-hunt.mjs --seed 12345       one map, every problem listed in full
-//   node tools/stuck-hunt.mjs --quick            the regression check (npm run check): 13 maps, one of every type, shorter
+// Scouts are also left to explore on their own (the SCOUT button): stuck if one stands still for 10 seconds or gives up on
+// more than two spots it chose.
+//   node tools/stuck-hunt.mjs --quick            13 maps, one of every type, one round (groups too): a few minutes
+//   node tools/stuck-hunt.mjs --check            the regression check (npm run check): the quick maps, units sent alone and
+//                                                scouts exploring; it must find none stuck (about a minute)
 // Options: --maps N  --first N (first seed to try)  --kind <type>  --only scout,tank  --side army|swarm|nations
 //   --solo N (units sent alone, per type per round)  --groups N (groups of 12 per type)  --rounds N  --min N (game-minutes a round)
 //   --jobs N  --all (list every problem, not just the first few of each kind)
@@ -61,6 +65,7 @@ async function one(job) {
   const at = (i) => [(i % N + 0.2 + rand() * 0.6) * CELL, (((i / N) | 0) + 0.2 + rand() * 0.6) * CELL];
   const cellOf = (u) => Math.floor(u.y / CELL) * N + Math.floor(u.x / CELL);
 
+  if (job.trace) { const fr = g.followRoute.bind(g), c = (p) => `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL)}`; g.followRoute = (u, route, cx, cy, goal) => { const out = fr(u, route, cx, cy, goal); if (`${Math.floor(u.x / CELL)},${Math.floor(u.y / CELL)}` === job.trace) process.stderr.write(`followRoute: centre ${(cx / CELL).toFixed(1)},${(cy / CELL).toFixed(1)} route ${route.slice(0, 6).map(c).join(' ')} -> ${out.slice(0, 6).map(c).join(' ')}\n`); return out; }; }
   const roster = (job.only ?? ['scout', 'rifle', 'rocket', 'grenadier', 'tank', 'artillery', 'quad', 'harvester', 'builder', 'colossus', 'gunship']).filter((k) => g.unitDef(k, 0));
   const problems = [], arrivals = [], counts = { sent: 0, arrived: 0, stuck: 0, gaveUp: 0, late: 0, badGround: 0, slow: 0 };
   const pathMs0 = { ms: 0, calls: 0, worst: 0, frames: [] };
@@ -88,13 +93,13 @@ async function one(job) {
           for (let m = 0; m < 12; m++) { const j = randCell((jj, x, y) => okStart(jj, x, y) && Math.abs(x - i % N) < R && Math.abs(y - ((i / N) | 0)) < R && us.every((o) => Math.hypot(o.x - (x + 0.5) * CELL, o.y - (y + 0.5) * CELL) > def.radius * 2)); if (j >= 0) { const [x, y] = at(j); us.push(g.addUnit(type, 0, x, y)); } } if (us.length) order(us, 'group'); }
     }
     // scouts left to explore on their own (the SCOUT button): watched for standing still with somewhere to go
-    const scouts = []; if (roster.includes('scout')) for (let k = 0; k < job.solo; k++) { const i = randCell((i, x, y) => comps[0].c[i] === bigComp(false) && T.edge(x, y) > 2); if (i < 0) continue; const [x, y] = at(i), u = g.addUnit('scout', 0, x, y); u.scouting = true; scouts.push({ u, lastX: u.x, lastY: u.y, stillT: 0, moved: 0 }); }
+    const scouts = []; if (roster.includes('scout')) for (let k = 0; k < job.solo; k++) { const i = randCell((i, x, y) => comps[0].c[i] === bigComp(false) && T.edge(x, y) > 2); if (i < 0) continue; const [x, y] = at(i), u = g.addUnit('scout', 0, x, y); u.scouting = true; scouts.push({ u, lastX: u.x, lastY: u.y, stillT: 0, moved: 0, from: `${i % N},${(i / N) | 0}` }); }
     const scoutEnd = g.time + job.min * 60, end = g.time + 15 * 60; // (each trip has its own time limit: twice the best route's, and a bit)
     while (g.time < end && (watch.some((w) => !w.done) || (scouts.length && g.time < scoutEnd))) {
       const t1 = globalThis.pathTiming ? performance.now() : 0, p0 = globalThis.pathMs ?? 0;
       g.update(1 / 20);
       if (globalThis.pathTiming) { const f = (globalThis.pathMs ?? 0) - p0; pathMs0.frames.push([performance.now() - t1, f]); }
-      if (job.trace) for (const w of watch) if (w.from.join() === job.trace && Math.round(g.time * 20) % 10 === 0) { const u = w.u, c = (p) => `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL)}`; let near = ''; for (const o of g.units) if (o !== u && Math.hypot(o.x - u.x, o.y - u.y) < u.def.radius + o.def.radius + 6) near += ` ${o.type}@${(o.x / CELL).toFixed(1)},${(o.y / CELL).toFixed(1)}${o.goal ? '' : '(idle)'}`; const fresh = process.env.FRESH && Math.round(g.time * 20) % 80 === 0 ? ' FRESH ' + g.route(u, u.goal[0], u.goal[1]).slice(0, 5).map(c).join(' ') + ` partial ${globalThis.__path?.stats.partial} fieldNow ${field(w.tgt, u.def.crush, true)[cellOf(u)].toFixed(1)}` : ''; process.stderr.write(`${fresh}${g.time.toFixed(1)} ${u.type} ${(u.x / CELL).toFixed(2)},${(u.y / CELL).toFixed(2)} h${u.heading.toFixed(2)} left ${w.f ? w.f[cellOf(u)].toFixed(1) : '-'} stuck${u.stuck} goal ${u.goal ? c(u.goal) : '-'} path ${u.path.slice(0, 3).map(c).join(' ')} near:${near}\n`); }
+      if (job.trace) for (const w of watch) if (w.from.join() === job.trace && Math.round(g.time * 20) % 10 === 0) { const u = w.u, c = (p) => `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL)}`; let near = ''; for (const o of g.units) if (o !== u && Math.hypot(o.x - u.x, o.y - u.y) < u.def.radius + o.def.radius + 6) near += ` ${o.type}@${(o.x / CELL).toFixed(1)},${(o.y / CELL).toFixed(1)}${o.goal ? '' : '(idle)'}`; process.stderr.write(`${g.time.toFixed(1)} ${u.type} ${(u.x / CELL).toFixed(2)},${(u.y / CELL).toFixed(2)} h${u.heading.toFixed(2)} mv${u.moving ? 1 : 0} pace${(u.pace ?? 0).toFixed(0)} sq${(u.squeeze ?? 0) > g.time ? 1 : 0} prog${(u.progT ?? 0).toFixed(1)} left ${w.f ? w.f[cellOf(u)].toFixed(1) : '-'} stuck${u.stuck} goal ${u.goal ? c(u.goal) : '-'} path ${u.path.slice(0, 3).map(c).join(' ')} near:${near}\n`); }
       for (const w of watch) {
         if (w.done) continue;
         const u = w.u, i = cellOf(u);
@@ -114,8 +119,10 @@ async function one(job) {
         if (!still && g.time - w.lowT > LOOP_S && w.f && w.f.ver !== T.ver) { const f = field(w.tgt, u.def.crush, true), then = f[w.long[0]]; w.f = f; if (f[i] < then - 1 || then === Infinity) { w.low = f[i]; w.lowT = g.time; } } // (the ground has changed since its best route was worked out, trees knocked flat opening new ways: judged by today's map, from where it was then to where it is now)
         if (still || g.time - w.lowT > LOOP_S) { w.done = true; counts.stuck++; say('stuck', w, `${still ? `moved less than a square in ${STUCK_S}s` : `no closer by the best route for ${LOOP_S}s`}, ${Math.round(left)} squares to go, path ${u.path.length} points${u.path.length ? ` next (${Math.floor(u.path[0][0] / CELL)},${Math.floor(u.path[0][1] / CELL)})` : ''}, stuck count ${u.stuck}`); }
       }
+      if (job.trace) for (const s of scouts) if (s.from === job.trace && Math.round(g.time * 20) % 10 === 0) { const u = s.u, c = (p) => `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL)}`; process.stderr.write(`${g.time.toFixed(1)} scouting ${(u.x / CELL).toFixed(2)},${(u.y / CELL).toFixed(2)} goal ${u.goal ? c(u.goal) : '-'} path ${u.path.slice(0, 3).map(c).join(' ')} avoid ${u.avoid ?? 0} scouting ${u.scouting}\n`); }
       for (const s of scouts) { const u = s.u, d = Math.hypot(u.x - s.lastX, u.y - s.lastY); s.lastX = u.x; s.lastY = u.y; s.moved += d; if (d < 0.05) s.stillT += 1 / 20; else s.stillT = 0;
-        if (s.stillT > STUCK_S && !s.told) { s.told = true; counts.stuck++; problems.push({ kind: 'stuck', seed: job.seed, map: T.kind.id, unit: 'scout', mode: 'scouting', cell: [Math.floor(u.x / CELL), Math.floor(u.y / CELL)], at: [Math.round(u.x), Math.round(u.y)], goal: u.goal && [Math.floor(u.goal[0] / CELL), Math.floor(u.goal[1] / CELL)], t: Math.round(g.time), why: `exploring, but standing still for ${STUCK_S}s (path ${u.path.length}, stuck count ${u.stuck})` }); } }
+        const gaveUp = (u.avoid ?? 0) > 2; // (exploring: it should be off somewhere new, not giving up on spot after spot)
+        if ((s.stillT > STUCK_S || gaveUp) && !s.told) { s.told = true; counts.stuck++; problems.push({ kind: 'stuck', seed: job.seed, map: T.kind.id, unit: 'scout', mode: 'scouting', from: s.from.split(',').map(Number), cell: [Math.floor(u.x / CELL), Math.floor(u.y / CELL)], at: [Math.round(u.x), Math.round(u.y)], goal: u.goal && [Math.floor(u.goal[0] / CELL), Math.floor(u.goal[1] / CELL)], t: Math.round(g.time), why: `exploring, but ${s.stillT > STUCK_S ? `standing still for ${STUCK_S}s` : `gave up on ${u.avoid} spots it couldn't reach`} (path ${u.path.length}, stuck count ${u.stuck}, height ${T.elev[cellOf(u)]})` }); } }
     }
   }
   counts.scoutsSent = roster.includes('scout') ? job.solo * job.rounds : 0;
@@ -133,7 +140,7 @@ function child(job) {
 }
 
 async function main() {
-  const quick = args.includes('--quick');
+  const check = args.includes('--check'), quick = check || args.includes('--quick');
   const { bundle } = await import('./headless.mjs'), file = await bundle();
   process.on('exit', () => rmSync(file, { force: true })); process.on('SIGINT', () => process.exit(130));
   // the maps: seeds whose type matches, spread over every type unless --kind says one (the same seeds every run unless --first)
@@ -142,7 +149,7 @@ async function main() {
   const kinds = opt('kind', undefined) ? [opt('kind')] : TER?.KINDS?.map((k) => k.id) ?? [''];
   const want = Number(opt('maps', quick ? kinds.length : kinds.length * 2)), first = Number(opt('first', 1));
   const seeds = opt('seed', undefined) ? opt('seed').split(',').map(Number) : (() => { const per = Math.ceil(want / kinds.length), got = Object.fromEntries(kinds.map((k) => [k, 0])), out = []; for (let s = first; out.length < want && s < first + 500000; s++) { const k = kindOf(s); if (k in got && got[k] < per) { got[k]++; out.push(s); } } return out; })();
-  const job = { bundle: file, size: Number(opt('size', 362)), side: opt('side', 'army'), only: opt('only', undefined)?.split(','), solo: Number(opt('solo', quick ? 6 : 12)), groups: Number(opt('groups', quick ? 1 : 2)), rounds: Number(opt('rounds', quick ? 1 : 2)), min: Number(opt('min', quick ? 3 : 4)), timing: args.includes('--timing'), trace: opt('trace', undefined) };
+  const job = { bundle: file, size: Number(opt('size', 362)), side: opt('side', 'army'), only: opt('only', undefined)?.split(','), solo: Number(opt('solo', quick ? 6 : 12)), groups: Number(opt('groups', check ? 0 : quick ? 1 : 2)), rounds: Number(opt('rounds', quick ? 1 : 2)), min: Number(opt('min', quick ? 3 : 4)), timing: args.includes('--timing'), trace: opt('trace', undefined) };
   const jobsN = Number(opt('jobs', Math.max(1, Math.min(cpus().length - 2, 8))));
   console.log(`Stuck-hunt: ${seeds.length} maps (${[...new Set(seeds.map(kindOf))].join(', ')}), ${job.side}, ${job.rounds} round(s) of ${job.solo} alone and ${job.groups} group(s) of 12 per unit type, ${jobsN} at once`);
   const t0 = Date.now(), res = []; let next = 0;

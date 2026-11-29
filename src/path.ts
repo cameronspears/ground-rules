@@ -279,50 +279,33 @@ function nearestIn(cx: number, cy: number, cr: number, g: number) {
   }
   return best >= 0 ? best : cy * N + cx;
 }
-// The patches a search from patch a to patch z may enter: every patch on some way from a to z no more than a third longer
-// than the best (counted patch to patch, each step the distance between their middles at what a step costs there). Worked
-// out from both ends, outward from z until a is reached and on to that bound, then outward from a: a patch is in when the
-// two add up to no more than the bound. False if a can't reach z.
-const onWay = new Uint32Array(2 * RID), dA = new Float64Array(2 * RID), dZ = new Float64Array(2 * RID), sA = new Uint32Array(2 * RID), sZ = new Uint32Array(2 * RID), fA = new Uint32Array(2 * RID), fZ = new Uint32Array(2 * RID);
-let okGen = 0, rGen = 0, rhI = new Int32Array(1 << 10), rhF = new Float64Array(1 << 10);
-const SLACK = 1.33;
-// Dijkstra over patches from src, settling every patch that costs no more than bound (or, with stop, until stop is
-// settled and then on to stop's cost times SLACK); returns stop's cost, or Infinity
-function spread(src: number, cr: number, d: Float64Array, seen: Uint32Array, done: Uint32Array, gn: number, bound: number, stop: number) {
-  const o = cr * RID, B = SW * SW;
-  let len = 1; rhI[0] = src; rhF[0] = 0; seen[o + src] = gn; d[o + src] = 0;
-  let got = Infinity, n = 0;
+// How far each patch is from patch z, patch to patch (each step the distance between their middles, at what a step costs
+// there): worked out only when a search is cut short, to pick the square it got to that's furthest along the way
+const dZ = new Float64Array(2 * RID), sZ = new Uint32Array(2 * RID), fZ = new Uint32Array(2 * RID);
+let rGen = 0, rhI = new Int32Array(1 << 10), rhF = new Float64Array(1 << 10);
+// Dijkstra over patches from src until stop is settled (or every patch it can reach)
+function spread(src: number, cr: number, stop: number) {
+  const o = cr * RID, B = SW * SW, gn = ++rGen;
+  let len = 1; rhI[0] = src; rhF[0] = 0; sZ[o + src] = gn; dZ[o + src] = 0;
   while (len) {
     const cur = rhI[0], cd = rhF[0];
     if (--len) { const li = rhI[len], lf = rhF[len]; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k, mf = lf; if (l < len && rhF[l] < mf) { m = l; mf = rhF[l]; } if (r < len && rhF[r] < mf) m = r; if (m === k) break; rhI[k] = rhI[m]; rhF[k] = rhF[m]; k = m; } rhI[k] = li; rhF[k] = lf; }
-    if (done[o + cur] === gn) continue;
-    if (cd > bound) break;
-    done[o + cur] = gn; n++;
-    if (cur === stop) { got = cd; bound = cd * SLACK + 4; }
+    if (fZ[o + cur] === gn) continue;
+    fZ[o + cur] = gn; pathStats.work++;
+    if (cur === stop) break;
     const L = links[cr * B + ((cur / LOC) | 0)], cx = rx[o + cur], cy = ry[o + cur], kc = rk[o + cur];
     for (let k = 0; k < L.length; k += 2) {
       if (L[k] !== cur) continue;
-      const nb = L[k + 1]; if (done[o + nb] === gn) continue;
+      const nb = L[k + 1]; if (fZ[o + nb] === gn) continue;
       const dx = Math.abs(rx[o + nb] - cx), dy = Math.abs(ry[o + nb] - cy), nc = cd + (Math.max(dx, dy) + 0.414 * Math.min(dx, dy)) * (kc + rk[o + nb]) * 0.5; // (half the way over each)
-      if (seen[o + nb] !== gn || nc < d[o + nb]) {
-        seen[o + nb] = gn; d[o + nb] = nc;
+      if (sZ[o + nb] !== gn || nc < dZ[o + nb]) {
+        sZ[o + nb] = gn; dZ[o + nb] = nc;
         if (len === rhI.length) { const i2 = new Int32Array(len * 2), f2 = new Float64Array(len * 2); i2.set(rhI); f2.set(rhF); rhI = i2; rhF = f2; }
         let k2 = len++; while (k2 > 0) { const p = (k2 - 1) >> 1; if (rhF[p] <= nc) break; rhI[k2] = rhI[p]; rhF[k2] = rhF[p]; k2 = p; } rhI[k2] = nb; rhF[k2] = nc;
       }
     }
   }
-  pathStats.work += n;
-  return got;
-}
-function corridor(a: number, z: number, cr: number) {
-  const gn = ++rGen, o = cr * RID, B = SW * SW;
-  const best = spread(z, cr, dZ, sZ, fZ, gn, Infinity, a);
-  if (best === Infinity) return false;
-  const bound = best * SLACK + 4;
-  spread(a, cr, dA, sA, fA, gn, bound, -1);
-  okGen++;
-  for (let b = 0; b < B; b++) for (let l = 0, n = nLoc[cr * B + b]; l < n; l++) { const r = b * LOC + l; if (fA[o + r] === gn && fZ[o + r] === gn && dA[o + r] + dZ[o + r] <= bound) onWay[o + r] = okGen; }
-  return true;
+  return gn;
 }
 // every patch as a fresh look at the map would make it (the simulator's --check, with the square codes)
 function checkAll(t: Terrain) {
@@ -351,7 +334,6 @@ const STEP_COST = new Float64Array(8 * 16).map((_, k) => { const d = k >> 4, cn 
 function search(t: Terrain, s: number, goal: number, tcx: number, tcy: number, crush: boolean, maxNodes: number, rs: number): Found {
   const gn = ++gen;
   const c = codes(t);
-  const cr0 = crush ? 1 : 0, oR = cr0 * RID, oN = cr0 * NN, only = corridor(rs, reg[oN + goal], cr0); // (only: keep to the patches on the way)
   // close to the true distance, so the search heads for the goal without wandering
   const H = (x: number, y: number) => { const dx = Math.abs(x - tcx), dy = Math.abs(y - tcy); return (Math.max(dx, dy) + 0.414 * Math.min(dx, dy)) * 0.95; };
   const cr = crush ? 1 : 0;
@@ -373,15 +355,12 @@ function search(t: Terrain, s: number, goal: number, tcx: number, tcy: number, c
     const cx = cur % N, cy = (cur / N) | 0;
     if (cx < x0) x0 = cx; else if (cx > x1) x1 = cx;
     if (cy < y0) y0 = cy; else if (cy > y1) y1 = cy;
-    const rc = reg[oN + cur], h = only && rc >= 0 ? dZ[oR + rc] * 1024 + H(cx, cy) : H(cx, cy) + 1e7; // (cut short, it gets as far along the way as the patches count it, then as near: the square nearest as the crow flies was often up a dead end)
-    if (h < bestH) { bestH = h; best = cur; }
-    if (cur === goal) break;
+    if (cur === goal) { best = cur; break; }
     const ok = ways[2 * cur + cr];
     const gc = costTo[4 * cur + 3];
     for (let d = 0; d < 8; d++) {
       if (!((ok >> d) & 1)) continue;
       const dx = DX[d], dy = DY[d], ni = cur + dy * N + dx, r = 4 * ni;
-      if (only && onWay[oR + reg[oN + ni]] !== okGen) continue;
       if (seen[r] !== gn) { seen[r] = gn; costTo[r + 3] = 1e9; from[r + 1] = -1; seen[r + 2] = 0; }
       else if (seen[r + 2]) continue;
       const cost = STEP_COST[(d << 4) | (c[ni] & 15)];
@@ -395,6 +374,10 @@ function search(t: Terrain, s: number, goal: number, tcx: number, tcy: number, c
       }
     }
   }
+  if (best !== goal) { // cut short: it heads for the square it looked at that's furthest along the way as the patches count it, then nearest (the square nearest as the crow flies was often up a dead end)
+    const o = cr * RID, gz = spread(reg[cr * NN + goal], cr, rs);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = y * N + x, z = reg[cr * NN + i]; if (seen[4 * i] !== gn || !seen[4 * i + 2]) continue; const h = (z >= 0 && fZ[o + z] === gz ? dZ[o + z] : 1e6) * 1024 + H(x, y); if (h < bestH) { bestH = h; best = i; } }
+  }
   let steps = 0; // the way back from where it got to, counted, then written in order (Int32Array.from on a list was a fifth of the search)
   for (let c = best; c !== s && c !== -1; c = from[4 * c + 1]) steps++;
   const cells = new Int32Array(steps);
@@ -402,8 +385,8 @@ function search(t: Terrain, s: number, goal: number, tcx: number, tcy: number, c
   return { cells, n, reached: best === goal, ver: t.ver, x0: x0 - 2, y0: y0 - 2, x1: x1 + 2, y1: y1 + 2 };
 }
 
-// Skip waypoints we can drive straight past.
-function smooth(t: Terrain, sx: number, sy: number, p: [number, number][], crush: boolean) {
+// Skip waypoints we can drive straight past (also for routes the game stitches together: see rejoin and followRoute)
+export function smooth(t: Terrain, sx: number, sy: number, p: [number, number][], crush: boolean) {
   if (p.length < 3) return p;
   const out: [number, number][] = [];
   let ax = sx, ay = sy, i = 0;
@@ -447,4 +430,3 @@ export function roadRoute(t: Terrain, sx: number, sy: number, tx: number, ty: nu
   const pt = (i: number): [number, number] => [(i % N + 0.5) * CELL, (((i / N) | 0) + 0.5) * CELL];
   return cells.filter((c, k) => k === cells.length - 1 || cells[k + 1] - c !== c - (k ? cells[k - 1] : s)).map(pt); // keep only the turns (and the end)
 }
-(globalThis as { __path?: unknown }).__path = { stats: pathStats, findPath, corridor, regions, reg, comp, nLoc, links, startRegion, search: (...a: unknown[]) => (search as (...b: unknown[]) => unknown)(...a), RID, SW };
