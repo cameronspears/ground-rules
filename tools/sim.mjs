@@ -24,6 +24,8 @@
 //   --min 8: a quicker look at the opening; --min 25: to judge the late game too (noisier: it needs more maps)
 //   --all: play every map even once the answer is clear; --maps/--runs: a fixed set instead
 //   --vs HEAD with nothing changed must say LEVEL at exactly 50%: that's its self-test.
+//   --style rush|turtle|boom|raid: the same scoreboard, the plain computer against a sparring partner (tools/styles.js).
+//     WORSE there means that way of playing beats it: a weak spot to fix.
 import { spawn, execSync } from 'node:child_process';
 import { cpus, totalmem } from 'node:os';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -41,6 +43,7 @@ async function one(job) {
   if (game.R.auto) { game.plan = p1; game.menu('deploy'); if (p0 !== 'random' && game.general) game.general.plan = p0; } // (AUTOPILOT: the deploy makes your general)
   else await match.start(p1, p0, job.mind ? { [job.old]: mind } : undefined); // (--vs: the other computer plays side job.old)
   if (job.force) force(game, job.force);
+  if (job.style) (await import('./styles.js')).style(game, job.old, job.style); // (--style: side job.old plays that way)
   const t0 = performance.now();
   const clock = []; // milliseconds taken to reach each game-minute
   for (let m = 1; m <= job.min && game.state !== 'won' && game.state !== 'lost'; m++) { await match.run(m, Infinity); clock.push(Math.round(performance.now() - t0)); process.stdout.write(`@${m}\n`); } // (a line a game-minute: the progress readout)
@@ -145,9 +148,9 @@ async function check() {
 
 // ---- a batch ----
 async function main() {
-  const vs = opt('vs', undefined);
+  const vs = opt('vs', undefined), sty = opt('style', undefined), paired = vs || sty; // (--style: the plain computer against a sparring partner, scored as --vs is)
   // --vs plays one run on each of many maps, 12 minutes, until the answer is clear (see scoreboard); else two maps, three runs, 25 minutes
-  const maps = (opt('maps', undefined)?.split(',') ?? (vs ? MAPS.slice(0, Number(opt('pairs', 40))) : [777, 4242])).map(Number), runs = Number(opt('runs', vs ? 1 : 3)), min = Number(opt('min', vs ? 12 : 25));
+  const maps = (opt('maps', undefined)?.split(',') ?? (paired ? MAPS.slice(0, Number(opt('pairs', 40))) : [777, 4242])).map(Number), runs = Number(opt('runs', paired ? 1 : 3)), min = Number(opt('min', paired ? 12 : 25));
   const mode = opt('mode', 'standard'), level = opt('level', 'normal'), size = Number(opt('size', 362)), plans = opt('plans', 'armour,armour').split(','), sides = opt('sides', 'army,army').split(',');
   const jobsN = Number(opt('jobs', defaultJobs()));
   let jobs = maps.flatMap((map) => Array.from({ length: runs }, (_, k) => ({ map, run: k + 1, size, mode, level, plans: [plans[0], plans[1] ?? plans[0]], sides: [sides[0], sides[1] ?? sides[0]], min, force: opt('force', undefined) })));
@@ -157,16 +160,16 @@ async function main() {
     mkdirSync(fileURLToPath(new URL('out', import.meta.url)), { recursive: true });
     writeFileSync(fileURLToPath(new URL('..' + mind, import.meta.url)), execSync(`git show ${sha}:src/ai.ts`).toString().replace(/from '\.\/(\w+)'/g, "from '/src/$1'"));
     jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, mind, old, vs: `${vs} (${sha})` })));
-  }
+  } else if (sty) jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, old, style: sty, vs: `a ${sty.toUpperCase()} player` })));
   const file = await bundled(jobs[0].mind); for (const j of jobs) j.bundle = file;
-  console.log(`${jobs.length} matches (${maps.join(', ')} × ${runs} runs${vs ? ', each played twice' : ''}), ${min} min, ${mode}, ${level}, red ${jobs[0].sides[0]} ${jobs[0].plans[0]} vs blue ${jobs[0].sides[1]} ${jobs[0].plans[1]}, ${jobsN} at once`);
+  console.log(`${jobs.length} matches (${maps.join(', ')} × ${runs} runs${paired ? ', each played twice' : ''}), ${min} min, ${mode}, ${level}, red ${jobs[0].sides[0]} ${jobs[0].plans[0]} vs blue ${jobs[0].sides[1]} ${jobs[0].plans[1]}, ${jobsN} at once`);
   const t0 = Date.now(); let done = 0;
   const tick = setInterval(() => { const played = done * min + [...progress.values()].reduce((a, b) => a + b, 0), all = jobs.length * min, el = Date.now() - t0; if (played) console.log(`  … ${played} of ${all} game-minutes, ${secs(el)} so far, about ${secs((el / played) * (all - played))} to go`); }, 30000);
   // --vs: after each match, the pairs finished so far in the order they started (not the order they finished: decisive
   // matches end sooner, and counting them first would lean the score), and stop once the verdict is safe (unless --all)
   const close = Number(opt('close', 2)), byJob = new Map(), inOrder = () => { const ps = []; for (let i = 0; i + 1 < jobs.length && byJob.has(jobs[i]) && byJob.has(jobs[i + 1]); i += 2) { const p = [byJob.get(jobs[i]), byJob.get(jobs[i + 1])]; if (!p[0].error && !p[1].error) ps.push(p); } return ps; }; // (a pair with a failed match is left out)
-  const settled = (r) => { if (!vs) return false; byJob.set(jobs.find((j) => j.map === r.map && j.run === r.run && j.old === r.old), r); const ps = inOrder(), v = ps.length && verdict(ps, close); if (v && v.n > (settled.n ?? 0)) { settled.n = v.n; console.log(`    after ${v.n} maps: ${(v.m * 100).toFixed(1)}% give or take ${(v.err * 100).toFixed(1)}${v.say ? `: ${v.say}` : ''}`); } return !args.includes('--all') && !!v?.say; };
-  const res = await pool(jobs, jobsN, (r) => (done++, console.log(r.error ? `  map ${r.map} run ${r.run}: FAILED\n${r.error}` : `  map ${r.map} run ${r.run}${r.mind ? `, this computer ${r.old ? 'blue' : 'red'}` : ''}: ${who(r)} at minute ${Math.round(r.at / 60)}, armies ${r.last.army0}/${r.last.army1} worth ${r.last.val0}k/${r.last.val1}k, biggest fight ${Math.max(0, ...r.rows.map((q) => q.clash))}  (${secs(r.ms)})`), settled(r)));
+  const settled = (r) => { if (!paired) return false; byJob.set(jobs.find((j) => j.map === r.map && j.run === r.run && j.old === r.old), r); const ps = inOrder(), v = ps.length && verdict(ps, close); if (v && v.n > (settled.n ?? 0)) { settled.n = v.n; console.log(`    after ${v.n} maps: ${(v.m * 100).toFixed(1)}% give or take ${(v.err * 100).toFixed(1)}${v.say ? `: ${v.say}` : ''}`); } return !args.includes('--all') && !!v?.say; };
+  const res = await pool(jobs, jobsN, (r) => (done++, console.log(r.error ? `  map ${r.map} run ${r.run}: FAILED\n${r.error}` : `  map ${r.map} run ${r.run}${r.old !== undefined ? `, this computer ${r.old ? 'blue' : 'red'}` : ''}: ${who(r)} at minute ${Math.round(r.at / 60)}, armies ${r.last.army0}/${r.last.army1} worth ${r.last.val0}k/${r.last.val1}k, biggest fight ${Math.max(0, ...r.rows.map((q) => q.clash))}  (${secs(r.ms)})`), settled(r)));
   clearInterval(tick);
   const ok = res.filter((r) => !r.error).sort((a, b) => a.map - b.map || a.run - b.run);
   if (!ok.length) process.exit(1);
@@ -183,7 +186,7 @@ async function main() {
   const tally = {}; for (const r of ok) tally[who(r)] = (tally[who(r)] ?? 0) + 1;
   const total = Date.now() - t0, played = ok.reduce((s, r) => s + Math.min(r.at, r.min * 60), 0);
   console.log(`\nOutcome: ${Object.entries(tally).map(([k, n]) => `${n} ${k}`).join(', ')}   (ahead: 30% more fighters at the end)`);
-  if (vs && inOrder().length) console.log(scoreboard(inOrder(), close, jobs[0].vs));
+  if (paired && inOrder().length) console.log(scoreboard(inOrder(), close, jobs[0].vs));
   console.log(`Took ${secs(total)} for ${Math.round(played / 60)} game-minutes: ${(played / (total / 1000)).toFixed(1)}× real time overall.`);
   const outFile = opt('out', `tools/out/sim-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`);
   mkdirSync(outFile.replace(/\/[^/]*$/, ''), { recursive: true }); writeFileSync(outFile, JSON.stringify(res, null, 1));
