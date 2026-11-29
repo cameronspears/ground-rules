@@ -30,6 +30,7 @@ import { spawn, execSync } from 'node:child_process';
 import { cpus, totalmem } from 'node:os';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { seat } from './load.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
@@ -77,13 +78,14 @@ async function bundled(mind) {
 }
 
 const progress = new Map(), running = new Set(); // game-minutes each running match has played; their processes
-function child(job) {
+async function child(job) {
+  const up = await seat();
   return new Promise((done) => {
     const p = spawn(process.execPath, [here, '--one', JSON.stringify(job)], { stdio: ['ignore', 'pipe', 'pipe'] });
     running.add(p); p.on('exit', () => running.delete(p));
     let out = '', err = '';
     p.stdout.on('data', (d) => { out += d; const m = String(d).match(/@(\d+)\n(?![\s\S]*@\d)/); if (m) progress.set(job, Number(m[1])); }); p.stderr.on('data', (d) => (err += d));
-    p.on('close', (code) => { progress.delete(job); try { done(JSON.parse(out.trim().split('\n').pop())); } catch { done({ ...job, error: (err || out || `exit ${code}`).trim().split('\n').slice(-6).join('\n') }); } });
+    p.on('close', (code) => { up(); progress.delete(job); try { done(JSON.parse(out.trim().split('\n').pop())); } catch { done({ ...job, error: (err || out || `exit ${code}`).trim().split('\n').slice(-6).join('\n') }); } });
   });
 }
 

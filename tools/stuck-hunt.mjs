@@ -20,9 +20,9 @@
 // (water, a cliff top, across a river with no crossing) counts as reached at the nearest square it can reach.
 // Exits 1 if any unit got stuck, gave up or stood on bad ground.
 import { spawn } from 'node:child_process';
-import { cpus } from 'node:os';
 import { rmSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { seat, workerCount } from './load.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
@@ -131,11 +131,12 @@ async function one(job) {
   process.stdout.write(JSON.stringify({ seed: job.seed, map: T.kind.id, counts, arrivals, problems, timing }) + '\n', () => process.exit(0)); // (exiting straight away cut a long line short in the pipe)
 }
 
-function child(job) {
+async function child(job) {
+  const up = await seat();
   return new Promise((done) => {
     const p = spawn(process.execPath, [here, '--one', JSON.stringify(job)], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = ''; p.stdout.on('data', (d) => (out += d)); p.stderr.on("data", (d) => { err += d; if (process.env.SHOWERR) process.stderr.write(d); });
-    p.on('close', (code) => { try { done(JSON.parse(out.trim().split('\n').pop())); } catch { done({ seed: job.seed, error: (err || out || `exit ${code}`).trim().split('\n').slice(-8).join('\n') }); } });
+    p.on('close', (code) => { up(); try { done(JSON.parse(out.trim().split('\n').pop())); } catch { done({ seed: job.seed, error: (err || out || `exit ${code}`).trim().split('\n').slice(-8).join('\n') }); } });
   });
 }
 
@@ -150,7 +151,7 @@ async function main() {
   const want = Number(opt('maps', quick ? kinds.length : kinds.length * 2)), first = Number(opt('first', 1));
   const seeds = opt('seed', undefined) ? opt('seed').split(',').map(Number) : (() => { const per = Math.ceil(want / kinds.length), got = Object.fromEntries(kinds.map((k) => [k, 0])), out = []; for (let s = first; out.length < want && s < first + 500000; s++) { const k = kindOf(s); if (k in got && got[k] < per) { got[k]++; out.push(s); } } return out; })();
   const job = { bundle: file, size: Number(opt('size', 362)), side: opt('side', 'army'), only: opt('only', undefined)?.split(','), solo: Number(opt('solo', quick ? 6 : 12)), groups: Number(opt('groups', check ? 0 : quick ? 1 : 2)), rounds: Number(opt('rounds', quick ? 1 : 2)), min: Number(opt('min', quick ? 3 : 4)), timing: args.includes('--timing'), trace: opt('trace', undefined) };
-  const jobsN = Number(opt('jobs', Math.max(1, Math.min(cpus().length - 2, 8))));
+  const jobsN = Number(opt('jobs', workerCount(seeds.length)));
   console.log(`Stuck-hunt: ${seeds.length} maps (${[...new Set(seeds.map(kindOf))].join(', ')}), ${job.side}, ${job.rounds} round(s) of ${job.solo} alone and ${job.groups} group(s) of 12 per unit type, ${jobsN} at once`);
   const t0 = Date.now(), res = []; let next = 0;
   await Promise.all(Array.from({ length: Math.min(jobsN, seeds.length) }, async () => { while (next < seeds.length) { const s = seeds[next++]; const r = await child({ ...job, seed: s }); res.push(r); console.log(r.error ? `  map ${s}: FAILED\n${r.error}` : `  map ${s} (${r.map}): ${r.counts.sent} sent, ${r.counts.arrived} arrived, ${r.counts.stuck} stuck, ${r.counts.gaveUp} gave up, ${r.counts.late} late, ${r.counts.badGround} on bad ground`); } }));
