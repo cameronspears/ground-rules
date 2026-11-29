@@ -176,6 +176,12 @@ export class AI {
     let them = 0, us = 0; for (const o of foes) them += g.costOf(o.type) * (1 + o.rank * 0.2); for (const u of w.units) us += g.costOf(u.type) * (1 + u.rank * 0.2); // a veteran counts for more
     return them / Math.max(1, us);
   }
+  // An enemy force it can see within r squares of a spot (armed, on the ground, worth at least `least`): where it stands, and its worth
+  private sighted(x: number, y: number, r: number, least = 300): [number, number, number] | null {
+    const g = this.g; let n = 0, sx = 0, sy = 0, worth = 0;
+    g.near(x, y, r * CELL, (o: any) => { if (!this.rival(o.team) || !o.def.weapon || o.def.air || o.hp <= 0 || g.hid(o, this.me) || !g.seenBy(this.me, o.x, o.y)) return; n++; sx += o.x; sy += o.y; worth += g.costOf(o.type, o.team); });
+    return n && worth >= least ? [sx / n, sy / n, worth] : null;
+  }
   private home(): [number, number] {
     const hq = this.g.blds.find((b) => b.team === this.me && b.type === 'fieldCommand') ?? this.g.blds.find((b) => b.team === this.me && b.max > 0);
     return hq ? [hq.cx + 1, hq.cy + 1] : this.g.terrain.bases[this.g.baseOf(this.me)];
@@ -537,6 +543,15 @@ export class AI {
     const homeGuard = army.filter((u) => !this.raiders.has(u) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 30);
     const intruder = g.units.find((u) => this.enemy(u.team) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 15);
     if (intruder) g.orderUnits(homeGuard.filter((u) => !u.target), intruder.x, intruder.y, true);
+    // An enemy force sighted near one of its hubs: the troops standing there charge it together. Troops standing still lose
+    // badly to troops on the move (staged clashes of equal armies: the side that waited lost 8 times in 8, and even
+    // charging once they were 14 squares off lost 6 in 8), and standing about, each goes out to meet them on its own.
+    if (this.cfg.tactics) for (const h of g.blds) {
+      if (h.team !== this.me || h.type !== 'fieldCommand' || h.dying >= 0) continue;
+      const [bx, by] = g.posOf(h), s = this.sighted(bx, by, 18); if (!s) continue;
+      const crew = idle.filter((u) => !u.def.air && u.type !== 'scout' && !WEAPONS[u.def.weapon].airOnly && dm.hypot(u.x - bx, u.y - by) < 25 * CELL);
+      if (crew.length) g.orderUnits(crew, s[0], s[1], true, true);
+    }
     if (this.stance === 'hold') this.guardLand(idle);
     // a hub or held site under attack calls for help: the idle troops within reach go to it
     if (this.cfg.tactics && this.t >= this.nextHelp) {
@@ -671,7 +686,7 @@ export class AI {
   // The main army: wait until it's big enough, gather at a staging point short of the target,
   // strike together, and pull back to repair if it's losing.
   private runWave(idle: any[]) {
-    const g = this.g, [hx, hy] = this.home();
+    const g = this.g, [hx, hy] = this.home(), hp0Worth = (us: any[]) => us.reduce((n, u) => n + g.costOf(u.type, u.team), 0);
     if (this.wave) {
       const w = this.wave; w.units = w.units.filter((u) => !u.gone);
       const hp = w.units.reduce((s, u) => s + u.hp, 0);
@@ -682,6 +697,10 @@ export class AI {
         { // troops that come free while it gathers join it at the staging point, so it goes in as one (they used to wait at home for the next wave)
           const late = idle.filter((u) => !u.def.air && u.type !== 'scout' && !this.guards.has(u) && !this.raiders.has(u));
           if (late.length) { for (const u of late) { this.raiders.add(u); w.units.push(u); } g.orderUnits(late, groups[0].stage[0], groups[0].stage[1], true, true); } // (not counted in whether it's ready: it doesn't wait for them)
+        }
+        if (this.cfg.tactics) { // an enemy force comes at it while it gathers: it goes in now, at them (standing, it would lose the clash)
+          let cx = 0, cy = 0; for (const u of w.units) { cx += u.x; cy += u.y; }
+          const s = this.sighted(cx / w.units.length, cy / w.units.length, 16, 0); if (s && s[2] > hp0Worth(w.units) * 0.2) { w.target = [s[0], s[1]]; w.until = this.t; }
         }
         if (ready || this.t > w.until) {
           w.state = 'attack'; w.hp0 = hp; w.n0 = w.units.length;
