@@ -144,7 +144,7 @@ export function drawRecords(H: Host, c: Career, v: View) {
   let tx = x0 + W;
   const back = 'BACK', bw = textWidth(back) + 16; tx -= bw;
   button(H, 'rec:back', back, tx, y - 1, bw, 15, false);
-  for (const [k, label] of [...TABS].reverse()) {
+  for (const [k, label] of TABS.filter(([k]) => !TOUCH || (k !== 'rivals' && k !== 'challenges')).reverse()) { // (a touch screen plays only AUTOPILOT: rivals and challenges are Standard battles)
     const newMedals = k === 'medals' ? Object.keys(c.medals).length - c.seen : 0, l = newMedals > 0 ? `${label} +${newMedals}` : label, w = textWidth(l) + 14;
     tx -= w + 3; button(H, 'rec:tab:' + k, l, tx, y - 1, w, 15, v.tab === k, newMedals > 0);
   }

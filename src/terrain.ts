@@ -21,6 +21,7 @@ function mapSize() {
 // (Workers learn it from a 'w' at the end of their name, as they can't read storage.)
 function wildWest() {
   try {
+    if (typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches) return false; // (a touch screen plays only AUTOPILOT)
     if (typeof localStorage !== 'undefined') return localStorage.getItem('conquer-rules') === 'west';
     return /w$/.test((self as unknown as { name: string }).name ?? '');
   } catch { return false; }
