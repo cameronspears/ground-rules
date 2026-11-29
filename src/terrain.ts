@@ -841,13 +841,21 @@ export class Terrain {
       const parts: [string, number, number, number][] = [['repairYard', -5, 2, 2], ['fuelDepot', 0, 2, 2], ['powerPlant', 5.5, 3, 2]]; // kind, how far out along the line, footprint
       const lay = (d: number, l: number) => parts.map(([kind, o, w, h]) => { const x = C[0] + ux * (d + o) - uy * l, y = C[1] + uy * (d + o) + ux * l; return { kind, w, h, x: Math.round(x - w / 2 + 0.5), y: Math.round(y - h / 2 + 0.5) }; });
       let best: ReturnType<typeof lay> | null = null; const before = this.sites.length, aim = this.flanks;
-      const off = (plan: ReturnType<typeof lay>) => { const x0 = Math.min(...plan.map((b) => b.x)), y0 = Math.min(...plan.map((b) => b.y)), x1 = Math.max(...plan.map((b) => b.x + b.w)), y1 = Math.max(...plan.map((b) => b.y + b.h)), d = this.bases.map(([bx, by]) => dm.hypot(bx - (x0 + x1 - 1) / 2, by - (y0 + y1 - 1) / 2)).sort((p, q) => p - q); return d[1] - d[0]; }; // how much nearer one base it is (squares going astray in the rounding)
-      for (const f of [0.28, 0.3, 0.26, 0.32, 0.24, 0.34, 0.22, 0.36]) for (const l of [0, 0.5, -0.5, 1, -1]) {
-        if (best && off(best) < 1.2) break;
-        const plan = lay(PLAY * f, l);
-        if (plan.every((b) => copies(b.x, b.y, b.w, b.h).every(([sx, sy]) => free(sx, sy, b.w, b.h)) && fords.every(([fx, fy]) => dm.hypot(b.x + b.w / 2 - fx, b.y + b.h / 2 - fy) > 10)) && (!best || off(plan) < off(best))) best = plan;
+      const offOne = (bs: { x: number; y: number; w: number; h: number }[]) => { const x0 = Math.min(...bs.map((b) => b.x)), y0 = Math.min(...bs.map((b) => b.y)), x1 = Math.max(...bs.map((b) => b.x + b.w)), y1 = Math.max(...bs.map((b) => b.y + b.h)), d = this.bases.map(([bx, by]) => dm.hypot(bx - (x0 + x1 - 1) / 2, by - (y0 + y1 - 1) / 2)).sort((p, q) => p - q); return d[1] - d[0]; }; // how much nearer one base a compound is
+      const off = (plan: ReturnType<typeof lay>) => Math.max(...orbit([0, 0]).map((_, o) => offOne(plan.map((b) => { const [x, y] = copies(b.x, b.y, b.w, b.h)[o]; return { x, y, w: b.w, h: b.h }; })))); // (its worst twin: each copy keeps its footprint the same way round, so on a quarter turn the 3x2 plant lies across the line, and only the first was measured)
+      for (const gap of [10, 8]) { if (best) break; // (clear of the fords; a little nearer only where nothing fits at ten: laid piece by piece instead, a compound came out 3 squares nearer one base)
+        for (const f of [0.28, 0.3, 0.26, 0.32, 0.24, 0.34, 0.22, 0.36, 0.27, 0.29, 0.25, 0.31, 0.23, 0.33]) for (const l of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2]) {
+          if (best && off(best) < 1.2) break;
+          const plan = lay(PLAY * f, l);
+          if (plan.every((b) => copies(b.x, b.y, b.w, b.h).every(([sx, sy]) => free(sx, sy, b.w, b.h)) && fords.every(([fx, fy]) => dm.hypot(b.x + b.w / 2 - fx, b.y + b.h / 2 - fy) > gap)) && (!best || off(plan) < off(best))) best = plan;
+        }
       }
-      if (best) for (const b of best) for (const [sx, sy] of copies(b.x, b.y, b.w, b.h)) claim(b.kind, sx, sy, b.w, b.h);
+      if (best) for (const o of orbit([0, 0]).keys()) { // each twin: the plan copied, the whole compound moved a square where that sits fairer between its bases (a turned twin's 3x2 plant lies across the line, off-centre by half a square, which no one layout could square for all four)
+        const bs = best.map((b) => { const [x, y] = copies(b.x, b.y, b.w, b.h)[o]; return { ...b, x, y }; });
+        let pick = bs, po = offOne(bs);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const sh = bs.map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })), v = offOne(sh); if (v < po - 0.5 && sh.every((b) => free(b.x, b.y, b.w, b.h))) { pick = sh; po = v; } }
+        for (const b of pick) claim(b.kind, b.x, b.y, b.w, b.h);
+      }
       else for (const b of lay(PLAY * 0.28, 0)) pair(b.kind, b.x, b.y, b.w, b.h); // (nowhere it all fits: each finds its own spot nearby)
       const mine = this.sites.slice(before), nearest = (b: { cx: number; cy: number }) => aim.map(([x, y], o) => [dm.hypot(b.cx - x, b.cy - y), o]).sort((p, q) => p[0] - q[0])[0][1]; // this compound's buildings, every twin
       this.flanks = aim.map((_, o) => { const bs = mine.filter((b) => nearest(b) === o); const x0 = Math.min(...bs.map((b) => b.cx)), y0 = Math.min(...bs.map((b) => b.cy)), x1 = Math.max(...bs.map((b) => b.cx + b.w)), y1 = Math.max(...bs.map((b) => b.cy + b.h)); keep.push([x0, y0, x1, y1]); return [(x0 + x1 - 1) / 2, (y0 + y1 - 1) / 2] as P; });

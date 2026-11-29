@@ -971,7 +971,12 @@ export class Game {
     for (const st of t.sites) this.addBld(st.kind, 2, st.cx, st.cy, st.w, st.h, CAPTURE[st.kind]?.name ?? 'House');
     mark('sites');
     t.driveable(); // (worked out on the map as made, before play or a save changes it)
+    t.hideOil(); // (before the marauders: their camps look for oil nearby, and found none while it was hidden after them)
+    mark('oil');
+    const wells = t.oil.flatMap((o) => { const out: number[] = []; for (let y = o.cy - 1; y <= o.cy + 1; y++) for (let x = o.cx - 1; x <= o.cx + 1; x++) if (!t.occupied[t.idx(x, y)]) out.push(t.idx(x, y)); return out; });
+    for (const i of wells) t.occupied[i] = 1; // (kept clear while the guns go down: a derrick goes over each well)
     this.placeMarauders();
+    for (const i of wells) t.occupied[i] = 0;
     mark('marauders');
     this.addBridges();
     mark('bridges');
@@ -979,8 +984,6 @@ export class Game {
     mark('crates');
     this.spawnLife();
     mark('life');
-    t.hideOil();
-    mark('oil');
     const [bx, by] = t.bases[0];
     this.centre(bx * CELL, by * CELL); this.vx = this.goalX; this.vy = this.goalY;
     this.loadReport.populate = pt;
@@ -4547,10 +4550,34 @@ export class Game {
   placeMarauders() {
     const t = this.terrain, mid = N / 2, B = MARAUDER;
     const gun = (key: string, x: number, y: number) => (this.autoPlace(key, B, x, y) ? this.blds[this.blds.length - 1] : null);
+    // Every gun is laid for one copy of its symmetric set and copied exactly to the twins (laid one by one, rounding and the search
+    // order left half of them a square or more off their twin's spot, and the uplink's all faced east, its cannon 7 squares nearer one base)
+    const twinOf = (key: string, cx: number, cy: number, o: number): [number, number] | null => { // a gun's spot turned or mirrored to twin o (guns are square: they turn exactly)
+      const d = DEF[key], c = [[cx, cy], [cx + d.w! - 1, cy + d.h! - 1]].map(([x, y]) => t.orbit([x, y])[o]);
+      return [Math.min(c[0][0], c[1][0]), Math.min(c[0][1], c[1][1])];
+    };
+    const lay = (plan: [string, number, number][], twins: number[]) => { // guns for the first copy (key, spot it aims for), then each twin's copy of what was laid
+      const laid: [string, number, number][] = [], out: Bld[] = [];
+      for (const [k, x, y] of plan) { const g = gun(k, x, y); if (g) { laid.push([k, g.cx, g.cy]); out.push(g); } }
+      for (const o of twins) for (const [k, x, y] of laid) { const [tx, ty] = twinOf(k, x, y, o)!; const g = this.fits(k, tx, ty) ? (this.addBld(k, B, tx, ty, DEF[k].w!, DEF[k].h!, DEF[k].name), this.blds[this.blds.length - 1]) : gun(k, tx, ty); if (g) out.push(g); }
+      return out;
+    };
+    const centre = (b: Bld): [number, number] => [b.cx + (b.w - 1) / 2, b.cy + (b.h - 1) / 2], all = t.orbit([0, 0]).length;
+    const done = new Set<Bld>();
     for (const s of this.blds.filter((b) => b.team === 2 && SITE_GUNS[b.type] && (b.type === 'uplink' || dm.hypot(b.cx - mid, b.cy - mid) > t.island + 4))) { // guns round the valuable sites, facing the middle (in the citadel only the uplink has them: its bunkers guard the rest)
+      if (done.has(s)) continue;
       const flank = t.flanks.some(([fx, fy]) => dm.hypot(s.cx - fx, s.cy - fy) < 8); // a flank compound is one prize: two guns at its depot, so it's worth a real push but not a siege
-      const n = flank ? (s.type === 'fuelDepot' ? 2 : 0) : SITE_GUNS[s.type], cx = s.cx + s.w / 2, cy = s.cy + s.h / 2, a0 = dm.atan2(mid - cy, mid - cx);
-      for (let k = 0; k < n; k++) { const a = a0 + (k - (n - 1) / 2) * 1.5; gun(k === 1 ? 'emplacement' : 'guardTower', Math.round(cx + dm.cos(a) * 4.5 - 0.5), Math.round(cy + dm.sin(a) * 4.5 - 0.5)); }
+      const cx = s.cx + s.w / 2, cy = s.cy + s.h / 2;
+      if (s.type === 'uplink') { // the middle is its own twin: guns in a set the map's turn maps onto itself, a guard tower and a cannon for each base's quarter (one cannon each where four share it)
+        const [b0x, b0y] = t.bases[0], a = dm.atan2(b0y - cy, b0x - cx), kinds = all > 2 ? ['emplacement'] : ['guardTower', 'emplacement'];
+        lay(kinds.map((k, i) => [k, Math.round(cx + dm.cos(a + (i - (kinds.length - 1) / 2) * 1.2) * 4.5 - 0.5), Math.round(cy + dm.sin(a + (i - (kinds.length - 1) / 2) * 1.2) * 4.5 - 0.5)] as [string, number, number]), t.orbit([0, 0]).map((_, o) => o).slice(1));
+        done.add(s); continue;
+      }
+      const n = flank ? (s.type === 'fuelDepot' ? 2 : 0) : SITE_GUNS[s.type], a0 = dm.atan2(mid - cy, mid - cx);
+      const [sx, sy] = centre(s), twins: number[] = [];
+      t.orbit([sx, sy]).forEach(([x, y], o) => { if (!o) return; const tw = this.blds.find((b) => b !== s && b.team === 2 && b.type === s.type && !done.has(b) && dm.hypot(centre(b)[0] - x, centre(b)[1] - y) < 0.6); if (tw) { twins.push(o); done.add(tw); } });
+      done.add(s);
+      lay(Array.from({ length: n }, (_, k) => { const a = a0 + (k - (n - 1) / 2) * 1.5; return [k === 1 ? 'emplacement' : 'guardTower', Math.round(cx + dm.cos(a) * 4.5 - 0.5), Math.round(cy + dm.sin(a) * 4.5 - 0.5)] as [string, number, number]; }), twins);
     }
     // camps: open ground away from bases, the middle and other prizes, near scrap, oil or a river crossing
     const open = (x: number, y: number) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { if (!t.inside(x + dx, y + dy)) return false; const i = t.idx(x + dx, y + dy), ty = t.type[i]; if (t.occupied[i] || t.elev[i] === 1 || (ty !== T.GRASS && ty !== T.DIRT && ty !== T.SCRAP)) return false; } return true; };
@@ -4565,15 +4592,15 @@ export class Game {
       let best: [number, number] | null = null, bs = 0;
       for (let y = 8; y < N - 8; y += 3) for (let x = 8; x < N - 8; x += 3) { const v = score(x, y); if (v > bs) { bs = v; best = [x, y]; } }
       if (!best) break;
-      for (const [x, y] of t.orbit(best)) {
+      const [x0, y0] = best, first: [string, number, number][] = [], squad: [string, number, number][] = [];
+      for (const [k, dx, dy] of [['guardTower', 2, -1], ['emplacement', -3, 1]] as [string, number, number][]) { const b = gun(k, x0 + dx, y0 + dy); if (b) first.push([k, b.cx, b.cy]); }
+      for (const [k, n] of [['rifle', 3], ['rocket', 2], ['scout', 1]] as [string, number][]) for (let i = 0; i < n; i++) squad.push([k, x0 + dm.cos(i * 2.1 + k.length) * 2, y0 + dm.sin(i * 2.1 + k.length) * 2]); // (in squares)
+      t.orbit(best).forEach(([x, y], o) => { // each twin camp: the first one's guns and squad, turned or mirrored with the map
         const camp = { x: (x + 0.5) * CELL, y: (y + 0.5) * CELL, units: [] as Unit[], blds: [] as Bld[], done: false };
-        for (const [k, dx, dy] of [['guardTower', 2, -1], ['emplacement', -3, 1]] as [string, number, number][]) { const b = gun(k, x + dx, y + dy); if (b) camp.blds.push(b); }
-        for (const [k, n] of [['rifle', 3], ['rocket', 2], ['scout', 1]] as [string, number][]) for (let i = 0; i < n; i++) {
-          const u = this.addUnit(k, B, camp.x + dm.cos(i * 2.1 + k.length) * 2 * CELL, camp.y + dm.sin(i * 2.1 + k.length) * 2 * CELL);
-          u.home = [u.x, u.y]; camp.units.push(u);
-        }
+        for (const [k, gx, gy] of first) { const [tx, ty] = o ? twinOf(k, gx, gy, o)! : [gx, gy]; const b = !o ? this.blds.find((q) => q.team === B && q.type === k && q.cx === gx && q.cy === gy) ?? null : this.fits(k, tx, ty) ? (this.addBld(k, B, tx, ty, DEF[k].w!, DEF[k].h!, DEF[k].name), this.blds[this.blds.length - 1]) : gun(k, tx, ty); if (b) camp.blds.push(b); }
+        for (const [k, ux, uy] of squad) { const [px, py] = t.orbit([ux, uy])[o]; const u = this.addUnit(k, B, (px + 0.5) * CELL, (py + 0.5) * CELL); u.home = [u.x, u.y]; camp.units.push(u); }
         this.camps.push(camp);
-      }
+      });
     }
   }
   // Twice a second-ish: marauders wander back to their posts; a cleared camp pays its bounty.
