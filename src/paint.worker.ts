@@ -5,7 +5,7 @@
 import { Terrain } from './terrain';
 
 let kept: Terrain | null = null;
-self.onmessage = (e: MessageEvent<{ seed: number; players: number; chunks: number[]; mode?: 'patch'; cells?: [number, number][]; mask?: number[]; map?: Record<string, unknown>; keep?: boolean }>) => {
+self.onmessage = (e: MessageEvent<{ seed: string; players: number; chunks: number[]; mode?: 'patch'; cells?: [number, number][]; mask?: number[]; map?: Record<string, unknown>; keep?: boolean }>) => {
   let t: Terrain;
   if (e.data.keep && kept && !e.data.map) t = kept;
   else {

@@ -1,7 +1,7 @@
 // The game: a big painted map, pre-rendered pixel sprites, and the pixel-art interface,
 // all drawn into one small frame that is blown up with hard square pixels.
 import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
-import { Terrain, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask, WATER_A } from './terrain';
+import { Terrain, seedFrom, seedKey, randomSeed, desert, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask, WATER_A } from './terrain';
 import { hash3 } from './hash';
 import { bake, facing, Sprite, LIT_FALL, SUNS, bakeFrames, turned } from './bake';
 import { ART, CIVIC, LIFE, BASE, SWARM, pine, broadleaf, stump } from './art';
@@ -558,7 +558,7 @@ export class Game {
   hud = document.createElement('canvas');
   hctx = this.hud.getContext('2d')!;
   kH = 3; HW = 640; HH = 360;
-  seed = (() => { let s = 0; try { s = Number(sessionStorage.getItem('conquer-seed')); sessionStorage.removeItem('conquer-seed'); } catch {} return s || Number(new URLSearchParams(location.search).get('seed')) || (Math.random() * 1e9) | 0; })(); // a new map every game (?seed=N in the address picks one, for testing; a save being loaded hands its own over)
+  seed: string = (() => { let s = ''; try { s = sessionStorage.getItem('conquer-seed') ?? ''; sessionStorage.removeItem('conquer-seed'); } catch {} const q = new URLSearchParams(location.search).get('seed'); return s ? seedKey(s) : q ? seedFrom(q) : randomSeed(); })(); // a new map every game, from a 64-bit seed (?seed= in the address picks one, a number or a word; a save being loaded, a restart or a typed seed hands its own over)
   players = storedPlayers();
   terrain = ((t0) => { const t = new Terrain(this.seed, this.players); genMs = Math.round(performance.now() - t0); return t; })(performance.now());
   ground0 = GROUND.map((k) => this.terrain[k].slice()); // the map's tables as made: a save keeps only what play changed
@@ -662,7 +662,10 @@ export class Game {
   // The title is one screen: the modes, the new game's choices (each explained as you point at it), START, and beside it
   // the likeliest other step (carry on, or learn to play); the rest as links. In a game the menu only holds what makes
   // sense there: no changing the money mid-war.
-  titlePage: 'home' | 'setup' = 'home'; // the title's two pages: the front page, or the new game's settings
+  titlePage: 'home' | 'setup' = (() => { try { const p = sessionStorage.getItem('conquer-page'); sessionStorage.removeItem('conquer-page'); return p === 'setup' ? 'setup' : 'home'; } catch { return 'home'; } })(); // the title's two pages: the front page, or the new game's settings (where a new map, or a typed seed, comes back to)
+  seedEdit: string | null = null; // a seed being typed on the settings page (null: not typing)
+  // load the page again on the same map (a new size or number of sides, or a restart), or on another seed
+  reload(seed: string, skip: boolean, page?: 'setup') { try { sessionStorage.setItem('conquer-seed', String(seed)); sessionStorage.setItem('conquer-skip', skip ? '1' : ''); if (page) sessionStorage.setItem('conquer-page', page); } catch {} location.reload(); }
   sizeName() { return ({ [SIZES[0]]: 'MEDIUM', [SIZES[1]]: 'LARGE', [SIZES[2]]: 'HUGE' } as Record<number, string>)[this.size] ?? 'LARGE'; }
   learned() { try { return localStorage.getItem('conquer-learned') === '1'; } catch { return false; } }
   get menuItems(): { id: string; label: string; note?: string }[] {
@@ -684,7 +687,8 @@ export class Game {
         { id: 'size', label: `MAP: ${this.sizeName()}`, note: 'A BIGGER MAP MEANS MORE ROOM AND MORE TIME BEFORE THE FIRST FIGHT. LARGE IS SUGGESTED.' },
         ...(this.R.endless ? [] : [{ id: 'money', label: `MONEY: $${this.money}`, note: 'WHAT EVERY SIDE STARTS WITH. MORE MONEY MEANS A FASTER, BIGGER START FOR EVERYONE.' }]), // (SANDBOX never runs out)
         { id: 'hints', label: `HINTS: ${this.hints ? 'ON' : 'OFF'}`, note: 'THE NEXT-STEPS LIST AND TIPS WHILE YOU PLAY. SUGGESTED ON UNTIL YOU KNOW YOUR WAY ROUND.' },
-        { id: 'newmap', label: 'NEW MAP', note: 'MAKE A DIFFERENT MAP TO PLAY ON.' },
+        { id: 'newmap', label: `THIS MAP: ${this.terrain.kind.name}`, note: `${this.terrain.kind.rare === 'COMMON' ? '' : `${this.terrain.kind.rare}: `}${this.terrain.kind.note} CLICK FOR A NEW MAP: MOST ARE CLASSIC, A FEW ARE RARE, AND NOW AND THEN ONE IS LEGENDARY.` },
+        { id: 'seed', label: `MAP SEED: ${this.seedEdit ?? this.seed}`, note: this.seedEdit !== null ? 'TYPE A NUMBER (UP TO 19 DIGITS) OR ANY WORDS, THEN PRESS ENTER. ESC TO CANCEL. LEAVE IT EMPTY FOR A RANDOM MAP.' : 'ONE OF 18 QUINTILLION WORLDS. THE SAME SEED ALWAYS MAKES THE SAME MAP: SHARE ONE, OR PLAY A GOOD ONE AGAIN. CLICK TO TYPE ONE: A NUMBER, OR ANY WORDS.' },
         sound, bright,
         { id: 'home', label: 'BACK', note: 'BACK TO THE FRONT PAGE. YOUR SETTINGS ARE KEPT.' }, deploy,
       ];
@@ -1210,6 +1214,14 @@ export class Game {
     addEventListener('keydown', (e) => {
       this.keys.add(e.code);
       if (this.sound) audio.start(); // (browsers allow sound only after a click or a key: either one switches it on)
+      if (this.seedEdit !== null && this.state === 'title') { // typing a seed: letters, numbers and spaces; Enter makes that map, Esc leaves it be
+        e.preventDefault();
+        if (e.code === 'Enter' || e.code === 'NumpadEnter') { const s = this.seedEdit.trim(); this.seedEdit = null; audio.fanfare(); this.reload(s ? seedFrom(s) : randomSeed(), false, 'setup'); }
+        else if (e.code === 'Escape') { this.seedEdit = null; audio.bloop(); }
+        else if (e.code === 'Backspace') this.seedEdit = this.seedEdit.slice(0, -1);
+        else if (e.key.length === 1 && /[a-z0-9 -]/i.test(e.key) && this.seedEdit.length < 24) { this.seedEdit += e.key.toUpperCase(); audio.blip(); }
+        return;
+      }
       if (this.inMenu()) {
         const n = this.menuItems.length;
         if (e.code === 'Escape' && this.service.view) { this.menu('rec:back'); return; }
@@ -1476,6 +1488,8 @@ export class Game {
   menu(id: string) {
     if (id === 'records' || id.startsWith('rec:')) { audio.start(); audio.bloop(); this.serviceMenu(id); return; }
     audio.start(); if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
+    if (id === 'seed') { this.seedEdit = this.seedEdit === null ? '' : this.seedEdit; return; }
+    this.seedEdit = null;
     if (id === 'learn') { this.level = 'easy'; this.rules = 'standard'; this.lesson = { step: 0, t: this.time }; this.menu('deploy'); return; } // a guided first game against an easy enemy that waits
     if (id === 'skipLesson') { this.lesson = null; return; }
     if (id.startsWith('challenge:')) { // a challenge battle: a Standard one-on-one with its own enemy and rules, at the usual $6,000
@@ -1489,8 +1503,8 @@ export class Game {
     }
     if (id === 'setup' || id === 'home') { this.titlePage = id; this.menuHot = id === 'home' ? Math.max(0, this.menuItems.findIndex((m) => m.id === 'setup')) : 0; return; }
     if (id === 'deploy') {
-      if (this.size !== N || (this.rules === 'west') !== WEST || (WEST && (this.factions[0] !== sideFor(this.side, true) || this.factions[1] !== sideFor(this.foe, true)))) { try { sessionStorage.setItem('conquer-skip', '1'); } catch {} location.reload(); return; } // a new map size, or the Wild West in or out (or its sides changed), needs a fresh load
-      if (storedPlayers() !== this.players) { try { sessionStorage.setItem('conquer-skip', '1'); } catch {} location.reload(); return; } // a different number of sides needs a new map
+      if (this.size !== N || (this.rules === 'west') !== WEST || (WEST && (this.factions[0] !== sideFor(this.side, true) || this.factions[1] !== sideFor(this.foe, true)))) { this.reload(this.seed, true); return; } // a new map size, or the Wild West in or out (or its sides changed), needs a fresh load
+      if (storedPlayers() !== this.players) { this.reload(this.seed, true); return; } // a different number of sides needs a new map
       this.state = 'play';
       if (this.players === 4 && this.mode === 'teams') this.ally = [0, 1, 2, 1, 0, 5]; // you and gold against red and green
       this.setFactions();
@@ -1507,7 +1521,7 @@ export class Game {
     if (id === 'plan') { const order = ['random', 'armour', 'air', 'siege', 'colossus']; this.plan = order[(order.indexOf(this.plan) + 1) % order.length]; this.store('plan', this.plan); }
     if (id === 'size') { this.size = SIZES[(SIZES.indexOf(this.size) + 1) % SIZES.length]; this.store('size', String(this.size)); }
     if (id === 'money') { const order = [4000, 6000, 12000, 25000]; this.money = order[(order.indexOf(this.money) + 1) % order.length]; this.store('money', String(this.money)); }
-    if (id === 'newmap') { try { sessionStorage.setItem('conquer-skip', ''); } catch {} location.reload(); return; }
+    if (id === 'newmap') { this.reload(randomSeed(), false, 'setup'); return; }
     if (id === 'players') { this.store('players', String(storedPlayers() % 4 + 1 === 1 ? 2 : storedPlayers() + 1)); }
     if (id === 'mode') { this.mode = this.mode === 'teams' ? 'ffa' : 'teams'; this.store('mode', this.mode); }
     if (id.startsWith('mode:')) { this.rules = id.slice(5) in MODES ? id.slice(5) : 'standard'; this.store('rules', this.rules); }
@@ -1533,6 +1547,7 @@ export class Game {
       if ((this.state === 'play' || this.state === 'paused') && this.stats.time > 180 && this.rules !== 'sandbox') { this.service.career.streak = 0; saveCareer(this.service.career); } // (walking away from a battle ends a winning streak, as losing it would)
       try {
         sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : '');
+        if (id === 'restart') sessionStorage.setItem('conquer-seed', this.seed); // (the same battle again: the same map)
         if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); // (a challenge restarts as itself)
         const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge: your own settings again)
         if (back) { const r = JSON.parse(back); this.store('rules', r.rules); this.store('players', r.players); sessionStorage.removeItem('conquer-restore'); }
@@ -3961,14 +3976,14 @@ export class Game {
     { const R = this.hillR, M = N * R, t = this.terrain; this.hillH = new Float32Array(M * M); // raised ground's height, for the land's shadows
       for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) this.hillH[y * M + x] = t.elev[t.idx(Math.floor(x / R), Math.floor(y / R))] * LIFT; }
     const t = this.terrain, STEP = 2, SH = [0x34322e, 0x44423c, 0x5a5750, 0x6e6a60, 0x7c786c, 0x8c887c, 0xa8a294, 0xc4beb2];
-    for (const [px, py, pr] of t.peaks) {
-      const K = pr * 11, R = pr * 1.3; // pixels of height per unit, and reach in squares
+    t.peaks.forEach(([px, py, pr], me) => {
+      const mesa = WEST || !!t.kind.mesa, K = WEST ? pr * 11 : mesa ? pr * 17 : 126, R = pr * 1.3; // (a badlands mesa stands taller than a Wild West one) // pixels of height per unit (a mountain's own height grows with its size: see mountainH), and reach in squares
       const gx0 = Math.max(0, Math.floor(px - R)) * CELL, gx1 = Math.min(N, Math.ceil(px + R)) * CELL, gy0 = Math.max(0, Math.floor(py - R)) * CELL, gy1 = Math.min(N, Math.ceil(py + R)) * CELL;
-      const W = Math.ceil((gx1 - gx0) / STEP), Hh = Math.ceil((gy1 - gy0) / STEP), hm = new Float32Array(W * Hh).fill(-1);
+      const W = Math.ceil((gx1 - gx0) / STEP), Hh = Math.ceil((gy1 - gy0) / STEP), hm = new Float32Array(W * Hh).fill(-1), mine = new Uint8Array(W * Hh); // mine: this peak's own part of its range (the rest is drawn by its neighbours, so a range has no seams or doubled rock)
       for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) {
         const gx = gx0 + i * STEP, gy = gy0 + j * STEP, c = t.idx(Math.min(N - 1, Math.floor(gx / CELL)), Math.min(N - 1, Math.floor(gy / CELL)));
         if (t.type[c] !== T.ROCK) continue;
-        const h = t.mountainH(gx, gy); if (h > 0) hm[j * W + i] = h;
+        const h = t.mountainH(gx, gy); if (h > 0) { hm[j * W + i] = h; mine[j * W + i] = +(t.peakOf === me); }
       }
       // distance from the rock's edge (two-pass chamfer), so the slopes rise gently from the foot instead of in steps
       const dist = new Float32Array(W * Hh);
@@ -3981,27 +3996,29 @@ export class Game {
       }
       const FOOT = (2.5 * CELL) / STEP; // the first two and a half squares in from the edge rise gently
       for (let k = 0; k < W * Hh; k++) if (hm[k] > 0) { const f = Math.min(1, dist[k] / FOOT); hm[k] *= f * f * (3 - 2 * f); }
-      if (WEST) for (let k = 0; k < W * Hh; k++) if (hm[k] > 0) hm[k] = Math.min(0.42, hm[k] * 2.6); // (WILD WEST: a mesa: steep sides up to a flat top, well below the snow)
-      const pts: { sx: number; base: number; top: number; c: number[]; body: number[] }[] = [];
+      if (mesa) for (let k = 0; k < W * Hh; k++) if (hm[k] > 0) hm[k] = Math.min(0.42, hm[k] * 2.6); // (WILD WEST: a mesa: steep sides up to a flat top, well below the snow)
+      const pts: { sx: number; base: number; top: number; floor: number; c: number[]; body: number[] }[] = [];
       for (let j = 1; j < Hh - 1; j++) for (let i = 1; i < W - 1; i++) {
-        const h = hm[j * W + i]; if (h <= 0) continue;
+        const h = hm[j * W + i]; if (h <= 0 || !mine[j * W + i]) continue;
         const gx = gx0 + i * STEP, gy = gy0 + j * STEP, [sx, sy] = toScreen(gx, gy), base = sy - t.lift(gx, gy);
         const hx = Math.max(0, hm[j * W + i + 1]) - Math.max(0, hm[j * W + i - 1]), hy = Math.max(0, hm[(j + 1) * W + i]) - Math.max(0, hm[(j - 1) * W + i]);
         const n = hash3(gx, 91, gy), snow = 1.0 + (hash3(gx >> 3, 92, gy >> 3) - 0.5) * 0.16, lift = dm.pow(h, 1.1) * K;
         // lit by each of the day's suns (as the buildings are): the slope's facing against the sun's direction
         const slx = (hx * K) / (2 * STEP), sly = (hy * K) / (2 * STEP), nl = Math.sqrt(slx * slx + 1 + sly * sly);
-        const c = SUN_GROUND.map(([gxs, gys, ys]) => (WEST ? frontier(rock(gxs, gys, ys), gx, gy) : rock(gxs, gys, ys))); // (WILD WEST: red sandstone and pale caps, as the painted ground)
+        const c = SUN_GROUND.map(([gxs, gys, ys]) => (WEST ? frontier(rock(gxs, gys, ys), gx, gy) : mesa ? desert(rock(gxs, gys, ys)) : rock(gxs, gys, ys))); // (badlands: red sandstone) // (WILD WEST: red sandstone and pale caps, as the painted ground)
         function rock(gxs: number, gys: number, ys: number) {
           const light = Math.max(0, Math.min(1, (0.56 * ((-slx * gxs - sly * gys + ys) / nl)) / ys + 0.04));
           if (h > snow) return light > 0.55 ? 0xf0f2f4 : light > 0.32 ? 0xcdd4dc : 0x9aa6b4;
           if (h < 0.12) return n < 0.5 ? 0x7c786c : 0x5c5a52; // scree
           return SH[Math.max(0, Math.min(SH.length - 1, Math.floor(light * (SH.length - 0.01) + (n - 0.5) * 0.9)))];
         }
-        pts.push({ sx: Math.round(sx), base: Math.round(base), top: Math.round(base - lift), c, body: c.map((v) => shadeHex(v, 0.86)) });
+        // its face runs down to the ground, unless the rock just in front of it on screen is a neighbouring peak's: that peak's own slope covers the rest (else a range shows a wall at every join)
+        const kf = (j + 1) * W + i + 1, hf = hm[kf], floor = hf > 0 && !mine[kf] ? Math.min(base, toScreen(gx + STEP, gy + STEP)[1] - t.lift(gx + STEP, gy + STEP) - dm.pow(hf, 1.1) * K + 1) : base;
+        pts.push({ sx: Math.round(sx), base: Math.round(base), top: Math.round(base - lift), floor: Math.round(floor), c, body: c.map((v) => shadeHex(v, 0.86)) });
         const R = this.hillR, ti = Math.min(N * R - 1, Math.floor(gy / (CELL / R))) * N * R + Math.min(N * R - 1, Math.floor(gx / (CELL / R)));
         this.hillH[ti] = Math.max(this.hillH[ti], t.lift(gx, gy) + lift); // (and it casts its shadow by this height)
       }
-      if (!pts.length) continue;
+      if (!pts.length) return;
       let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
       for (const p of pts) { minX = Math.min(minX, p.sx); maxX = Math.max(maxX, p.sx + STEP); minY = Math.min(minY, p.top); maxY = Math.max(maxY, p.base); }
       const cw = maxX - minX + 1, chh = maxY - minY + 2;
@@ -4011,9 +4028,9 @@ export class Game {
         const cx = cv.getContext('2d')!, img = cx.createImageData(cw, chh), d = img.data, ybuf = new Int32Array(cw).fill(chh);
         const put = (x: number, y: number, c: number) => { const q = (y * cw + x) * 4; d[q] = c >> 16; d[q + 1] = (c >> 8) & 255; d[q + 2] = c & 255; d[q + 3] = 255; };
         for (const p of pts) for (let o = 0; o < STEP; o++) {
-          const x = p.sx - minX + o, top = p.top - minY, base = p.base - minY;
+          const x = p.sx - minX + o, top = p.top - minY;
           if (x < 0 || x >= cw || top >= ybuf[x]) continue;
-          for (let y = Math.max(0, top); y < Math.min(ybuf[x], base + 1); y++) put(x, y, y === top ? p.c[k] : p.body[k]);
+          for (let y = Math.max(0, top); y < Math.min(ybuf[x], Math.max(top, p.floor - minY) + 1); y++) put(x, y, y === top ? p.c[k] : p.body[k]);
           if (top < ybuf[x]) ybuf[x] = Math.max(0, top);
         }
         cx.putImageData(img, 0, 0);
@@ -4021,7 +4038,7 @@ export class Game {
       });
       const [, csy] = toScreen((px + 0.5) * CELL, (py + 0.5) * CELL);
       this.mountains.push({ img: imgs[1], imgs, x: minX, y: minY, sortY: csy });
-    }
+    });
   }
   // ---- day and night ----
   // Illumination flares: purely for show (night never hides anything), fired up over fights after dark.
@@ -5277,7 +5294,7 @@ export class Game {
       yy += bh + 8;
       // how the game is set up, in a line; it opens the settings
       const plan = this.plan === 'random' ? [] : [`${this.plan.toUpperCase()} PLAN`], teams = storedPlayers() === 4 ? (this.mode === 'teams' ? ', 2 V 2' : ', FREE FOR ALL') : '';
-      const sum = [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, `${this.sizeName()} MAP`, ...(this.R.endless ? [] : [`$${this.money}`]), ...(this.hints ? [] : ['NO HINTS'])];
+      const sum = [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, this.terrain.kind.id === 'classic' ? `${this.sizeName()} MAP` : `${this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY' ? `${this.terrain.kind.rare}: ` : ''}${this.sizeName()} ${this.terrain.kind.name}`, ...(this.R.endless ? [] : [`$${this.money}`]), ...(this.hints ? [] : ['NO HINTS'])];
       const on = hot?.id === 'setup' || this.under(L.x0, yy, L.rw, 16), cta = 'SETTINGS >';
       while (sum.length > 1 && textWidth(sum.join('  ·  ')) > L.rw - 32 - textWidth(cta)) sum.pop(); // (what doesn't fit is a click away)
       this.menuRects.push({ id: 'setup', x: L.x0, y: yy, w: L.rw, h: 16 });
@@ -5316,19 +5333,19 @@ export class Game {
   // The settings page's list: what each is on the left, its value between arrows on the right (a click turns it to the
   // next), grouped by a little space: the enemy, the sides, the world, the screen and sound.
   drawSettings(rows: { id: string; label: string }[], px: number, py: number, pw: number) {
-    const ctx = this.ctx, t = this.time, HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'STARTING MONEY', hints: 'HINTS', newmap: 'THIS MAP', sound: 'SOUND', brightness: 'BRIGHTNESS' };
+    const ctx = this.ctx, t = this.time, HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'STARTING MONEY', hints: 'HINTS', newmap: 'THIS MAP', seed: 'MAP SEED', sound: 'SOUND', brightness: 'BRIGHTNESS' };
     const ph = 17 + rows.length * 16 + 3 * 5;
     panel(ctx, px, py, pw, ph); rivets(ctx, px, py, pw, ph);
     let ty = py + 14; // (under its name plate)
     for (const m of rows) {
       if (m.id === 'side' || m.id === 'size' || m.id === 'sound') ty += 5; // (a gap before the sides, the world, and the screen and sound)
-      const hot = this.menuItems[this.menuHot]?.id === m.id || this.under(px, ty - 3, pw, 14), value = m.id === 'newmap' ? 'MAKE A NEW ONE' : m.label.slice(m.label.indexOf(': ') + 2);
+      const hot = this.menuItems[this.menuHot]?.id === m.id || this.under(px, ty - 3, pw, 14), value = m.id === 'seed' && this.seedEdit !== null ? this.seedEdit + (Math.floor(t * 2) % 2 ? '_' : ' ') : m.label.slice(m.label.indexOf(': ') + 2);
       this.menuRects.push({ id: m.id, x: px, y: ty - 3, w: pw, h: 14 });
       if (hot) { ctx.fillStyle = C.red; ctx.fillRect(px + 6, ty - 3, pw - 12, 13); ctx.fillStyle = C.redL; ctx.fillRect(px + 6, ty - 3, pw - 12, 1); ctx.fillStyle = C.redD; ctx.fillRect(px + 6, ty + 9, pw - 12, 1); }
       text(ctx, HEAD[m.id], px + 12, ty, hot ? C.cream : C.muted, 1, C.ink);
       const vw = textWidth(value), vx = px + pw - 22 - vw, bob = hot ? Math.floor(t * 4) % 2 : 0;
-      text(ctx, value, vx, ty, hot ? C.gold : C.cream, 1, C.ink);
-      if (m.id !== 'newmap') { text(ctx, '<', vx - 10 - bob, ty, hot ? C.gold : C.goldD, 1, C.ink); text(ctx, '>', px + pw - 16 + bob, ty, hot ? C.gold : C.goldD, 1, C.ink); }
+      text(ctx, value, vx, ty, hot || (m.id === 'newmap' && (this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY')) || (m.id === 'seed' && this.seedEdit !== null) ? C.gold : C.cream, 1, C.ink); // (a rare map's name shines)
+      if (m.id !== 'seed') { text(ctx, '<', vx - 10 - bob, ty, hot ? C.gold : C.goldD, 1, C.ink); text(ctx, '>', px + pw - 16 + bob, ty, hot ? C.gold : C.goldD, 1, C.ink); }
       ty += 16;
     }
   }
@@ -5514,7 +5531,7 @@ export class Game {
       ...(this.R.endless ? [] : [['MONEY EARNED', '$' + num(st.earned)]] as [string, string][]), ['BIGGEST ARMY', num(st.peakArmy)],
       ...this.ais.filter((a) => this.hostile(0, a.me)).map((a) => [`${['', 'RED', '', 'GREEN', 'GOLD'][a.me]} STRATEGY`, a.planName.toUpperCase()] as [string, string]),
       ...(CHALLENGE[this.challenge] ? [[CHALLENGE[this.challenge].rival ? 'RIVAL' : 'CHALLENGE', this.challengeResult()]] as [string, string][] : []),
-      ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : [])];
+      ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : []), ['MAP', this.terrain.kind.name], ['SEED', this.seed]]; // (the map and its seed: to play a good one again, or share it)
     const FW = this.FW - SB, W = Math.min(FW - 12, 580), x0 = Math.round((FW - W) / 2), wide = W >= 440, ph = Math.max(rows.length * 11 + 10, 104), tall = 50 + ph + 6 + 62 + 8 + this.menuItems.length * 16 + 16; // (centred over the battlefield, clear of the side panel)
     const y = Math.max(6, Math.round((this.FH - tall) / 2) - 6), title = won ? 'VICTORY' : 'DEFEAT', s = 4, x = Math.round((FW - textWidth(title, s)) / 2);
     if (won) this.sunburst(Math.round(FW / 2), y + 14, Math.round(Math.min(FW, this.FH) * 0.24));
