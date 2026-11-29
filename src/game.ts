@@ -254,7 +254,7 @@ const MODES: Record<string, Rules> = {
   sandbox: { name: 'SANDBOX', tag: 'BUILD ANYTHING', icon: 'builder', note: 'EASY FUN: ENDLESS MONEY, INSTANT BUILDING, EVERY BUILDING UNLOCKED AND THE WHOLE MAP IN VIEW. BUILD ANYTHING.', goal: 'ENDLESS MONEY. BUILD ANYTHING.', build: 20, endless: true, see: true, unlock: true },
   blitz: { name: 'BLITZ', tag: '10-MINUTE WAR', icon: 'scout', note: 'A 10-MINUTE WAR: EVERYTHING RUNS THREE TIMES AS FAST FOR EVERY SIDE, AND WHOEVER HOLDS THE MOST GROUND WHEN THE CLOCK RUNS OUT WINS.', goal: 'MOST GROUND IN 10 MINUTES WINS', pace: 3, clock: 600 },
   autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS, STRIKES AND DAMS ONLY YOU CAN USE.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
-  west: { name: 'WILD WEST', tag: 'GOLD AND GUNSMOKE', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT, TWISTERS AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: '' },
+  west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT, TWISTERS AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: '' },
   nightmare: { name: 'NIGHTMARE', tag: 'SURVIVE', icon: 'colossus', note: 'HOW LONG CAN YOU LAST? THE ENEMY EARNS TRIPLE, HITS HALF AGAIN AS HARD, AND YOU GET NO LAST STAND. YOUR BEST TIME IS KEPT.', goal: 'SURVIVE AS LONG AS YOU CAN', survive: true, earn: 3, start: 2, hit: 1.5, sudden: true },
 };
 // How each mode's card looks on the New Game page: its sky (top band first), its ground (fill, top edge) and its colour
@@ -5282,8 +5282,8 @@ export class Game {
   }
 
   // A riveted panel of menu items; remembers where each item is for clicks.
-  drawMenu(px: number, py: number, pw: number): number { // (returns where it ends, the note under it included)
-    const ctx = this.ctx, items = this.menuItems, ph = 16 + items.length * 16;
+  drawMenu(cx: number, py: number): number { // (centred on cx; returns where it ends, the note under it included)
+    const ctx = this.ctx, items = this.menuItems, ph = 16 + items.length * 16, pw = Math.max(120, ...items.map((m) => textWidth(m.label) + 44)), px = Math.round(cx - pw / 2); // (as wide as its longest label, with room for the pointers)
     panel(ctx, px, py, pw, ph); rivets(ctx, px, py, pw, ph);
     this.menuRects = [];
     items.forEach((m, i) => {
@@ -5300,9 +5300,7 @@ export class Game {
     });
     const note = items[this.menuHot]?.note; // what the pointed-at choice means, under the menu
     if (note) {
-      const w = Math.max(pw, 220), lines: string[] = []; let line = '';
-      for (const word of note.split(' ')) { const t = line ? line + ' ' + word : word; if (textWidth(t) > w - 16) { lines.push(line); line = word; } else line = t; }
-      if (line) lines.push(line);
+      const w = Math.max(pw, 220), lines = wrapTo(note, w - 16);
       const nx = Math.round(px + pw / 2 - w / 2), ny = py + ph + 6, nh = 8 + lines.length * 10;
       panel(ctx, nx, ny, w, nh);
       lines.forEach((l, i) => text(ctx, l, Math.round(nx + (w - textWidth(l)) / 2), ny + 5 + i * 10, l.includes('SUGGESTED') ? C.gold : C.cream, 1, C.ink));
@@ -5426,11 +5424,11 @@ export class Game {
   }
 
   drawPause() {
-    const ctx = this.ctx;
+    const ctx = this.ctx, FW = this.FW - SB; // (centred over the battlefield, clear of the side panel)
     ctx.fillStyle = 'rgba(8,8,10,0.55)'; ctx.fillRect(0, 0, this.FW, this.FH);
     const t = 'PAUSED', s = 3, w = textWidth(t, s), y = Math.max(8, Math.round(this.FH * 0.5) - 150);
-    text(ctx, t, Math.round((this.FW - w) / 2), y, C.gold, s, C.ink);
-    const menuEnd = this.drawMenu(Math.round((this.FW - 120) / 2), y + 28, 120);
+    text(ctx, t, Math.round((FW - w) / 2), y, C.gold, s, C.ink);
+    const menuEnd = this.drawMenu(Math.round(FW / 2), y + 28);
     // the controls, on a card under the menu: the mouse is all you need; a few keys are quicker, if you like
     const groups: [string, [string, string][]][] = [
       ['THE MOUSE IS ALL YOU NEED', [['CLICK / DRAG', 'SELECT UNITS OR A BUILDING'], ['DOUBLE-CLICK', 'EVERY ONE OF THAT TYPE IN VIEW'], ['RIGHT-CLICK', 'MOVE, ATTACK, BUILD, REPAIR'],
@@ -5439,7 +5437,7 @@ export class Game {
         ['C', 'SCOUT ON ITS OWN'], ['F', 'THE WHOLE ARMY'], ['SPACE / H', 'LATEST ALERT / HOME'], ['ARROWS', 'SCROLL THE MAP'], ['- / +', 'ZOOM OUT / IN']]],
     ];
     const all = groups.flatMap(([, r]) => r), kw = Math.max(...all.map(([k]) => textWidth(k))) + 14, vw = Math.max(...all.map(([, v]) => textWidth(v)), ...groups.map(([h]) => textWidth(h) - kw));
-    const pw = kw + vw + 20, ph = groups.reduce((h, [, r]) => h + 16 + r.length * 10, 0) + 8, px = Math.round((this.FW - pw) / 2), py = menuEnd + 8; // under the menu and its note, however long they are
+    const pw = kw + vw + 20, ph = groups.reduce((h, [, r]) => h + 16 + r.length * 10, 0) + 8, px = Math.max(4, Math.round((FW - pw) / 2)), py = menuEnd + 8; // under the menu and its note, however long they are
     panel(ctx, px, py, pw, ph); rivets(ctx, px, py, pw, ph);
     let ry = py + 8;
     for (const [head, rows] of groups) {
@@ -5477,7 +5475,7 @@ export class Game {
     panel(ctx, x0, sy, W, 62); rivets(ctx, x0, sy, W, 62);
     if (rep) {
       const f = Math.min(1, Math.max(0, (this.time - rep.at - 0.6) / 1.6)), cwid = Math.round(W * 0.56), now = rankOf(S.career.xp - rep.battle.xp * (1 - f));
-      commander(H, S.career, x0 + 6, sy + 5, cwid - 12, rep.battle.xp, f);
+      commander(H, S.career, x0 + 6, sy + 5, cwid - 20, rep.battle.xp, f); // (a gap before the medals column)
       const opened = [...CHALLENGES, ...RIVALS].filter((ch) => rep.battle.medals.includes(ch.unlock) || (ch.unlock === this.challenge && rep.battle.chal?.grade && rep.battle.chal.better)); // (a new challenge, or the next rival)
       const gift = [...rep.battle.medals.flatMap((id) => rewardsOf(id)), ...RANKS.map((_, i) => i).filter((i) => i > rep.rankWas && i <= now).flatMap((i) => rewardsOf(undefined, i)), ...opened.map((ch) => ({ name: (ch.rival ? 'RIVAL ' : 'CHALLENGE ') + ch.name }))];
       const line = now > rep.rankWas ? `PROMOTED TO ${RANKS[now]}!${gift.length ? '  NEW: ' + gift.map((g) => g.name).join(', ') : ''}` : gift.length ? `UNLOCKED: ${gift.map((g) => g.name).join(', ')} (SERVICE RECORD, ARMOURY)` : rep.battle.xp ? `+${num(rep.battle.xp * f)} XP` : 'SANDBOX: NO EXPERIENCE OR MEDALS';
@@ -5490,7 +5488,7 @@ export class Game {
         if (near) { text(ctx, 'CLOSEST TO EARNING:', mx, sy + 20, C.muted, 1, C.ink); text(ctx, near.m.name, mx, sy + 30, C.cream, 1, C.ink); text(ctx, `${num(near.p[0])} / ${num(near.p[1])}`, mx, sy + 40, C.gold, 1, C.ink); }
       }
     }
-    this.drawMenu(Math.round((FW - 120) / 2), sy + 70, 120);
+    this.drawMenu(Math.round(FW / 2), sy + 70);
   }
   endNote(title: string, body: string, x: number, y: number) { const ctx = this.ctx, w = Math.max(textWidth(title), textWidth(body)) + 12; const nx = Math.round(Math.max(4, Math.min(this.FW - w - 4, x - w / 2))); panel(ctx, nx, y - 30, w, 26); text(ctx, title, nx + 6, y - 26, C.gold, 1, C.ink); text(ctx, body, nx + 6, y - 16, C.cream, 1, C.ink); }
 
@@ -5505,7 +5503,7 @@ export class Game {
   private blank = newStats();
   host(): Host {
     return { ctx: this.ctx, FW: this.FW, FH: this.FH, time: this.time, mouse: this.mouse, blank: this.blank,
-      rect: (id, x, y, w, h) => this.menuRects.push({ id, x, y, w, h }), icon: (k, x, y, w, h) => { if (!DEF[k]) return; const z = w >= 44 && h >= 40 ? 2 : 1, g = this.ctx; g.save(); g.imageSmoothingEnabled = false; g.translate(x, y); g.scale(z, z); this.drawIcon(DEF[k], 0, 0, w / z, h / z); g.restore(); }, // (twice the size where there's room)
+      rect: (id, x, y, w, h) => this.menuRects.push({ id, x, y, w, h }), icon: (k, x, y, w, h) => { if (!DEF[k]) return; const p = this.iconParts(DEF[k])[0], bx = p && trimBox(p), z = bx && bx.w * 2 <= w && bx.h * 2 <= h ? 2 : 1, g = this.ctx; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.imageSmoothingEnabled = false; g.translate(x, y); g.scale(z, z); this.drawIcon(DEF[k], 0, 0, w / z, h / z); g.restore(); }, // (twice the size where it fits; kept inside its box either way)
       unitName: (k) => this.catalog(0)[k]?.name ?? DEF[k]?.name ?? k, modeName: (k) => MODES[k]?.name ?? k.toUpperCase(),
       paintArt: (id, big) => { const p = PAINTS.find((q) => q.id === id); return p ? this.modeArt(big ? 'armoury' : 'armourySmall', p.team).img : null; } };
   }
@@ -6130,9 +6128,9 @@ export class Game {
   }
 
   // Draw an item's picture centred in a box, using the visible part of its sprite.
+  iconParts(d: BuildDef): Sprite[] { return d.kind === 'structure' ? [this.icons[d.key === 'line' ? 'guardTower' : d.key]] : (() => { const look = this.looks[d.key + '0']; return look ? [facing(look.body, Math.PI * 0.25), ...(look.turret ? [facing(look.turret, Math.PI * 0.25)] : [])] : []; })(); }
   drawIcon(d: BuildDef, x: number, y: number, w: number, h: number) {
-    const ctx = this.ctx;
-    const parts: Sprite[] = d.kind === 'structure' ? [this.icons[d.key === 'line' ? 'guardTower' : d.key]] : (() => { const look = this.looks[d.key + '0']; return look ? [facing(look.body, Math.PI * 0.25), ...(look.turret ? [facing(look.turret, Math.PI * 0.25)] : [])] : []; })();
+    const ctx = this.ctx, parts = this.iconParts(d);
     if (!parts.length || !parts[0]) return;
     const bx = trimBox(parts[0]);
     const ox = Math.round(x + w / 2 - (bx.x + bx.w / 2)), oy = Math.round(y + h / 2 - (bx.y + bx.h / 2));
