@@ -552,6 +552,18 @@ export class AI {
       const crew = idle.filter((u) => !u.def.air && u.type !== 'scout' && !WEAPONS[u.def.weapon].airOnly && dm.hypot(u.x - bx, u.y - by) < 25 * CELL);
       if (crew.length) g.orderUnits(crew, s[0], s[1], true, true);
     }
+    // and anywhere else: its troops standing about (a wave at a fallen target, a squad at a site) charge an enemy force that comes near, together
+    if (this.cfg.tactics) {
+      const still = army.filter((u) => !u.goal && !u.path.length && !u.def.air && !u.ride && !u.enter && !u.fallBack && !u.scouting && !this.told.has(u) && !(u.forced && !this.aimed.has(u)) && u.type !== 'scout' && u.type !== 'builder' && u.type !== 'harvester' && !WEAPONS[u.def.weapon].airOnly);
+      const done = new Set<any>();
+      for (const u of still) {
+        if (done.has(u)) continue;
+        const s = this.sighted(u.x, u.y, 12, 200); if (!s) continue;
+        const crew = still.filter((o) => !done.has(o) && dm.hypot(o.x - u.x, o.y - u.y) < 10 * CELL);
+        for (const o of crew) done.add(o);
+        g.orderUnits(crew, s[0], s[1], true, true);
+      }
+    }
     if (this.stance === 'hold') this.guardLand(idle);
     // a hub or held site under attack calls for help: the idle troops within reach go to it
     if (this.cfg.tactics && this.t >= this.nextHelp) {
