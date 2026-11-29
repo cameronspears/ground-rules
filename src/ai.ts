@@ -101,8 +101,9 @@ export class AI {
   sendTo(x: number, y: number, n = 16) { const near = this.g.units.filter((u) => u.team === this.me && u.def.weapon && !u.def.air && u.type !== 'builder' && !u.enter && !u.forced && !(this.wave?.units.includes(u))).sort((a, b) => dm.hypot(a.x - x, a.y - y) - dm.hypot(b.x - x, b.y - y)).slice(0, n); for (const u of near) { this.guards.delete(u); this.raiders.add(u); } this.g.orderUnits(near, x, y, true, true); return near.length; }
   nextPlan() { const all = PLANS.normal; this.plan = all[(all.indexOf(this.plan) + 1) % all.length]; return this.plan; }
   // units the player has just given an order: off its hands until they're done with it
+  told = new Set<any>(); // (and their aim stays theirs: it picks no targets for them)
   release(units: any[]) {
-    for (const u of units) { this.raiders.delete(u); this.guards.delete(u); }
+    for (const u of units) { this.raiders.delete(u); this.guards.delete(u); this.told.add(u); }
     if (this.wave) this.wave.units = this.wave.units.filter((u) => !units.includes(u));
     if (this.clearing) this.clearing.units = this.clearing.units.filter((u) => !units.includes(u));
   }
@@ -526,7 +527,9 @@ export class AI {
     // that ended. (Left marked, it was never given another order: heavy units stood idle for fifteen minutes.)
     const busy = new Set([...(this.wave?.units ?? []), ...(this.clearing?.units ?? []), ...(this.raid?.units ?? [])]);
     for (const u of this.raiders) if (u.gone || (!busy.has(u) && !u.goal && !u.path.length && !u.target)) this.raiders.delete(u);
-    const idle = army.filter((u) => !u.goal && !u.path.length && !u.forced && !this.raiders.has(u));
+    for (const u of this.told) if (u.gone || (!u.goal && !u.path.length && !u.target)) this.told.delete(u); // (done with your order: back in its hands)
+    this.aim(army);
+    const idle = army.filter((u) => !u.goal && !u.path.length && !(u.forced && !this.aimed.has(u)) && !this.raiders.has(u));
     // defend with the units at home; an attack under way keeps going
     const homeGuard = army.filter((u) => !this.raiders.has(u) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 30);
     const intruder = g.units.find((u) => this.enemy(u.team) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 15);
@@ -611,6 +614,30 @@ export class AI {
     this.runWave(idle);
   }
 
+  // Target choice: each of its fighters in a fight shoots what its gun hurts most for the price, not just the nearest (a
+  // rifleman's bullets barely scratch a tank, and a rocket is wasted on a rifleman). Only what's already in reach: it never
+  // drags a unit out of its place to chase, and never touches a unit you've given an order (AUTOPILOT).
+  private aimed = new Set<any>();
+  private aim(army: any[]) {
+    const g = this.g;
+    for (const u of this.aimed) if (u.gone || !u.forced || !u.target || !g.alive(u.target)) this.aimed.delete(u);
+    for (const u of army) {
+      if (u.def.air || u.ride || u.fallBack || u.scouting || u.enter || u.stun > g.time || this.told.has(u)) continue;
+      if ((u.forced && !this.aimed.has(u) && u.target && g.isUnit(u.target)) || (u.goal && !u.amove)) continue; // sent at a unit on purpose, or on a plain move (one sent at a building turns on the troops shooting it: it used to keep pounding the wall while they cut it down)
+      const w = WEAPONS[u.def.weapon]; if (!w || w.airOnly || w.drones) continue;
+      let best: any = null, bs = 0;
+      g.near(u.x, u.y, w.range + 24, (o: any) => {
+        if (!this.enemy(o.team) || o.hp <= 0 || !g.canHit(w, o) || g.hid(o, this.me)) return;
+        const d = g.reach(u.x, u.y, o); if (d > w.range || d < (w.min ?? 0)) return;
+        const dmg = w.dmg[g.armourOf(o)] ?? 0; if (dmg <= 0) return;
+        const s = (Math.min(dmg, o.hp) / o.def.hp) * g.costOf(o.type, o.team) * (o.def.weapon ? 1 : 0.3); // the worth each shot takes off (finishing one off counts in full; unarmed ones last)
+        if (s > bs) { bs = s; best = o; }
+      });
+      if (best) { if (best !== u.target) { u.target = best; u.forced = true; this.aimed.add(u); } }
+      else if (this.aimed.has(u)) { u.forced = false; u.target = null; this.aimed.delete(u); }
+    }
+  }
+
   // AUTOPILOT, building up: the army guards all the land its side holds and its builders, not just the headquarters. Enemy
   // troops seen there are met by the nearest free troops, enough to beat them (half as strong again, counting by price). Left to the home
   // guard alone, the enemy picked off every outlying scrapyard and hub while hundreds of troops stood at home.
@@ -649,9 +676,14 @@ export class AI {
       if (w.state === 'gather') {
         const groups = w.groups ?? [{ units: w.units, stage: w.stage }];
         const ready = groups.every((gp) => { const live = gp.units.filter((u) => !u.gone); return !live.length || live.filter((u) => dm.hypot(u.x - gp.stage[0], u.y - gp.stage[1]) < 8 * CELL).length >= live.length * 0.7; });
+        { // troops that come free while it gathers join it at the staging point, so it goes in as one (they used to wait at home for the next wave)
+          const late = idle.filter((u) => !u.def.air && u.type !== 'scout' && !this.guards.has(u) && !this.raiders.has(u));
+          if (late.length) { for (const u of late) { this.raiders.add(u); w.units.push(u); } g.orderUnits(late, groups[0].stage[0], groups[0].stage[1], true, true); } // (not counted in whether it's ready: it doesn't wait for them)
+        }
         if (ready || this.t > w.until) {
           w.state = 'attack'; w.hp0 = hp; w.n0 = w.units.length;
           for (const gp of groups) g.orderUnits(gp.units.filter((u) => !u.gone), w.target[0], w.target[1], true, true); // all at once, from every side
+          const late = w.units.filter((u) => !groups.some((gp) => gp.units.includes(u)) && !(w.guns ?? []).includes(u)); if (late.length) g.orderUnits(late, w.target[0], w.target[1], true, true);
           const guns = (w.guns ?? []).filter((u) => !u.gone); if (guns.length) { const [tx, ty] = w.target, gx = guns[0].x, gy = guns[0].y, d = dm.hypot(tx - gx, ty - gy) || 1, r = 12 * CELL; g.orderUnits(guns, tx + ((gx - tx) / d) * r, ty + ((gy - ty) / d) * r, true, true); } // in range, not in the brawl
           if (this.foe === 0) g.warn('Enemy forces advancing on your base!', w.target);
           else if (g.friendly(this.foe)) g.warn('Enemy forces moving on our ally!', w.target);
@@ -659,7 +691,8 @@ export class AI {
         return;
       }
       const fresh = this.cfg.tactics ? idle.filter((u) => !u.goal && !u.def.air && !this.raiders.has(u) && !this.guards.has(u) && u.def.weapon && u.type !== 'scout') : [];
-      if (fresh.length >= Math.max(8, (w.n0 ?? 0) * 0.25) && hp > w.hp0 * 0.55) { // reinforcements stream out to a fight that's going well, instead of idling at home
+      const worth = (us: any[]) => us.reduce((s, u) => s + g.costOf(u.type, u.team) * (1 + u.rank * 0.2), 0), mineNow = worth(w.units), them = fresh.length ? this.odds(w) * mineNow : 0;
+      if (fresh.length >= Math.max(8, (w.n0 ?? 0) * 0.25) && (hp > w.hp0 * 0.55 || them < (mineNow + worth(fresh)) * 0.9)) { // (or worn down, but the fresh troops turn the fight its way: they used to stand at home while the wave bled) // reinforcements stream out to a fight that's going well, instead of idling at home
         for (const u of fresh) { this.raiders.add(u); w.units.push(u); }
         w.hp0 += fresh.reduce((s, u) => s + u.hp, 0); g.orderUnits(fresh, w.target[0], w.target[1], true, true);
       }
