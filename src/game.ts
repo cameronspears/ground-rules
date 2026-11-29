@@ -271,12 +271,13 @@ function orb(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, f
 }
 // The phone's BUILD picture: a real hammer, tilted as if mid-swing, a steel head lit from above on a wooden handle (worked out
 // pixel by pixel once, then copied: at this size a drawn shape reads better than a letter-like glyph)
-let HAMMER: { x: number; y: number; c: string }[] | null = null;
-function hammer(ctx: CanvasRenderingContext2D, cx: number, cy: number, dim: boolean) {
+const HAMMERS = new Map<number, { x: number; y: number; c: string }[]>();
+function hammer(ctx: CanvasRenderingContext2D, cx: number, cy: number, dim: boolean, size = 1.18) { // size: 1.18 on the big button, smaller in the arc
+  let HAMMER = HAMMERS.get(size);
   if (!HAMMER) {
     const k = Math.SQRT1_2, at = new Map<string, string>();
     for (let y = -19; y <= 19; y++) for (let x = -19; x <= 19; x++) {
-      const px = (x + 0.5) / 1.18 - 4.5, py = (y + 0.5) / 1.18 + 4.5, u = (px + py) * k, v = (px - py) * k; // u along the head, v up the handle toward it
+      const px = (x + 0.5) / size - 4.5, py = (y + 0.5) / size + 4.5, u = (px + py) * k, v = (px - py) * k; // u along the head, v up the handle toward it
       let c = '';
       if (u >= -8.5 && u <= 7.5 && v >= -3 && v <= (u > 5 ? 4.2 : 3.4)) c = u > 5 ? (v > 1.5 ? '#c4c8d0' : '#7c818b') : v > 1.6 ? '#e2e5ea' : v > -0.8 ? '#a9aeb8' : '#6c717c'; // the head (its striking face a shade apart)
       else if (u >= -8.5 && u < -6 && v > -3 && v < 3.4) c = '';
@@ -287,7 +288,7 @@ function hammer(ctx: CanvasRenderingContext2D, cx: number, cy: number, dim: bool
     for (const key of [...at.keys()]) { const [x, y] = key.split(',').map(Number); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = (x + dx) + ',' + (y + dy); if (!at.has(n)) { at.set(n, C.ink); } } }
     for (const [key, c] of at) { const [x, y] = key.split(',').map(Number); out.push({ x, y, c }); }
     out.sort((a, b) => (a.c === C.ink ? 0 : 1) - (b.c === C.ink ? 0 : 1)); // (the outline first, the colours over it)
-    HAMMER = out;
+    HAMMER = out; HAMMERS.set(size, out);
   }
   ctx.globalAlpha = dim ? 0.5 : 1;
   for (const p of HAMMER) { ctx.fillStyle = p.c; ctx.fillRect(cx + p.x, cy + p.y, 1, 1); }
@@ -316,13 +317,14 @@ const PICS: Record<string, (x: number, y: number) => Shade> = {
   sell: (x, y) => { const r = Math.sqrt(x * x + y * y); if (r > 6.4) return 0; if (r > 5.2) return 2; const S = ['.###.', '#.#..', '.###.', '..#.#', '.###.']; const i = Math.floor(x + 2.5), j = Math.floor((y + 3.2) / 1.3); return i >= 0 && i < 5 && j >= 0 && j < 5 && S[j][i] === '#' ? 2 : 1; }, // a coin
   ask: (x, y) => (seg(x, y, -3, -2.6, -2, -4.6) < 1.1 || seg(x, y, -2, -4.6, 1.6, -4.8) < 1.1 || seg(x, y, 1.6, -4.8, 3, -2.6) < 1.1 || seg(x, y, 3, -2.6, 0, 0.2) < 1.1 || seg(x, y, 0, 0.2, 0, 1.8) < 1.1 || Math.sqrt(x * x + sq(y - 4.8)) < 1.3 ? 1 : 0),
   star: (x, y) => (inPoly(x, y, STAR) ? (x > 0 ? 2 : 1) : 0),
+  train: (x, y) => (y <= 1.2 && x * x + sq(y - 1.2) <= 38 ? (x > 1.6 ? 2 : 1) : y > 1.2 && y <= 3 && Math.abs(x) <= 7.6 ? 2 : y > 3 && y <= 5.6 && Math.abs(Math.abs(x) - 4.6) < 0.8 ? 1 : 0), // a soldier's helmet: train troops
 };
 const picCache = new Map<string, { x: number; y: number; c: string }[]>();
-function pic(ctx: CanvasRenderingContext2D, name: string, cx: number, cy: number, col: string, shade: string) {
-  const key = name + col + shade; let pts = picCache.get(key);
+function pic(ctx: CanvasRenderingContext2D, name: string, cx: number, cy: number, col: string, shade: string, k = 1) { // k: how much bigger (worked out afresh at that size, not blown up)
+  const key = name + col + shade + k; let pts = picCache.get(key);
   if (!pts) {
     const f = PICS[name] ?? PICS.stop, at = new Map<string, string>();
-    for (let y = -9; y < 9; y++) for (let x = -9; x < 9; x++) { const v = f(x + 0.5, y + 0.5); if (v) at.set(x + ',' + y, v === 2 ? shade : col); }
+    const m = Math.ceil(9 * k); for (let y = -m; y < m; y++) for (let x = -m; x < m; x++) { const v = f((x + 0.5) / k, (y + 0.5) / k); if (v) at.set(x + ',' + y, v === 2 ? shade : col); }
     for (const k of [...at.keys()]) { const [x, y] = k.split(',').map(Number); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1]]) { const n = (x + dx) + ',' + (y + dy); if (!at.has(n)) at.set(n, C.ink); } } // a dark edge, a little heavier below and right
     const all = [...at].map(([k, c]) => { const [x, y] = k.split(',').map(Number); return { x, y, c }; });
     const x0 = Math.min(...all.map((p) => p.x)), x1 = Math.max(...all.map((p) => p.x)), y0 = Math.min(...all.map((p) => p.y)), y1 = Math.max(...all.map((p) => p.y));
@@ -721,7 +723,7 @@ export class Game {
   icons: Record<string, Sprite> = this.lazy<Sprite>('icon:');
   buildTab: 'structure' | 'unit' = 'structure';
   slots: { def: BuildDef; x: number; y: number; w: number; h: number }[] = [];
-  tabs: { id: 'structure' | 'unit' | 'general' | 'build'; x: number; y: number; w: number; h: number }[] = [];
+  tabs: { id: 'structure' | 'unit' | 'general' | 'build' | 'train'; x: number; y: number; w: number; h: number }[] = [];
 
   gushers: { x: number; y: number; t: number; big: boolean }[] = [];
   shells: Shell[] = []; blasts: Blast[] = []; tracers: Tracer[] = []; fires: { x: number; y: number; t: number; s: number }[] = [];
@@ -5723,7 +5725,7 @@ export class Game {
     const ctx = this.ctx, W = this.FW, H = this.FH, items = this.menuItems, gap = 4, bh = 34, by = (id: string) => items.find((m) => m.id === id)!;
     ctx.fillStyle = 'rgba(8,8,10,0.62)'; ctx.fillRect(0, 0, W, H);
     this.menuRects = [];
-    const guide: [string, string][] = [['TAP', 'PICK A UNIT OR BUILDING'], ['TAP TWICE', 'ALL OF THAT KIND IN VIEW'], ['TAP THE MAP', 'MOVE, ATTACK, CAPTURE'], ['DRAG', 'SLIDE THE MAP'], ['PINCH', 'ZOOM IN AND OUT'], ['TWO FINGERS', 'BACK: CLOSE OR LET GO'], ['TAP ITS CARD', 'LET GO'], ['HOLD, DRAG', 'BOX UNITS IN'], ['HOLD THE MAP', 'RALLY POINT'], ['ROUND BUTTONS', 'ORDERS (HINTS ON: NAMED)']];
+    const guide: [string, string][] = [['TAP', 'PICK A UNIT OR BUILDING'], ['TAP TWICE', 'ALL OF THAT KIND IN VIEW'], ['TAP THE MAP', 'MOVE, ATTACK, CAPTURE'], ['DRAG', 'SLIDE THE MAP'], ['PINCH', 'ZOOM IN AND OUT'], ['TWO FINGERS', 'BACK: CLOSE OR LET GO'], ['TAP ITS CARD', 'LET GO'], ['HOLD, DRAG', 'BOX UNITS IN'], ['HOLD THE MAP', 'RALLY POINT'], ['BIG BUTTON', 'THE LIKELIEST NEXT STEP'], ['ROUND ONES', 'THE REST (HINTS: NAMED)']];
     const kw = Math.max(...guide.map(([k]) => textWidth(k))) + 8, gw = kw + Math.max(...guide.map(([, v]) => textWidth(v))) + 16, gh = 24 + guide.length * 11;
     const side = W - 24 - gw >= 170, mw = Math.min(240, side ? W - 24 - gw : W - 16), tw = side ? mw + 8 + gw : mw, x0 = Math.round((W - tw) / 2);
     const mh = 28 + bh + gap + bh + gap + 40 + gap + bh, y = Math.max(4, Math.round((H - mh) / 2)), half = Math.floor((mw - gap) / 2);
@@ -6230,45 +6232,62 @@ export class Game {
     }
     this.hudFloor = floor;
 
-    // Bottom right, under the thumb: one big round button for the main job. BUILD opens the tray (AUTOPILOT: the general's);
-    // placing a building, it's the tick that lays it (green where it fits). Round it, in an arc, the orders for what's in hand.
+    // Bottom right, under the thumb: one big round button, always the next thing you'd most likely do with what's in hand, and
+    // round it in an arc the rest. Nothing picked (or builders): BUILD, which opens the tray (AUTOPILOT: GENERAL). Troops: ATTACK
+    // (scouts: SCOUT; a camp on the move: SET UP). A factory: TRAIN, its own units. Placing: the tick that lays it, green where
+    // it fits. Whenever the big button is busy with something else, a small BUILD waits in the arc, so making things is never
+    // more than a tap away. A picture and its name both say what a tap does; green: going on now (a division attacking on its
+    // own shows the way back, named HALT); red: a tap that needs a second to be sure.
     const { factory, all } = this.buildMenu(); // (a factory picked opens the tray on its own units: once; closed, it stays closed)
     if (factory && this.trayFor !== this.selBld) { this.tray = 'factory'; this.trayFor = this.selBld; }
     if (!factory) { this.trayFor = null; if (this.tray === 'factory') this.tray = null; }
     if (this.general ? this.tray !== 'general' && this.tray !== null : this.tray === 'general') this.tray = null;
     if (!this.placing) this.aimAt = null;
+    type Act = { id: string; label: string; on?: boolean; pic: string };
     const cx = W - 24, cy = H - 24, big = 19, placing = !!(this.placing && this.aimAt), main = { x: cx - big, y: cy - big, w: big * 2, h: big * 2 };
-    // what's in the arc. A picture and its name both say what a tap does; a green button is something going on now (a division
-    // attacking on its own shows the way back, named HALT); red, a tap that needs a second to be sure.
-    const acts: { id: string; label: string; on?: boolean; pic: string }[] = placing ? [{ id: 'placeNo', label: 'CANCEL', pic: 'cancel' }] : (sel.length || mine ? this.actions().filter((a) => a.id !== 'alert' && a.id !== 'home') : []).map((a) => ({ ...a, pic: a.label === 'SURE?' ? 'ask' : a.id }));
+    const make: Act = this.general ? { id: 'build', label: 'GENERAL', pic: 'star' } : { id: 'build', label: 'BUILD', pic: 'hammer' };
+    let acts: Act[] = placing ? [{ id: 'placeNo', label: 'CANCEL', pic: 'cancel' }] : (sel.length || mine ? this.actions().filter((a) => a.id !== 'alert' && a.id !== 'home') : []).map((a) => ({ ...a, pic: a.label === 'SURE?' ? 'ask' : a.id }));
     if (!placing && sel.length) { const k = live.find((k) => this.divisions[k]!.units.length === sel.length && sel.every((u) => this.divisions[k]!.units.includes(u))); if (k !== undefined) { const on = !!this.divisions[k]!.attack; acts.push({ id: 'atk' + k, label: on ? 'HALT' : 'PUSH', on, pic: on ? 'halt' : 'push' }); } } // (exactly a division: it can push on its own)
+    let hub: Act = make;
+    if (placing) hub = { id: 'placeOk', label: 'BUILD HERE', pic: 'tick', on: this.placeAt(this.placing!)[2] };
+    else if (sel.length && !sel.every((u) => u.type === 'builder')) { const p = acts.find((a) => a.id === 'amove' || a.id === 'scout' || a.id === 'pitch'); if (p) { hub = p; acts = [...acts.filter((a) => a !== p), make]; } }
+    else if (factory && mine) { hub = { id: 'train', label: 'TRAIN', pic: 'train' }; acts = [...acts, make]; }
     const taken: { x: number; y: number; w: number; h: number }[] = [main]; // what labels mustn't cover: the buttons, and each other
     const n = acts.length, rad = n <= 2 ? 50 : n === 3 ? 52 : n === 4 ? 56 : 64, r = 13, arc = !this.tray || this.tray === 'factory'; // (a building's own short tray leaves room for its orders; the tall ones cover them)
     const spots = acts.map((_, i) => { const ang = n === 1 ? Math.PI : Math.PI + (i / (n - 1)) * (Math.PI / 2); return { ang, x: Math.round(cx + dm.cos(ang) * rad), y: Math.round(cy + dm.sin(ang) * rad) }; });
     if (arc) for (const p of spots) taken.push({ x: p.x - r - 1, y: p.y - r - 1, w: r * 2 + 3, h: r * 2 + 3 });
-    const tag = (l: string, ang: number, ox: number, oy: number, dist: number, must: boolean) => { // a name on a dark tag, out from its button the way the arc faces, a step further out if that's taken
+    const tag = (l: string, ang: number, ox: number, oy: number, dist: number, must: boolean, col: string = C.cream) => { // a name on a dark tag, out from its button the way the arc faces, a step further out if that's taken
       const w = textWidth(l) + 4, h = 10;
       const fits = (x: number, y: number) => x >= 2 && y >= 2 && x + w <= W - 2 && y + h <= H - 2 && !taken.some((t) => x < t.x + t.w && x + w > t.x && y < t.y + t.h && y + h > t.y);
       const at = (d: number): [number, number] => [Math.min(W - 2 - w, Math.round(ox + dm.cos(ang) * d - w / 2)), Math.round(oy + dm.sin(ang) * d - h / 2)];
       let pick: [number, number] | null = null; for (const d of [dist, dist + 7, dist + 14]) { const [x, y] = at(d); if (fits(x, y)) { pick = [x, y]; break; } }
       if (!pick) { if (!must) return false; pick = at(dist); }
-      const [x, y] = pick; taken.push({ x, y, w, h }); ctx.fillStyle = 'rgba(8,9,10,0.62)'; ctx.fillRect(x, y, w, h); text(ctx, l, x + 2, y + 2, C.cream, 1, C.ink); return true;
+      const [x, y] = pick; taken.push({ x, y, w, h }); ctx.fillStyle = 'rgba(8,9,10,0.62)'; ctx.fillRect(x, y, w, h); text(ctx, l, x + 2, y + 2, col, 1, C.ink); return true;
     };
-    if (placing) { const ok = this.placeAt(this.placing!)[2]; btn({ id: 'placeOk', ...main, label: '' }); orb(ctx, cx, cy, big, ok ? '#2f7a3a' : C.metal, press(main)); pic(ctx, 'tick', cx, cy, ok ? '#f4f0e0' : C.muted, ok ? '#b8d8b0' : '#5a5e66'); }
-    else {
-      this.tabs.push({ id: 'build', ...main }); R.push(main); // (a tab, so the lesson's glow finds it)
-      orb(ctx, cx, cy, big, this.tray ? C.metalD : '#3a3e48', press(main)); ctx.fillStyle = C.goldD; for (let k = 0; k < 48; k++) ctx.fillRect(Math.round(cx + dm.cos(k / 48 * TAU) * (big - 1)), Math.round(cy + dm.sin(k / 48 * TAU) * (big - 1)), 1, 1); // (a gold ring: the main button)
-      if (this.general) pic(ctx, 'star', cx, cy, C.gold, C.goldD); else hammer(ctx, cx, cy, !!this.tray); // (a hammer: make something; AUTOPILOT's star: the general)
-      if (!this.tray && !this.general && all.some((d) => this.fresh(d))) { ctx.fillStyle = C.ink; ctx.fillRect(cx + 10, cy - 18, 7, 7); ctx.fillStyle = C.gold; ctx.fillRect(cx + 11, cy - 17, 5, 5); } // (a gold dot: something new to build)
+    const open = (id: string) => id === 'train' ? this.tray === 'factory' : id === 'build' && !!this.tray && this.tray !== 'factory'; // (its tray is out: the button sits pressed in, its picture dimmed)
+    const face = (a: Act, x: number, y: number, rr: number, down: boolean) => { // a button's picture: the hammer and star are their own; the rest from the set, bigger on the big button
+      const armed = a.pic === 'ask', dim = open(a.id);
+      if (a.pic === 'hammer') hammer(ctx, x, y + (down ? 1 : 0), dim, rr > 15 ? 1.18 : 0.8);
+      else pic(ctx, a.pic, x, y + (down ? 1 : 0), dim || (a.id === 'placeOk' && !a.on) ? C.muted : a.id === 'build' ? C.gold : '#f4f0e0', a.id === 'build' ? C.goldD : armed ? '#e8c0b0' : a.on ? '#b8d8b0' : '#b8b4a6', rr > 15 ? 1.45 : 1);
+    };
+    { // the big one
+      const tab = hub.id === 'build' || hub.id === 'train', down = press(main);
+      if (tab) { this.tabs.push({ id: hub.id as 'build' | 'train', ...main }); R.push(main); } else btn({ id: hub.id, ...main, label: hub.label, on: hub.on }); // (BUILD and TRAIN are tabs, so the lesson's glow finds them)
+      orb(ctx, cx, cy, big, hub.on ? '#2f7a3a' : hub.id === 'placeOk' ? C.metal : open(hub.id) ? C.metalD : '#3a3e48', down);
+      ctx.fillStyle = hub.on ? '#9ad89a' : C.goldD; for (let k = 0; k < 48; k++) ctx.fillRect(Math.round(cx + dm.cos(k / 48 * TAU) * (big - 1)), Math.round(cy + dm.sin(k / 48 * TAU) * (big - 1)) + (down ? 1 : 0), 1, 1); // (a gold ring: the main button)
+      face(hub, cx, cy, big, down);
+      if (hub.id === 'build' && !this.tray && !this.general && all.some((d) => this.fresh(d))) { ctx.fillStyle = C.ink; ctx.fillRect(cx + 10, cy - 18, 7, 7); ctx.fillStyle = C.gold; ctx.fillRect(cx + 11, cy - 17, 5, 5); } // (a gold dot: something new to build)
     }
     if (arc) acts.forEach((a, i) => {
-      const { x: ox, y: oy } = spots[i], b = btn({ id: a.id, x: ox - r - 2, y: oy - r - 2, w: r * 2 + 4, h: r * 2 + 4, label: a.label, on: a.on }), armed = a.pic === 'ask';
-      orb(ctx, ox, oy, r, armed ? C.red : a.on ? '#2f7a3a' : C.metal, press(b));
-      pic(ctx, a.pic, ox, oy, '#f4f0e0', armed ? '#e8c0b0' : a.on ? '#b8d8b0' : '#b8b4a6');
+      const { x: ox, y: oy } = spots[i], rect = { x: ox - r - 2, y: oy - r - 2, w: r * 2 + 4, h: r * 2 + 4 }, down = press(rect);
+      if (a.id === 'build') { this.tabs.push({ id: 'build', ...rect }); R.push(rect); } else btn({ id: a.id, ...rect, label: a.label, on: a.on });
+      orb(ctx, ox, oy, r, a.pic === 'ask' ? C.red : a.on ? '#2f7a3a' : open(a.id) ? C.metalD : a.id === 'build' ? '#3a3e48' : C.metal, down);
+      face(a, ox, oy, r, down);
+      if (a.id === 'build' && !this.tray && !this.general && all.some((d) => this.fresh(d))) { ctx.fillStyle = C.ink; ctx.fillRect(ox + 7, oy - 12, 6, 6); ctx.fillStyle = C.gold; ctx.fillRect(ox + 8, oy - 11, 4, 4); }
     });
     if (this.hints && arc) { // with hints on, every button says its name (the arc's first, then the big one's, if there's room)
       acts.forEach((a, i) => { const ang = spots[i].ang, w = textWidth(a.label) + 4; tag(a.label, ang, spots[i].x, spots[i].y, r + 6 + Math.abs(dm.cos(ang)) * w / 2 + Math.abs(dm.sin(ang)) * 5, true); }); // (far enough out that a wide name clears its button)
-      if (!(this.tray && !acts.length)) { const l = placing ? 'BUILD HERE' : this.general ? 'GENERAL' : 'BUILD', w = textWidth(l) + 4; if (!tag(l, Math.PI, cx, cy, big + 5 + w / 2, false)) tag(l, -Math.PI / 2, cx, cy, big + 9, false); } // (beside it, else above it, else it needs none: the arc's names say enough)
+      const w = textWidth(hub.label) + 4; if (!tag(hub.label, Math.PI, cx, cy, big + 5 + w / 2, false, C.gold)) tag(hub.label, -Math.PI / 2, cx, cy, big + 9, false, C.gold); // (beside it, else above it, else the arc's names say enough; gold, as its ring is)
     }
   }
   // the phone's build tray, drawn last of all so nothing covers it: left of the radar, big cards, the one last touched named underneath
@@ -7457,7 +7476,7 @@ export class Game {
     for (const c of this.chips) if (hit(c) && c.all) { this.select(this.army().filter((u) => u.type === c.type), false); return true; } // nothing selected: pick every one of this kind
     for (const c of this.chips) if (hit(c)) { const keep = this.selected().filter((u) => u.type === c.type); this.select(keep, false); if (keep.length) this.centre(keep.reduce((a, u) => a + u.x, 0) / keep.length, keep.reduce((a, u) => a + u.y, 0) / keep.length); return true; } // keep only this type, and go to them
     for (const tb of this.tabs) if (hit(tb) && this.phone) { // (a phone's BUILD opens and closes the tray; its pages switch inside it)
-      if (tb.id === 'build') this.tray = this.tray ? null : this.general ? 'general' : this.buildTab; else if (tb.id !== 'general') { this.tray = tb.id; this.buildTab = tb.id; }
+      if (tb.id === 'build') this.tray = this.tray && this.tray !== 'factory' ? null : this.general ? 'general' : this.buildTab; else if (tb.id === 'train') this.tray = this.tray === 'factory' ? null : 'factory'; else if (tb.id !== 'general') { this.tray = tb.id; this.buildTab = tb.id; } // (TRAIN: the picked factory's own units; BUILD over them: the build pages)
       audio.click(); return true;
     }
     for (const tb of this.tabs) if (hit(tb)) { this.buildTab = tb.id as 'structure' | 'unit'; if (this.selBld && this.prod.queues[this.selBld.type]) this.selBld = null; audio.click(); return true; }
