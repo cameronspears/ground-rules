@@ -36,7 +36,7 @@ const PAGE = new Set(('turrets canvas ctx hud hctx kH HW HH looks treeLooks stum
   'over overCtx surface iconBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +
   'frame drawLag lightLayer lctx objLayer octx hillR hillH hillMax shadeMap shadeImg shadeRow shadeWant shadeShown shadeD flareGlow lightCache beam glow ' +
   'borderVer borderHash borderSeen borderTiles modeArts cardRow titlePage hudTips hoverOn hoverT hoverSlot chips mm pickCtx stages depthBlocks mountains fogMask ' +
-  'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed players ground0 lessonSteps goals goalDone arrows view shadeWorker treeAt treeSort unitLooks service tch fling askedFull phone look hudRects tray trayFor trayNote hudFloor aimAt kBase taps flash capLine capT hudx frontsH bannerAt replied goalSeen goalAt0 alertSeen alertAt0').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
+  'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed seedName picker previews players ground0 lessonSteps goals goalDone arrows view shadeWorker treeAt treeSort unitLooks service tch fling askedFull phone look hudRects tray trayFor trayNote hudFloor aimAt kBase taps flash capLine capT hudx frontsH bannerAt replied goalSeen goalAt0 alertSeen alertAt0 goalNote newsAlert infoH trayMore trayMoreFor').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
 // The rules' own working tables (grids, route caches, the fog's bookkeeping): never needed on the page.
 const RULES = new Set(('grid gridUsed bgridUsed gx gy gid gair grad gveh gridAt slot gridTeams teamsOk gridR eyes eyesStale bgrid pathBudget lit litOf fogT ' +
   'fogAt fogWide fogMark treeCells fallingRows claimed claimMark wellNear wellsOf asked nextAuto sampleAt mapArea').split(' '));
@@ -181,7 +181,7 @@ export class WorkerSide {
   // A player's action from the page: what the page had selected and where it was looking, then the call
   call(name: string, args: Any[], ctx: Any) {
     this.calls++;
-    if (name === 'menu' && (RELOADS.has(args[0]) || String(args[0]).startsWith('rec'))) return; // (the page reloads, or it's the service record, the page's own: nothing for the rules to do)
+    if (name === 'menu' && (RELOADS.has(args[0]) || /^(rec|map:)/.test(String(args[0])))) return; // (the page reloads, or it's the service record or the map picker, the page's own: nothing for the rules to do)
     this.context(ctx);
     this.applying = true;
     try { return (this.g as Any)[name](...this.decoder()(args)); }
@@ -339,7 +339,7 @@ export class MainSide {
   }
   private async write(m: Any) {
     const G = this.g as Any;
-    try { const t0 = performance.now(), bytes = await writeSave(m.slot, m.meta, m.json); G.saveReport = { totalMs: Math.round(performance.now() - t0), jsonKB: Math.round(m.json.length / 1024), savedKB: Math.round(bytes / 1024) }; if (m.slot === 'save') G.savedAt = G.time; }
+    try { const t0 = performance.now(), bytes = await writeSave(m.slot, { ...m.meta, name: G.seedName }, m.json); G.saveReport = { totalMs: Math.round(performance.now() - t0), jsonKB: Math.round(m.json.length / 1024), savedKB: Math.round(bytes / 1024) }; if (m.slot === 'save') G.savedAt = G.time; }
     catch (err) { console.error(err); if (m.slot === 'save') G.bark = { who: 'Quartermaster', line: 'Could not save the game.', t: 3 }; }
     G.saving = false;
   }

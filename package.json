@@ -7,7 +7,7 @@
     "dev": "vite --port 5199",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "tsc --noEmit && node tools/check-maths.mjs && node tools/check-maps.mjs 50 && node tools/check-roads.mjs",
+    "check": "tsc --noEmit && node tools/check-maths.mjs && node tools/check-maps.mjs 50 && node tools/check-roads.mjs && node tools/stuck-hunt.mjs --check",
     "sim": "node tools/sim.mjs"
   },
   "devDependencies": {

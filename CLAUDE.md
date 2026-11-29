@@ -21,7 +21,9 @@ When a change adds, removes or retunes a unit or building, update the lanes tabl
 
 ## Checking a change
 
-`npm run check` runs the type check, the maths check and the two map checks below in one go, and fails if any of them finds a problem.
+`npm run check` runs the type check, the maths check, the two map checks below and the stuck-hunter's quick check in one go, and fails if any of them finds a problem.
+
+For anything that touches routes, movement or steering (`src/path.ts`, `move` in `game.ts`), `node tools/stuck-hunt.mjs` sends every unit type to random spots on two maps of every type and reports every unit that got stuck, gave up or stood where it can't, each with the command that repeats it (`--seed`, `--trace x,y` to follow one unit second by second, `--timing` for how long route planning takes). `--check` (in `npm run check`) must find none stuck.
 
 The rules and the map use `src/dmath.ts` (`dm.sin`, `dm.hypot` and so on), never the browser's own `Math.sin`, `cos`, `atan2`, `hypot`, `exp`, `pow` or `**`: every browser rounds those its own way, so one stray call makes the same match play differently on two devices. `node tools/check-maths.mjs` catches strays; files that only make pictures or sound are listed in it and may use anything. (`Math.sqrt`, `floor`, `round`, `min`, `max` and `abs` are exact everywhere and fine.)
 

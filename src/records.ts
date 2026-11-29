@@ -105,6 +105,10 @@ export function chart(ctx: CanvasRenderingContext2D, pts: number[][], x: number,
 
 // ---- the medal toast: a medal earned mid-battle slides in, holds, and slides away ----
 export interface Toast { id: string; t: number; order?: boolean } // t: when it was earned (game.time); order: a weekly order, not a medal
+export function toastWords(q: Toast): [string, string] { // a phone says a toast in its one news line: what it is, and its name
+  const o = q.order ? ORDERS.find((r) => r.id === q.id) : undefined;
+  return o ? [`WEEKLY ORDER +${num(o.xp)} XP`, o.text] : [`${GRADE[MEDAL[q.id].grade]} MEDAL`, MEDAL[q.id].name];
+}
 export function drawToasts(H: Host, toasts: Toast[], x: number, y: number) { // x: their right-hand edge
   const ctx = H.ctx;
   toasts.slice(0, 3).forEach((q, i) => {
