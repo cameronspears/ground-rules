@@ -18,7 +18,7 @@ import { teamColors, TEAMS, ModelDef, VB } from './models';
 import { findPath, sharedPath, roadRoute, pathStats, clear as clearLine } from './path';
 import { Territory } from './territory';
 import { audio, pick, useSide, type Pri } from './audio';
-import { text, textWidth } from './font';
+import { text, textWidth, TOUCH } from './font';
 import { SpriteBatch, type Paint } from './sprites';
 import { Surface, touch } from './surface';
 import { setWords, ownWords } from './west/words';
@@ -1250,12 +1250,20 @@ export class Game {
     el.addEventListener('mouseenter', () => (M.in = true));
     el.addEventListener('mouseleave', () => (M.in = false));
     el.addEventListener('pointerdown', (e) => {
+      const T = this.tch, finger = e.pointerType === 'touch';
+      if (finger) {
+        T.at.set(e.pointerId, [e.clientX, e.clientY]); this.fling = null;
+        if (T.at.size > 1) { this.pinchStart(); return; }
+        T.mode = 'mouse'; this.goFullscreen();
+      }
       [M.x, M.y] = this.framePos(e);
       M.in = true;
       if (this.sound) audio.start();
       if (this.inMenu()) { const hit = this.menuHit(); if (hit) this.menu(hit); return; }
       if (this.state !== 'play') return;
       if (e.button === 1) { M.mid = true; e.preventDefault(); return; }
+      const slot = finger && this.slots.find((sl) => M.hx > sl.x && M.hx < sl.x + sl.w && M.hy > sl.y && M.hy < sl.y + sl.h);
+      if (slot) { T.mode = 'slot'; T.slot = slot.def; T.t0 = performance.now(); return; } // a build button: a tap adds one, a hold takes one off
       if (this.uiClick(e.button)) return;
       const arrow = !this.placing && !this.aiming ? this.arrowHit() : null;
       if (arrow) { // an edge arrow: a click looks there; a right-click sends what's selected (soldiers take the site it points at)
@@ -1263,24 +1271,32 @@ export class Game {
         if (e.button === 2 && this.selected().length) { this.command(sx, sy, false, undefined, this.bldAtScreen(sx, sy)); this.markers.push({ x: arrow.at[0], y: arrow.at[1], t: 0 }); } else if (e.button === 0) this.centre(arrow.at[0], arrow.at[1]);
         audio.click(); return;
       }
+      if (finger && !this.placing && !this.aiming) { T.mode = 'tap'; T.t0 = T.last = performance.now(); T.vx = T.vy = 0; T.x0 = e.clientX; T.y0 = e.clientY; return; } // a finger on the battlefield: wait to see if it taps, drags or holds
       if (this.placing) { if (e.button === 0) { if (this.placing.key === 'derrick') this.orderBlock([this.placeAt(this.placing)]); else this.planFrom = this.groundAt(M.x + this.vx, M.y + this.vy); } else if (this.planFrom) this.planFrom = null; else this.placing = null; return; } // press, drag to plan a line of wall or a block of buildings, let go to order it (a click is one)
       if (this.aiming === 'attack') { if (e.button === 0) this.command(M.x + this.vx, M.y + this.vy, true, undefined, this.bldAtScreen(M.x + this.vx, M.y + this.vy)); this.aiming = null; return; }
       if (this.aiming === 'barrage' || this.aiming === 'orbital') { if (e.button === 0) this.callIn(0, this.aiming, ...this.groundAt(M.x + this.vx, M.y + this.vy)); this.aiming = null; return; } // (AUTOPILOT's call-ins)
       if (this.aiming === 'guard') { if (e.button === 0) this.guardFrom = this.groundAt(M.x + this.vx, M.y + this.vy); else this.aiming = null; return; } // press: a click guards, a drag patrols
       if (e.button === 0) { M.down = true; M.sx = M.x; M.sy = M.y; M.drag = false; }
       if (e.button === 2) {
-        if (this.selBld && CHARGE[this.selBld.type] && this.selBld.team === 0 && !this.selected().length) { // aim the strike or the pulse
-          const [gx, gy] = this.groundAt(M.x + this.vx, M.y + this.vy);
-          if (!this.launch(this.selBld, gx, gy)) this.bark = { who: this.selBld.name, line: `Not ready yet: ${Math.floor(((this.selBld.timer ?? 0) / CHARGE[this.selBld.type]) * 100)}% charged.`, t: 2.5 };
-          else this.markers.push({ x: gx, y: gy, t: 0 });
-        } else if (this.selBld && !this.selected().length) { // a selected building: set where its new units gather
-          const [gx, gy] = this.groundAt(M.x + this.vx, M.y + this.vy);
-          this.setRally(this.selBld, gx, gy); this.markers.push({ x: gx, y: gy, t: 0 }); audio.click();
-        } else if (this.intent(M.x + this.vx, M.y + this.vy).kind === 'move') { M.rdown = true; M.rsx = M.x + this.vx; M.rsy = M.y + this.vy; } // a move waits for the release: it may be a drag
-        else this.command(M.x + this.vx, M.y + this.vy, false, undefined, this.bldAtScreen(M.x + this.vx, M.y + this.vy));
+        if (this.intent(M.x + this.vx, M.y + this.vy).kind === 'move') { M.rdown = true; M.rsx = M.x + this.vx; M.rsy = M.y + this.vy; } // a move waits for the release: it may be a drag
+        else this.rightClick(M.x + this.vx, M.y + this.vy);
       }
     });
     addEventListener('pointermove', (e) => {
+      const T = this.tch;
+      if (e.pointerType === 'touch') {
+        const was = T.at.get(e.pointerId); if (!was) return;
+        T.at.set(e.pointerId, [e.clientX, e.clientY]);
+        if (T.mode === 'pinch') { this.pinchMove(); return; }
+        if (T.mode === 'tap' && dm.hypot(e.clientX - T.x0, e.clientY - T.y0) > 10) T.mode = 'pan';
+        if (T.mode === 'pan') { // the map follows the finger, and remembers how fast it went for the flick
+          const s = this.FW / this.canvas.getBoundingClientRect().width, dx = (was[0] - e.clientX) * s, dy = (was[1] - e.clientY) * s, now = performance.now(), dt = Math.max(0.004, (now - T.last) / 1000);
+          this.pan(dx, dy); this.vx = this.goalX; this.vy = this.goalY;
+          T.vx = T.vx * 0.6 + (dx / dt) * 0.4; T.vy = T.vy * 0.6 + (dy / dt) * 0.4; T.last = now;
+          [M.x, M.y] = this.framePos(e); return;
+        }
+        if (T.mode === 'tap') return;
+      }
       const [x, y] = this.framePos(e);
       if (M.mid) { this.pan(M.x - x, M.y - y); this.vx = this.goalX; this.vy = this.goalY; }
       M.x = x; M.y = y;
@@ -1289,7 +1305,24 @@ export class Game {
       if (M.down && M.onMap) this.minimapJump();
       if (this.inMenu()) { const hit = this.menuHit(); if (hit !== this.menuOver) { this.menuOver = hit; if (hit) audio.blip(); } if (hit) { const i = this.menuItems.findIndex((m) => m.id === hit); if (i >= 0) this.menuHot = i; } } // (a mode card isn't in the list: pointing at one leaves the keyboard's place) // (a blip as the pointer reaches something new)
     });
+    addEventListener('pointercancel', (e) => { // the phone took the touch away (a call, a system swipe): drop it, do nothing
+      const T = this.tch;
+      if (e.pointerType !== 'touch' || !T.at.delete(e.pointerId) || T.at.size) return;
+      T.mode = 'none'; M.in = false; M.down = false; M.drag = false; M.onMap = false; this.planFrom = null; this.guardFrom = null;
+    });
     addEventListener('pointerup', (e) => {
+      const T = this.tch;
+      if (e.pointerType === 'touch') {
+        if (!T.at.delete(e.pointerId) || T.at.size) return; // (a pinch ends when the last finger lifts)
+        const mode = T.mode; T.mode = 'none'; M.in = false; queueMicrotask(() => { M.hx = M.hy = -1e4; }); // (no hover with no finger: the edge of the screen mustn't scroll the map, nor a tip stay up)
+        if (mode === 'pinch' || mode === 'none') return;
+        if (mode === 'pan') { if (performance.now() - T.last < 80 && dm.hypot(T.vx, T.vy) > 60) this.fling = [T.vx, T.vy]; return; }
+        [M.x, M.y] = this.framePos(e);
+        if (mode === 'tap') { this.tapAt(); return; }
+        if (mode === 'slot') { if (T.slot) this.buildClick(T.slot, 0); return; }
+        if (mode === 'hold' && !M.drag) { M.down = false; this.rightClick(M.x + this.vx, M.y + this.vy); return; }
+        // 'mouse', or a hold that dragged a box: the mouse's own release below
+      }
       if (e.button === 0 && this.planFrom && this.placing) { const d = this.placing, from = this.planFrom; if (d.key === 'line') this.orderLine(); /* (while the drag is still known) */ this.planFrom = null; if (d.key === 'line') return; if (d.key === 'wall') { const [ax, ay] = this.placeAt(d, from); this.orderWall([ax, ay], this.placeAt(d)); } else this.orderBlock(this.blockAt(d, from)); }
       if (e.button === 0 && this.aiming === 'guard' && this.guardFrom) {
         const from = this.guardFrom, to = this.groundAt(M.x + this.vx, M.y + this.vy), [ax, ay] = toScreen(from[0], from[1]), [bx, by] = toScreen(to[0], to[1]);
@@ -1306,21 +1339,7 @@ export class Game {
       if (M.drag) {
         const x0 = Math.min(M.sx, M.x) + this.vx, x1 = Math.max(M.sx, M.x) + this.vx, y0 = Math.min(M.sy, M.y) + this.vy, y1 = Math.max(M.sy, M.y) + this.vy;
         this.select(this.units.filter((u) => { const [sx, sy] = this.scr(u); return u.team === 0 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1; }), e.shiftKey);
-      } else {
-        const u = this.unitAt(M.x + this.vx, M.y + this.vy);
-        const now = performance.now();
-        if (u && u.team === 0) {
-          if (now - M.last < 320) this.select(this.units.filter((o) => o.team === 0 && o.type === u.type && this.onScreen(o)), e.shiftKey);
-          else if (e.shiftKey && u.selected) u.selected = false;
-          else this.select([u], e.shiftKey);
-        } else {
-          if (!e.shiftKey) this.select([], false);
-          const b = this.bldAtScreen(M.x + this.vx, M.y + this.vy);
-          this.selBld = b && b.team === 0 && (!CAPTURE[b.type] || b.garrison > 0 || b.type === 'uplink') ? b : null; // (the uplink, held, can be aimed even empty)
-          if (this.selBld) audio.click();
-        }
-        M.last = now;
-      }
+      } else this.clickAt(e.shiftKey);
     });
     // Two-finger swipe (or the mouse wheel) slides the map. Pinching does nothing, so the view
     // never jumps by accident; zoom is on the - and = keys.
@@ -1332,6 +1351,80 @@ export class Game {
     }, { passive: false });
     addEventListener('gesturestart', (e) => e.preventDefault()); // Safari's own pinch-to-zoom
   }
+
+  // a left-click at the pointer: pick your own unit (twice quickly: all of its kind on screen) or building, or nothing
+  clickAt(shift: boolean) {
+    const M = this.mouse, u = this.unitAt(M.x + this.vx, M.y + this.vy), now = performance.now();
+    if (u && u.team === 0) {
+      if (now - M.last < 320) this.select(this.units.filter((o) => o.team === 0 && o.type === u.type && this.onScreen(o)), shift);
+      else if (shift && u.selected) u.selected = false;
+      else this.select([u], shift);
+    } else {
+      if (!shift) this.select([], false);
+      const b = this.bldAtScreen(M.x + this.vx, M.y + this.vy);
+      this.selBld = b && b.team === 0 && (!CAPTURE[b.type] || b.garrison > 0 || b.type === 'uplink') ? b : null; // (the uplink, held, can be aimed even empty)
+      if (this.selBld) audio.click();
+    }
+    M.last = now;
+  }
+  // a right-click at this map point, short of a drag: a selected building aims its strike or sets where its units gather; units take the order
+  rightClick(px: number, py: number) {
+    const b = this.selBld;
+    if (b && b.team === 0 && !this.selected().length) {
+      const [gx, gy] = this.groundAt(px, py);
+      if (!CHARGE[b.type]) { this.setRally(b, gx, gy); this.markers.push({ x: gx, y: gy, t: 0 }); audio.click(); }
+      else if (!this.launch(b, gx, gy)) this.bark = { who: b.name, line: `Not ready yet: ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}% charged.`, t: 2.5 };
+      else this.markers.push({ x: gx, y: gy, t: 0 });
+    } else this.command(px, py, false, undefined, this.bldAtScreen(px, py));
+  }
+
+  // ------------------------------------------------------------------ touch
+  // A finger is not a mouse, so on the battlefield it gets its own grammar. One finger: a tap picks your own unit
+  // (twice: all of its kind on screen), or sends what's selected there, as a right-click would (move, attack, capture,
+  // build; a plain move onto your own building picks the building instead); a drag slides the map and a flick carries on;
+  // a press held still until its ring fills, then dragged, boxes units in, or let go, is a right-click (a rally point, a
+  // strike). Two fingers slide the map and pinch to zoom. On the side panel, and while placing or aiming, it's a left button.
+  tch = { mode: 'none' as 'none' | 'mouse' | 'tap' | 'pan' | 'hold' | 'pinch' | 'slot', slot: null as BuildDef | null, at: new Map<number, [number, number]>(), t0: 0, x0: 0, y0: 0, last: 0, vx: 0, vy: 0, d0: 0, mx: 0, my: 0 };
+  fling: [number, number] | null = null; // the map still sliding after a flick (map pixels a second)
+  tapAt() {
+    const px = this.mouse.x + this.vx, py = this.mouse.y + this.vy, u = this.unitAt(px, py), b = this.bldAtScreen(px, py), kind = this.intent(px, py).kind;
+    const job = kind === 'capture' || kind === 'enter' || kind === 'build' || kind === 'repair'; // (your soldier standing in front of a building: the tap is for the building)
+    const strike = !this.selected().length && this.selBld?.team === 0 && CHARGE[this.selBld.type] && u?.team !== 0 && b?.team !== 0; // (a selected uplink, EMP or herd: picked to be aimed, so the tap aims it)
+    if (strike) this.rightClick(px, py);
+    else if (!this.selected().length || (u?.team === 0 && !job) || (kind === 'move' && b?.team === 0)) this.clickAt(false);
+    else this.command(px, py, false, undefined, b);
+  }
+  // a held finger that hasn't moved becomes a box (or a right-click, if let go); on a build button, it takes one off: called every frame
+  touchHold() {
+    const T = this.tch, M = this.mouse;
+    if ((T.mode !== 'tap' && T.mode !== 'slot') || performance.now() - T.t0 < 420) return;
+    if (T.mode === 'slot') { T.mode = 'mouse'; if (T.slot) this.buildClick(T.slot, 2); navigator.vibrate?.(12); return; }
+    T.mode = 'hold'; M.down = true; M.sx = M.x; M.sy = M.y; M.drag = false;
+    navigator.vibrate?.(12);
+  }
+  pinchStart() {
+    const T = this.tch, M = this.mouse, [[ax, ay], [bx, by]] = [...T.at.values()];
+    M.down = false; M.drag = false; M.onMap = false; this.planFrom = null; this.guardFrom = null; // (a box or a plan half-drawn is dropped: two fingers mean the map)
+    T.mode = 'pinch'; T.d0 = dm.hypot(bx - ax, by - ay); T.mx = (ax + bx) / 2; T.my = (ay + by) / 2;
+  }
+  pinchMove() {
+    const T = this.tch, [[ax, ay], [bx, by]] = [...T.at.values()], mx = (ax + bx) / 2, my = (ay + by) / 2, d = dm.hypot(bx - ax, by - ay);
+    const r = this.canvas.getBoundingClientRect(), s = this.FW / r.width;
+    this.pan((T.mx - mx) * s, (T.my - my) * s); this.vx = this.goalX; this.vy = this.goalY; T.mx = mx; T.my = my;
+    const step = d > T.d0 * 1.35 ? 1 : d < T.d0 / 1.35 ? -1 : 0; // zoom comes in whole steps (part pixels would make the art shimmer)
+    if (!step) return;
+    T.d0 = d;
+    const wx = this.vx + (mx - r.left) * s, wy = this.vy + (my - r.top) * s; // the ground between the fingers stays between them
+    this.zoom(step);
+    const r2 = this.canvas.getBoundingClientRect(), s2 = this.FW / r2.width;
+    this.goalX = this.vx = wx - (mx - r2.left) * s2; this.goalY = this.vy = wy - (my - r2.top) * s2;
+  }
+  goFullscreen() { // a phone's browser bars take a fifth of a short screen: the first touch asks for all of it, sideways (where the phone allows)
+    if (this.askedFull || !matchMedia('(pointer: coarse)').matches) return;
+    this.askedFull = true;
+    document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {});
+  }
+  askedFull = false;
 
   setRally(b: Bld, gx: number, gy: number) { b.rally = [gx, gy]; }
   menu(id: string) {
@@ -1892,6 +1985,9 @@ export class Game {
     if (this.keys.has('ArrowUp')) my--; if (this.keys.has('ArrowDown')) my++;
     if (M.in && !M.down) { if (M.x < 3) mx--; if (M.x > this.FW - 3) mx++; if (M.y < 3) my--; if (M.y > this.FH - 3) my++; }
     if (mx || my) this.pan(mx * sp, my * sp);
+    this.touchHold();
+    const f = this.fling;
+    if (f) { this.pan(f[0] * dt, f[1] * dt); const k = dm.exp(-dt * 5); f[0] *= k; f[1] *= k; if (dm.hypot(f[0], f[1]) < 20) this.fling = null; }
     this.traceLine();
     this.goalX = Math.max(CAM.x0 - 8, Math.min(CAM.x0 + CAM.w - this.worldW() + 8, this.goalX)); // the camera keeps to the playable rectangle
     this.goalY = Math.max(CAM.y0 - 24, Math.min(CAM.y0 + CAM.h - this.FH + 8, this.goalY));
@@ -2766,6 +2862,8 @@ export class Game {
       ctx.fillStyle = C.gold; ctx.fillRect(Math.round(bx - vx) - 2, Math.round(by - vy) - 2, 5, 5);
     }
     if (this.selBld?.rally) { const [rx, ry] = this.scr({ x: this.selBld.rally[0], y: this.selBld.rally[1] }); ctx.fillStyle = C.ok; ctx.fillRect(Math.round(rx - vx), Math.round(ry - vy) - 8, 1, 8); ctx.fillRect(Math.round(rx - vx) + 1, Math.round(ry - vy) - 8, 4, 3); }
+    const held = this.tch.mode === 'tap' ? (performance.now() - this.tch.t0 - 120) / 300 : 0; // a still finger: a ring fills until it holds
+    if (held > 0) { ctx.strokeStyle = C.gold; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(Math.round(M.x) + 0.5, Math.round(M.y) + 0.5, 9, -Math.PI / 2, -Math.PI / 2 + Math.min(1, held) * Math.PI * 2); ctx.stroke(); }
     let cursorKind: 'arrow' | 'move' | 'select' | 'busy' | 'attack' | 'amove' | 'build' | 'capture' = 'arrow', hoverName = '', verb = '', hoverBody = '';
     if (M.in) {
       const over = this.state === 'play' && this.inView(M.y) ? this.unitAt(M.x + vx, M.y + vy) : null;
@@ -5430,7 +5528,11 @@ export class Game {
     text(ctx, t, Math.round((FW - w) / 2), y, C.gold, s, C.ink);
     const menuEnd = this.drawMenu(Math.round(FW / 2), y + 28);
     // the controls, on a card under the menu: the mouse is all you need; a few keys are quicker, if you like
-    const groups: [string, [string, string][]][] = [
+    const groups: [string, [string, string][]][] = TOUCH ? [
+      ['A FINGER IS ALL YOU NEED', [['TAP', 'PICK A UNIT OR A BUILDING'], ['TAP TWICE', 'EVERY ONE OF THAT TYPE IN VIEW'], ['THEN TAP THE MAP', 'MOVE, ATTACK, CAPTURE, BUILD, REPAIR'],
+        ['DRAG / FLICK', 'SLIDE THE MAP'], ['PINCH', 'ZOOM IN AND OUT'], ['HOLD, THEN DRAG', 'BOX A GROUP OF UNITS IN'], ['HOLD THE MAP', 'A PICKED BUILDING SENDS ITS UNITS THERE'],
+        ['HOLD A BUILD BUTTON', 'TAKE ONE OFF THE QUEUE'], ['DIVISION CARD', 'PICK IT (TAP AGAIN: GO THERE)']]],
+    ] : [
       ['THE MOUSE IS ALL YOU NEED', [['CLICK / DRAG', 'SELECT UNITS OR A BUILDING'], ['DOUBLE-CLICK', 'EVERY ONE OF THAT TYPE IN VIEW'], ['RIGHT-CLICK', 'MOVE, ATTACK, BUILD, REPAIR'],
         ['DRAG A BUILDING', 'PLACE A ROW OR A BLOCK OF THEM'], ['DIVISION CARD', 'PICK IT (CLICK AGAIN: GO THERE)'], ['COMPANY CHIP', 'PICK JUST THAT COMPANY']]],
       ['SHORTCUTS, IF YOU LIKE', [['1 - 5', 'PICK A DIVISION'], ['A', 'ATTACK-MOVE'], ['S', 'STOP'], ['R', 'RETREAT HOME TO HEAL'], ['G', 'GUARD A SPOT OR BUILDING, OR DRAG A PATROL'],
@@ -6184,7 +6286,7 @@ export class Game {
     audio.click();
     if (d.kind === 'structure') {
       this.planFrom = null; // a fresh pick starts a fresh drag (a drag begun before Escape or a right-click laid sites from that old press to the panel)
-      if (btn === 2) { this.placing = null; return; }
+      if (btn === 2 || this.placing === d) { this.placing = null; return; } // (picking it again puts it away: a finger has no right button)
       if (this.available(d)) this.placing = d; // put the foundation down; a builder does the rest
       else this.bark = { who: d.name, line: this.tipFor(d), t: 3 };
       return;
