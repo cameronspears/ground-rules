@@ -16,7 +16,6 @@ SFX = [  # (key, group, name, when it plays, prompt, seconds, takes)
   ('boom_l', 'Explosions', 'Big explosion', 'bombs, buildings, orbital strike', 'Large explosion on a battlefield, deep punchy blast, rumble and falling debris', 3.5, 2),
   ('collapse', 'Explosions', 'Building collapse', 'a building destroyed', 'Concrete building collapsing, crumbling walls and rubble crashing down', 4.5, 2),
   ('bridge', 'Explosions', 'Bridge collapse', 'a bridge blown', 'Steel and stone bridge collapsing into a river, groaning metal, crash and big water splash', 4.5, 1),
-  ('dam', 'Explosions', 'Dam bursting', 'a dam blown', 'Dam wall bursting, deep crack then a huge rush of water flooding', 6.0, 1),
   ('tree', 'World', 'Tree falling', 'a tree knocked down', 'A single tree trunk snapping with a sharp woody crack, a short creak as it leans, then a deep soft thump as it lands on grass. Dry, outdoors, no rain, no water', 2.5, 3),
   ('crush', 'World', 'Crushed by treads', 'vehicles running over fences, soldiers or wrecks', 'Heavy tank tread crushing wood and metal debris, crunch', 1.0, 2),
   ('fire', 'World', 'Fire (loop)', 'burning buildings and wrecks near the camera', 'Crackling fire burning, steady, seamless loop', 6.0, 1),

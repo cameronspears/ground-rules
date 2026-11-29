@@ -44,7 +44,7 @@ function keepForGood() { try { if (typeof document !== 'undefined') void navigat
 
 export const LEVELS = ['easy', 'normal', 'hard', 'brutal'];
 const atLeast = (level: string, min: string) => LEVELS.indexOf(level) >= LEVELS.indexOf(min);
-const SUMMED = ['caps', 'crates', 'drops', 'bounties', 'dams', 'bridges', 'hearts', 'strikes', 'pulses', 'flanks', 'vets', 'elites', 'earned'] as const;
+const SUMMED = ['caps', 'crates', 'drops', 'bounties', 'bridges', 'hearts', 'strikes', 'pulses', 'flanks', 'vets', 'elites', 'earned'] as const;
 export const ROSTER = ['builder', 'harvester', 'rifle', 'rocket', 'grenadier', 'scout', 'quad', 'tank', 'artillery', 'gunship', 'bomber', 'colossus'];
 const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
 export const realTime = (st: Stats, pace: number) => st.time / pace;
@@ -92,7 +92,6 @@ export const MEDALS: Medal[] = [
 
   { id: 'orbit', name: 'FROM ORBIT', how: 'FIRE AN ORBITAL STRIKE (HOLD THE UPLINK IN THE CITADEL).', grade: 1, group: 'BIG MOMENTS', test: (k) => yes((k.c.tot.strikes ?? 0) > 0) },
   { id: 'emp', name: 'LIGHTS OUT', how: 'FIRE AN EMP PULSE.', grade: 1, group: 'BIG MOMENTS', test: (k) => yes((k.c.tot.pulses ?? 0) > 0) },
-  { id: 'dam', name: 'DAM BUSTER', how: 'BLOW A DAM (ATTACK, THEN CLICK IT).', grade: 2, group: 'BIG MOMENTS', test: (k) => yes((k.c.tot.dams ?? 0) > 0) },
   { id: 'bridge', name: 'A BRIDGE TOO FAR', how: 'BLOW A BRIDGE.', grade: 1, group: 'BIG MOMENTS', test: (k) => yes((k.c.tot.bridges ?? 0) > 0) },
   { id: 'drop', name: 'FIRST TO THE DROP', how: 'CLAIM A WAR MACHINE FROM A SUPPLY DROP.', grade: 1, group: 'BIG MOMENTS', test: (k) => yes((k.c.tot.drops ?? 0) > 0) },
   { id: 'bounty', name: 'BOUNTY HUNTER', how: 'CLEAR A MARAUDER CAMP.', grade: 1, group: 'BIG MOMENTS', test: (k) => yes((k.c.tot.bounties ?? 0) > 0) },
@@ -190,7 +189,6 @@ export const ORDERS: Order[] = [
   { id: 'drops2', text: 'CLAIM 2 SUPPLY-DROP WAR MACHINES IN ONE BATTLE', xp: 600, test: (st) => tally(st.drops, 2) },
   { id: 'vets20', text: 'MAKE 20 VETERANS IN ONE BATTLE', xp: 500, test: (st) => tally(st.vets, 20) },
   { id: 'elite3', text: '3 UNITS MAKE ELITE IN ONE BATTLE', xp: 700, test: (st) => tally(st.elites, 3) },
-  { id: 'dam', text: 'BLOW A DAM', xp: 600, test: (st) => tally(st.dams, 1) },
   { id: 'orbit', text: 'FIRE AN ORBITAL STRIKE', xp: 600, test: (st) => tally(st.strikes, 1) },
   { id: 'flank50', text: 'LAND 50 SIDE OR REAR HITS ON ARMOUR IN ONE BATTLE', xp: 500, test: (st) => tally(st.flanks, 50) },
   { id: 'army100', text: 'FIELD 100 FIGHTING UNITS AT ONCE', xp: 500, test: (st) => tally(st.peakArmy, 100) },

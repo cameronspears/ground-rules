@@ -1,9 +1,8 @@
 // The game: a big painted map, pre-rendered pixel sprites, and the pixel-art interface,
 // all drawn into one small frame that is blown up with hard square pixels.
 import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
-import { Terrain, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask, WATER_A } from './terrain';
+import { Terrain, seedFrom, seedKey, randomSeed, desert, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask, WATER_A } from './terrain';
 import { hash3 } from './hash';
-const vnoise2 = (x: number, y: number) => (dm.sin(x * 0.11 + dm.sin(y * 0.07) * 2) + dm.sin(y * 0.09 + dm.sin(x * 0.05) * 2)) * 0.25 + 0.5; // a cheap wavy pattern for new water
 import { bake, facing, Sprite, LIT_FALL, SUNS, bakeFrames, turned } from './bake';
 import { ART, CIVIC, LIFE, BASE, SWARM, pine, broadleaf, stump } from './art';
 import { WILD, NATIONS, EXTRAS, saguaro, sagebrush, TITAN_STRIDE } from './west';
@@ -162,15 +161,15 @@ export function newStats() {
   return {
     built: [0, 0, 0, 0, 0, 0], lost: [0, 0, 0, 0, 0, 0], razed: [0, 0, 0, 0, 0, 0], time: 0,
     made: {} as Record<string, number>, kills: {} as Record<string, number>, slain: {} as Record<string, number>, fell: {} as Record<string, number>, // made: you trained; kills: by your kind that did it; slain: enemies by kind; fell: yours lost
-    uplinkT: 0, caps: 0, crates: 0, drops: 0, bounties: 0, dams: 0, bridges: 0, hearts: 0, strikes: 0, pulses: 0, flanks: 0, vets: 0, elites: 0, bldsLost: 0, earned: 0, scrap: 0, // hearts: enemy Field Commands brought down; strikes: orbital, pulses: EMP
+    uplinkT: 0, caps: 0, crates: 0, drops: 0, bounties: 0, bridges: 0, hearts: 0, strikes: 0, pulses: 0, flanks: 0, vets: 0, elites: 0, bldsLost: 0, earned: 0, scrap: 0, // hearts: enemy Field Commands brought down; strikes: orbital, pulses: EMP
     peakArmy: 0, peakLand: 0, peakHubs: 0, low: 99, // low: your army's worth against the strongest enemy's at its worst (after minute 5)
     mvp: { type: '', kills: 0, rank: 0, id: 0 }, chart: [] as number[][], // chart: [seconds, your army's worth, the strongest enemy's, your land %, theirs]
   };
 }
 export type Stats = ReturnType<typeof newStats>;
 const SAVED = ['time', 'stats', 'challenge', 'level', 'mode', 'ally', 'out', 'vx', 'vy', 'goalX', 'goalY', 'divisions', 'divT', 'prods', 'powers', 'seen', 'idleCycle', 'jobSeq', 'waitNo', 'placing', 'selBld', 'buildTab',
-  'endCheck', 'vis', 'town', 'fort', 'fallen', 'reshaped', 'strikes', 'shells', 'crates', 'claimT', 'crateT', 'prize', 'prizeT', 'prizeN', 'twister', 'twisterT', 'claims', 'factions', 'stampedes', 'hadHub', 'lastStand', 'raided', 'lastLinked', 'lastHubs', 'cutT',
-  'burning', 'fireT', 'dams', 'drains', 'recedes', 'floodMask', 'floods', 'camps', 'marauderT', 'cloakT', 'told', 'goalDone', 'idleCash', 'unlockT', 'okBefore', 'rules', 'endWhy', 'points'];
+  'endCheck', 'vis', 'town', 'fort', 'fallen', 'reshaped', 'strikes', 'shells', 'crates', 'claimT', 'crateT', 'prize', 'prizeT', 'prizeN', 'claims', 'factions', 'stampedes', 'hadHub', 'lastStand', 'raided', 'lastLinked', 'lastHubs', 'cutT',
+  'burning', 'fireT', 'camps', 'marauderT', 'cloakT', 'told', 'goalDone', 'idleCash', 'unlockT', 'okBefore', 'rules', 'endWhy', 'points'];
 const ROOMY = 80; // squares a unit must be able to reach for its spot to count as open ground, not a pocket
 // the squares a sight of r squares covers, as offsets (dx, dy, dx, dy ...), made once for each r
 const DISCS: number[][] = [];
@@ -214,9 +213,6 @@ const NATION_NEEDS: Record<string, string[]> = { barracks: [], depot: ['barracks
 const NATION_LAND = 1.25, LODGE_COST = 0.8, LODGE_SPEED = 1.5;
 const PACK_T = 10; // seconds the Council Camp takes to pack up, and to set up again
 const GOLD_STRIKE = [3000, 5000, 8000], CLAIM_R = 3; // WILD WEST: each gold rush's claim, worth more each time round, and its reach in squares
-const TWISTER_WARN = 40, TWISTER_SPEED = 18, TWISTER_R = 40; // WILD WEST: seconds of warning, its pace (a soldier walks 21-24), how far round it tears
-const WEST_TWISTER_SOUND = 'twister';
-type TwisterPick = { cx: number; cy: number; dx: number; dy: number; score: number };
 const DAY_LEN = 720, DAY_START = 0.32, SUN_STEPS = 200; // a full day and night: 12 minutes (a shadow moves one step every 1.8 seconds)
 // the day's three suns (bake.ts SUNS) on the turned ground: toward the sun along the ground x and y, and up
 const SUN_GROUND = SUNS.map((v) => [YC * v.x + YS * v.z, -YS * v.x + YC * v.z, v.y]);
@@ -266,8 +262,8 @@ const MODES: Record<string, Rules> = {
   standard: { name: 'STANDARD', tag: 'THE FULL WAR', icon: 'fieldCommand', note: 'THE GAME AS DESIGNED. SUGGESTED.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
   sandbox: { name: 'SANDBOX', tag: 'BUILD ANYTHING', icon: 'builder', note: 'EASY FUN: ENDLESS MONEY, INSTANT BUILDING, EVERY BUILDING UNLOCKED AND THE WHOLE MAP IN VIEW. BUILD ANYTHING.', goal: 'ENDLESS MONEY. BUILD ANYTHING.', build: 20, endless: true, see: true, unlock: true },
   blitz: { name: 'BLITZ', tag: '10-MINUTE WAR', icon: 'scout', note: 'A 10-MINUTE WAR: EVERYTHING RUNS THREE TIMES AS FAST FOR EVERY SIDE, AND WHOEVER HOLDS THE MOST GROUND WHEN THE CLOCK RUNS OUT WINS.', goal: 'MOST GROUND IN 10 MINUTES WINS', pace: 3, clock: 600 },
-  autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS, STRIKES AND DAMS ONLY YOU CAN USE.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
-  west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT, TWISTERS AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: '' },
+  autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS AND STRIKES ONLY YOU CAN USE.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
+  west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: '' },
   nightmare: { name: 'NIGHTMARE', tag: 'SURVIVE', icon: 'colossus', note: 'HOW LONG CAN YOU LAST? THE ENEMY EARNS TRIPLE, HITS HALF AGAIN AS HARD, AND YOU GET NO LAST STAND. YOUR BEST TIME IS KEPT.', goal: 'SURVIVE AS LONG AS YOU CAN', survive: true, earn: 3, start: 2, hit: 1.5, sudden: true },
 };
 // How each mode's card looks on the New Game page: its sky (top band first), its ground (fill, top edge) and its colour
@@ -341,7 +337,6 @@ const CAPTURE: Record<string, { name: string; tip: string; garrison?: number }> 
   uplink: { name: 'Orbital Uplink', tip: 'CAPTURE AND HOLD IT WITH SOLDIERS: IT CHARGES AN ORBITAL STRIKE EVERY 3 MINUTES. THEN SELECT IT AND RIGHT-CLICK A TARGET.' },
   townHall: { name: 'Town Hall', tip: 'CAPTURE IT WITH SOLDIERS: THE TOWN TRADES WITH YOU, $5 A SECOND.' },
   powerPlant: { name: 'Power Plant', tip: 'CAPTURE IT WITH SOLDIERS: +250 FREE POWER WHILE YOU HOLD IT.' },
-  dam: { name: 'Hydro Dam', tip: 'IT HOLDS BACK A LAKE. RIGHT-CLICK IT WITH SOLDIERS TO CAPTURE IT: +400 FREE POWER. TO BLOW IT UP, PRESS ATTACK AND CLICK IT (TANKS, ROCKETS, FIELD GUNS AND BOMBERS CAN): THE LAKE FLOODS THE VALLEY BELOW.' },
   commTower: { name: 'Comm Tower', tip: 'CAPTURE IT WITH SOLDIERS: YOU SEE FAR ACROSS THE MAP.' },
   repairYard: { name: 'Repair Yard', tip: 'CAPTURE IT WITH SOLDIERS: IT REPAIRS YOUR UNITS PARKED NEARBY.' },
 };
@@ -433,7 +428,7 @@ class Unit {
   spot: [number, number] | null = null; // riding: its own place at the end of the march (once off, it walks there, into the soldiers' row)
   ride: Unit | null = null; seat = 0; riders: Unit[] = []; wave: { members: Unit[]; first: number } | null = null; mopUp: [number, number] | null = null; gather: { members: Unit[]; first: number; go: [number, number]; released: boolean } | null = null; // infantry riding on a vehicle for a long march (and the vehicle's passengers)
   buildSite: Bld | null = null; hold = false; rest = 0; moved = false; // builders: the construction site they're working on; hold: sent somewhere by you, so it rests there a while (until rest) before taking the next job // waypoints still to visit; group pace (0 = own speed)
-  flashAt = -99; stepN = 0; dodgeT = 0; // when a blast last hit it (it flashes white); the Colossus's footstep count; (WILD WEST) until when it's stepping out of a twister's way
+  flashAt = -99; stepN = 0; // when a blast last hit it (it flashes white); the Colossus's footstep count
   px = NaN; py = NaN; qx = NaN; qy = NaN; // where it stood when the last two steps finished (drawn sliding from one to the other: see render)
   lx = NaN; ly = NaN; fwd = 0; lurch = 0; lurchV = 0; // vehicles (looks only): where it was last frame, its speed ahead, and the hull rocking on its springs (pixels along its heading)
   cloak = 0; firedAt = -99; // cloak: which alliances can't see it right now (a bit each); firedAt: when it last shot
@@ -448,7 +443,7 @@ class Unit {
 interface Tree { x: number; y: number; v: number; fall: number; dir: number; i: number } // i: its place in the map's own list (for saving)
 interface Bld { gone?: boolean; job?: number; failedBy?: Set<Unit>; blocked?: number; type: string; team: number; cx: number; cy: number; w: number; h: number; name: string; garrison: number; timer: number; rise: number; rally: [number, number] | null; pw?: number;
   hp: number; max: number; reload: number; tHead: number; target: Unit | Bld | null; dying: number; seen?: boolean;
-  cleared?: boolean; drive?: boolean; face?: number; holder?: number; ammo?: number; idle?: number; hitAt?: number; stun?: number; burn?: number; camp?: 'packing' | 'pitching' } // hitAt: when a blast last hit it (it shudders) // idle: seconds a marked site has waited for a builder // interceptors in stock
+  cleared?: boolean; drive?: boolean; holder?: number; ammo?: number; idle?: number; hitAt?: number; stun?: number; burn?: number; camp?: 'packing' | 'pitching' } // hitAt: when a blast last hit it (it shudders) // idle: seconds a marked site has waited for a builder // interceptors in stock
 // Civilians, cars and animals going about their day.
 interface Division { units: Unit[]; fresh: Unit[]; since: number; feed: boolean; companies: Unit[][]; attack?: boolean } // attack: pushing on the enemy on its own (ATK) // companies: its units in groups of up to 8, by the kind of factory that made them
 interface Agent { kind: string; x: number; y: number; heading: number; look: Sprite[]; speed: number; home: [number, number]; goal: [number, number] | null; wait: number; scared: number; route?: [number, number][]; ri?: number; dir?: number; step: number; hidden?: number; shelter?: boolean; doors?: [number, number][]; streets?: (ax: number, ay: number, bx: number, by: number) => [number, number][]; stuckT?: number; tries?: number; lx?: number; ly?: number } // hidden: sheltering indoors; shelter: running for a door
@@ -563,7 +558,7 @@ export class Game {
   hud = document.createElement('canvas');
   hctx = this.hud.getContext('2d')!;
   kH = 3; HW = 640; HH = 360;
-  seed = (() => { let s = 0; try { s = Number(sessionStorage.getItem('conquer-seed')); sessionStorage.removeItem('conquer-seed'); } catch {} return s || Number(new URLSearchParams(location.search).get('seed')) || (Math.random() * 1e9) | 0; })(); // a new map every game (?seed=N in the address picks one, for testing; a save being loaded hands its own over)
+  seed: string = (() => { let s = ''; try { s = sessionStorage.getItem('conquer-seed') ?? ''; sessionStorage.removeItem('conquer-seed'); } catch {} const q = new URLSearchParams(location.search).get('seed'); return s ? seedKey(s) : q ? seedFrom(q) : randomSeed(); })(); // a new map every game, from a 64-bit seed (?seed= in the address picks one, a number or a word; a save being loaded, a restart or a typed seed hands its own over)
   players = storedPlayers();
   terrain = ((t0) => { const t = new Terrain(this.seed, this.players); genMs = Math.round(performance.now() - t0); return t; })(performance.now());
   ground0 = GROUND.map((k) => this.terrain[k].slice()); // the map's tables as made: a save keeps only what play changed
@@ -667,7 +662,10 @@ export class Game {
   // The title is one screen: the modes, the new game's choices (each explained as you point at it), START, and beside it
   // the likeliest other step (carry on, or learn to play); the rest as links. In a game the menu only holds what makes
   // sense there: no changing the money mid-war.
-  titlePage: 'home' | 'setup' = 'home'; // the title's two pages: the front page, or the new game's settings
+  titlePage: 'home' | 'setup' = (() => { try { const p = sessionStorage.getItem('conquer-page'); sessionStorage.removeItem('conquer-page'); return p === 'setup' ? 'setup' : 'home'; } catch { return 'home'; } })(); // the title's two pages: the front page, or the new game's settings (where a new map, or a typed seed, comes back to)
+  seedEdit: string | null = null; // a seed being typed on the settings page (null: not typing)
+  // load the page again on the same map (a new size or number of sides, or a restart), or on another seed
+  reload(seed: string, skip: boolean, page?: 'setup') { try { sessionStorage.setItem('conquer-seed', String(seed)); sessionStorage.setItem('conquer-skip', skip ? '1' : ''); if (page) sessionStorage.setItem('conquer-page', page); } catch {} location.reload(); }
   sizeName() { return ({ [SIZES[0]]: 'MEDIUM', [SIZES[1]]: 'LARGE', [SIZES[2]]: 'HUGE' } as Record<number, string>)[this.size] ?? 'LARGE'; }
   learned() { try { return localStorage.getItem('conquer-learned') === '1'; } catch { return false; } }
   get menuItems(): { id: string; label: string; note?: string }[] {
@@ -675,7 +673,7 @@ export class Game {
     const sound = { id: 'sound', label: `SOUND: ${VOLUMES[this.volume][0]}`, note: 'HOW LOUD THE GAME IS: OFF, QUIET, NORMAL OR LOUD.' };
     const bright = { id: 'brightness', label: `BRIGHTNESS: ${BRIGHTS[this.brightness][0]}`, note: 'BRIGHTER IF YOUR SCREEN OR ROOM MAKES THE BATTLEFIELD HARD TO SEE.' };
     if (this.state === 'title') {
-      const LEVEL_NOTE: Record<string, string> = { easy: 'A GENTLE ENEMY: SMALL ATTACKS NOW AND THEN, FROM MINUTE 10. SUGGESTED FOR YOUR FIRST GAMES.', normal: 'A REAL OPPONENT: IT ATTACKS EVERY FEW MINUTES WITH EVERYTHING IT HAS, AND BLOWS DAMS.', hard: 'FAST AND WIDE AWAKE: IT FLANKS, ANSWERS EVERY RAID AND PRESSES WHEN IT SEES YOU WEAK.', brutal: 'RELENTLESS AND RUTHLESS. FOR WHEN HARD IS EASY.' };
+      const LEVEL_NOTE: Record<string, string> = { easy: 'A GENTLE ENEMY: SMALL ATTACKS NOW AND THEN, FROM MINUTE 10. SUGGESTED FOR YOUR FIRST GAMES.', normal: 'A REAL OPPONENT: IT ATTACKS EVERY FEW MINUTES WITH EVERYTHING IT HAS.', hard: 'FAST AND WIDE AWAKE: IT FLANKS, ANSWERS EVERY RAID AND PRESSES WHEN IT SEES YOU WEAK.', brutal: 'RELENTLESS AND RUTHLESS. FOR WHEN HARD IS EASY.' };
       const PLAN_NOTE: Record<string, string> = { random: 'THE ENEMY PICKS ITS OWN WAY TO WIN: YOU FIND OUT WHEN IT ARRIVES.', armour: 'THE ENEMY BUILDS TANKS.', air: 'THE ENEMY BUILDS GUNSHIPS AND BOMBERS: HAVE ANTI-AIRCRAFT READY.', siege: 'THE ENEMY BUILDS FIELD GUNS TO BREAK DEFENCES: A RADAR LETS YOUR CANNONS ANSWER.', colossus: 'THE ENEMY SAVES UP FOR A GIANT SUPER-UNIT.' };
       const learn = { id: 'learn', label: 'LEARN TO PLAY', note: `A GUIDED FIRST GAME AGAINST AN ENEMY THAT WAITS: BUILD, TRAIN, TAKE GROUND, FIGHT. ABOUT TEN MINUTES.${this.learned() ? '' : ' SUGGESTED: START HERE.'}` };
       const deploy = { id: 'deploy', label: this.rules === 'standard' ? 'START' : `START ${this.R.name}`, note: '' }, newHere = !this.learned() && !this.loadItems().length;
@@ -689,7 +687,8 @@ export class Game {
         { id: 'size', label: `MAP: ${this.sizeName()}`, note: 'A BIGGER MAP MEANS MORE ROOM AND MORE TIME BEFORE THE FIRST FIGHT. LARGE IS SUGGESTED.' },
         ...(this.R.endless ? [] : [{ id: 'money', label: `MONEY: $${this.money}`, note: 'WHAT EVERY SIDE STARTS WITH. MORE MONEY MEANS A FASTER, BIGGER START FOR EVERYONE.' }]), // (SANDBOX never runs out)
         { id: 'hints', label: `HINTS: ${this.hints ? 'ON' : 'OFF'}`, note: 'THE NEXT-STEPS LIST AND TIPS WHILE YOU PLAY. SUGGESTED ON UNTIL YOU KNOW YOUR WAY ROUND.' },
-        { id: 'newmap', label: 'NEW MAP', note: 'MAKE A DIFFERENT MAP TO PLAY ON.' },
+        { id: 'newmap', label: `THIS MAP: ${this.terrain.kind.name}`, note: `${this.terrain.kind.rare === 'COMMON' ? '' : `${this.terrain.kind.rare}: `}${this.terrain.kind.note} CLICK FOR A NEW MAP: MOST ARE CLASSIC, A FEW ARE RARE, AND NOW AND THEN ONE IS LEGENDARY.` },
+        { id: 'seed', label: `MAP SEED: ${this.seedEdit ?? this.seed}`, note: this.seedEdit !== null ? 'TYPE A NUMBER (UP TO 19 DIGITS) OR ANY WORDS, THEN PRESS ENTER. ESC TO CANCEL. LEAVE IT EMPTY FOR A RANDOM MAP.' : 'ONE OF 18 QUINTILLION WORLDS. THE SAME SEED ALWAYS MAKES THE SAME MAP: SHARE ONE, OR PLAY A GOOD ONE AGAIN. CLICK TO TYPE ONE: A NUMBER, OR ANY WORDS.' },
         sound, bright,
         { id: 'home', label: 'BACK', note: 'BACK TO THE FRONT PAGE. YOUR SETTINGS ARE KEPT.' }, deploy,
       ];
@@ -778,7 +777,7 @@ export class Game {
     });
     jobs.push(() => { this.stumpLook = bake(stump(), 'body')[0]; });
     for (const [key, make] of Object.entries(CIVIC)) jobs.push(() => {
-      const def = model(key, make)(), teams = CAPTURE[key] || /^dam\d$/.test(key) ? [...this.sides, 2] : [2]; // (a whole dam can be captured: drawn in every side's colours)
+      const def = model(key, make)(), teams = CAPTURE[key] ? [...this.sides, 2] : [2];
       for (const team of teams) { const o = { team: TEAMS[team], yaw: YAW, lit: true }; const body = bake(def, 'body', o); this.looks[key + team] = { def, body, frames: bakeFrames(def, body, o) }; }
     });
     for (const [key, make] of Object.entries(BASE)) later.push({ keys: [...(['guardTower', 'emplacement'].includes(key) ? [...this.sides, MARAUDER] : this.sides).map((tm) => key + tm), 'icon:' + key], run: () => {
@@ -883,7 +882,7 @@ export class Game {
 
   // Each bridge is a neutral structure over its deck: anyone may blow it (on purpose), and it falls
   // into the river taking whatever is on it; any side's builders may rebuild it where it stood.
-  lookKey(b: Bld) { return (b.type === 'dam' || b.type === 'damRuin' ? b.type + (b.face ?? 0) : b.type) + b.team; } // which baked picture a building uses (a dam, whole or breached, faces the way its water runs)
+  lookKey(b: Bld) { return b.type + b.team; } // which baked picture a building uses
   addBridges() {
     const t = this.terrain;
     for (const bx of t.bridgeCols) {
@@ -895,7 +894,7 @@ export class Game {
     }
   }
   fallen: { cx: number; cy: number; w: number; h: number; cells: [number, number][] }[] = []; repaintVer = 0; chunkVer: number[] = [];
-  reshaped = new Map<number, number>(); // squares whose ground changed in play (fallen bridges, receded floods), for the painters
+  reshaped = new Map<number, number>(); // squares whose ground changed in play (fallen bridges), for the painters
   breakBridge(b: Bld) {
     audio.fx('bridge', (b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL);
     const t = this.terrain, cells: [number, number][] = [];
@@ -941,8 +940,8 @@ export class Game {
     for (const i of chunks) this.chunkVer[i] = ver; // only the newest repaint of a piece counts (an older one may arrive later)
     try {
       const worker = new Worker(new URL('./paint.worker.ts', import.meta.url), { type: 'module', name: PAINTER() });
-      worker.onmessage = (e) => { if (this.chunkVer[e.data.i] === ver) t.putLayer(e.data.i, e.data.d); if (e.data.i === chunks[chunks.length - 1]) { worker.terminate(); for (const f of timbers) this.timbers(f); } }; // baked in, like a drained lake
-      worker.postMessage({ seed: t.seed, players: t.players, chunks, mode: 'patch', drained: [...t.drained], cells: changed, mask: [...mask] });
+      worker.onmessage = (e) => { if (this.chunkVer[e.data.i] === ver) t.putLayer(e.data.i, e.data.d); if (e.data.i === chunks[chunks.length - 1]) { worker.terminate(); for (const f of timbers) this.timbers(f); } }; // baked in
+      worker.postMessage({ seed: t.seed, players: t.players, chunks, mode: 'patch', cells: changed, mask: [...mask] });
     } catch { /* no workers: it still happens, just isn't drawn */ }
   }
   fallenAt(gx: number, gy: number) { const cx = this.terrain.cellOf(gx), cy = this.terrain.cellOf(gy); return this.fallen.find((f) => cx >= f.cx && cx < f.cx + f.w && cy >= f.cy && cy < f.cy + f.h && !this.blds.some((b) => b.type === 'bridge' && b.cx === f.cx && b.cy === f.cy)); }
@@ -966,16 +965,6 @@ export class Game {
     mark('sites');
     this.placeMarauders();
     mark('marauders');
-    this.looks['dam2'] = this.looks['dam02']; // anything that asks for a plain dam's look gets the first facing
-    for (const d of t.dams) { // dams: neutral, but anyone may blow one up
-      for (let y = d.y; y < d.y + 2; y++) for (let x = d.x; x < d.x + 2; x++) t.occupied[t.idx(x, y)] = 0;
-      t.changed(d.x, d.y, d.x + 1, d.y + 1);
-      this.addBld('dam', 2, d.x, d.y, 2, 2, 'Hydro Dam');
-      const b = this.blds[this.blds.length - 1], k = this.dams.length;
-      b.face = d.face;
-      this.dams.push({ b, zone: d.zone, burst: false, ux: d.ux, uy: d.uy, lake: d.lake });
-      for (const i of d.zone) this.floodMask[i] = k + 1;
-    }
     this.addBridges();
     mark('bridges');
     for (let k = 0; k < 3; k++) this.dropCrates(k === 0);
@@ -1108,8 +1097,7 @@ export class Game {
     for (const [k, v] of Object.entries(SDEFS)) consts.set(v, 'V' + k);
     for (const [k, v] of Object.entries(LEVELS)) consts.set(v, 'L' + k);
     for (const [k, v] of Object.entries(WEAPONS)) consts.set(v, 'W' + k);
-    for (const [k, v] of Object.entries(t)) if (k !== 'oil' && Array.isArray(v) && v.length < 5000) v.forEach((x, i) => { if (x && typeof x === 'object') consts.set(x, `T${k}.${i}`); }); // the map's own pieces (sites, dams, bases...)
-    this.terrain.dams.forEach((d, i) => consts.set(d.zone, `Z${i}`)); // a dam's valley (floods point at it)
+    for (const [k, v] of Object.entries(t)) if (k !== 'oil' && Array.isArray(v) && v.length < 5000) v.forEach((x, i) => { if (x && typeof x === 'object') consts.set(x, `T${k}.${i}`); }); // the map's own pieces (sites, bases...)
     return { isUnit: (v) => v instanceof Unit, unitId: (v) => (v as Unit).id, units, blds: this.blds, consts, byConst: new Map([...[...consts].map(([o, k]) => [k, o] as [string, object]), ['Dflak', DEF.quad], ['Uflak', DEFS.quad]]) /* (the quad gun was 'flak' in older saves) */, classes: { Production } as Record<string, new () => object> };
   }
   snapshot() {
@@ -1118,7 +1106,7 @@ export class Game {
     for (const row of this.trees) for (const tr of row) { present[tr.i] = 1; if (tr.fall >= 0) fell.push(tr.i, Math.round(tr.fall * 100) / 100, tr.dir); }
     return {
       v: SAVE_VERSION, seed: this.seed, players: this.players, size: N,
-      ground: GROUND.map((k, j) => diff(t[k], this.ground0[j])), drained: [...t.drained], trees: { r: rle(present), fell },
+      ground: GROUND.map((k, j) => diff(t[k], this.ground0[j])), trees: { r: rle(present), fell },
       U: this.units.map((u) => body(u, ['def'])),
       B: this.blds.map((b) => body(b)),
       G: Object.fromEntries([...SAVED.map((k) => [k, enc(me[k])]), ['oil', enc(t.oil)]]),
@@ -1128,7 +1116,6 @@ export class Game {
   applyGround(s: any) { // the map's tables as play left them
     const t = this.terrain;
     GROUND.forEach((k, j) => patch(t[k], this.ground0[j], s.ground[j])); t.changed();
-    t.drained = new Set(s.drained);
     if (s.showIce) for (let i = 0; i < t.type.length; i++) if (t.type[i] === T.FORD && this.ground0[0][i] === T.WATER) t.type[i] = T.WATER; // a save from before winter was cut, made while the rivers were frozen: they thaw
   }
   restore(s: any) {
@@ -1154,12 +1141,10 @@ export class Game {
     for (let k = 0; k < s.trees.fell.length; k += 3) fell.set(s.trees.fell[k], k);
     for (let r = 0; r < N; r++) this.trees[r] = this.trees[r].filter((tr) => { const k = fell.get(tr.i); if (k !== undefined) { tr.fall = s.trees.fell[k + 1]; tr.dir = s.trees.fell[k + 2]; if (present[tr.i]) this.fallingRows.add(r); } return present[tr.i]; });
     this.treeCells = null; // (made afresh from what's standing)
-    // the pictures play had painted onto the map: stumps, flood water, struck oil, fallen bridges, drained lakes
+    // the pictures play had painted onto the map: stumps, struck oil, fallen bridges
     t.trees.forEach(([x, y], i) => { if (present[i] || t.type[t.idx(t.cellOf(x), t.cellOf(y))] === T.WATER) return; const s2 = this.treeLooks[this.treeLook(i, x, y)].fall[i % 4][2], st = this.stumpLook, [sx, sy] = toScreen(x, y); t.stamp(Math.round(sx), Math.round(sy), (ctx, px, py) => { ctx.drawImage(s2.img, Math.round(px - s2.ax), Math.round(py - s2.ay)); ctx.drawImage(st.img, Math.round(px - st.ax), Math.round(py - st.ay)); }); });
-    this.paintFlood(this.dams.filter((d) => d.burst).flatMap((d) => d.zone.filter((i) => t.type[i] === T.WATER && this.ground0[0][i] !== T.WATER)));
     for (const o of t.oil) if (o.found) t.oilPool(o.cx, o.cy, o.big);
     if (this.reshaped.size) this.repaintSquares([...this.reshaped.keys()], this.fallen);
-    if (t.drained.size) { const was = this.ground0[0]; this.paintLayer('drain', t.chunksOver((i) => t.type[i] !== was[i])); }
     this.landT = 0; this.nextAuto = this.stats.time + AUTOSAVE; this.state = 'play'; this.ticking = null; this.shownAt = 0;
     this.banner = { title: 'GAME LOADED', sub: `MINUTE ${Math.floor(this.stats.time / 60)}`, t: 3, c: C.cream };
   }
@@ -1229,6 +1214,14 @@ export class Game {
     addEventListener('keydown', (e) => {
       this.keys.add(e.code);
       if (this.sound) audio.start(); // (browsers allow sound only after a click or a key: either one switches it on)
+      if (this.seedEdit !== null && this.state === 'title') { // typing a seed: letters, numbers and spaces; Enter makes that map, Esc leaves it be
+        e.preventDefault();
+        if (e.code === 'Enter' || e.code === 'NumpadEnter') { const s = this.seedEdit.trim(); this.seedEdit = null; audio.fanfare(); this.reload(s ? seedFrom(s) : randomSeed(), false, 'setup'); }
+        else if (e.code === 'Escape') { this.seedEdit = null; audio.bloop(); }
+        else if (e.code === 'Backspace') this.seedEdit = this.seedEdit.slice(0, -1);
+        else if (e.key.length === 1 && /[a-z0-9 -]/i.test(e.key) && this.seedEdit.length < 24) { this.seedEdit += e.key.toUpperCase(); audio.blip(); }
+        return;
+      }
       if (this.inMenu()) {
         const n = this.menuItems.length;
         if (e.code === 'Escape' && this.service.view) { this.menu('rec:back'); return; }
@@ -1495,6 +1488,8 @@ export class Game {
   menu(id: string) {
     if (id === 'records' || id.startsWith('rec:')) { audio.start(); audio.bloop(); this.serviceMenu(id); return; }
     audio.start(); if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
+    if (id === 'seed') { this.seedEdit = this.seedEdit === null ? '' : this.seedEdit; return; }
+    this.seedEdit = null;
     if (id === 'learn') { this.level = 'easy'; this.rules = 'standard'; this.lesson = { step: 0, t: this.time }; this.menu('deploy'); return; } // a guided first game against an easy enemy that waits
     if (id === 'skipLesson') { this.lesson = null; return; }
     if (id.startsWith('challenge:')) { // a challenge battle: a Standard one-on-one with its own enemy and rules, at the usual $6,000
@@ -1508,8 +1503,8 @@ export class Game {
     }
     if (id === 'setup' || id === 'home') { this.titlePage = id; this.menuHot = id === 'home' ? Math.max(0, this.menuItems.findIndex((m) => m.id === 'setup')) : 0; return; }
     if (id === 'deploy') {
-      if (this.size !== N || (this.rules === 'west') !== WEST || (WEST && (this.factions[0] !== sideFor(this.side, true) || this.factions[1] !== sideFor(this.foe, true)))) { try { sessionStorage.setItem('conquer-skip', '1'); } catch {} location.reload(); return; } // a new map size, or the Wild West in or out (or its sides changed), needs a fresh load
-      if (storedPlayers() !== this.players) { try { sessionStorage.setItem('conquer-skip', '1'); } catch {} location.reload(); return; } // a different number of sides needs a new map
+      if (this.size !== N || (this.rules === 'west') !== WEST || (WEST && (this.factions[0] !== sideFor(this.side, true) || this.factions[1] !== sideFor(this.foe, true)))) { this.reload(this.seed, true); return; } // a new map size, or the Wild West in or out (or its sides changed), needs a fresh load
+      if (storedPlayers() !== this.players) { this.reload(this.seed, true); return; } // a different number of sides needs a new map
       this.state = 'play';
       if (this.players === 4 && this.mode === 'teams') this.ally = [0, 1, 2, 1, 0, 5]; // you and gold against red and green
       this.setFactions();
@@ -1526,7 +1521,7 @@ export class Game {
     if (id === 'plan') { const order = ['random', 'armour', 'air', 'siege', 'colossus']; this.plan = order[(order.indexOf(this.plan) + 1) % order.length]; this.store('plan', this.plan); }
     if (id === 'size') { this.size = SIZES[(SIZES.indexOf(this.size) + 1) % SIZES.length]; this.store('size', String(this.size)); }
     if (id === 'money') { const order = [4000, 6000, 12000, 25000]; this.money = order[(order.indexOf(this.money) + 1) % order.length]; this.store('money', String(this.money)); }
-    if (id === 'newmap') { try { sessionStorage.setItem('conquer-skip', ''); } catch {} location.reload(); return; }
+    if (id === 'newmap') { this.reload(randomSeed(), false, 'setup'); return; }
     if (id === 'players') { this.store('players', String(storedPlayers() % 4 + 1 === 1 ? 2 : storedPlayers() + 1)); }
     if (id === 'mode') { this.mode = this.mode === 'teams' ? 'ffa' : 'teams'; this.store('mode', this.mode); }
     if (id.startsWith('mode:')) { this.rules = id.slice(5) in MODES ? id.slice(5) : 'standard'; this.store('rules', this.rules); }
@@ -1552,6 +1547,7 @@ export class Game {
       if ((this.state === 'play' || this.state === 'paused') && this.stats.time > 180 && this.rules !== 'sandbox') { this.service.career.streak = 0; saveCareer(this.service.career); } // (walking away from a battle ends a winning streak, as losing it would)
       try {
         sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : '');
+        if (id === 'restart') sessionStorage.setItem('conquer-seed', this.seed); // (the same battle again: the same map)
         if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); // (a challenge restarts as itself)
         const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge: your own settings again)
         if (back) { const r = JSON.parse(back); this.store('rules', r.rules); this.store('players', r.players); sessionStorage.removeItem('conquer-restore'); }
@@ -1576,15 +1572,15 @@ export class Game {
   }
   // What a right-click at this screen point will do with what's selected. The cursor shows it and
   // command() acts on it, so the two never disagree.
-  intent(px: number, py: number, blow = false): { kind: 'none' | 'launch' | 'rally' | 'enter' | 'capture' | 'build' | 'repair' | 'claim' | 'attack' | 'move' | 'rebuild'; site?: Bld } {
+  intent(px: number, py: number): { kind: 'none' | 'launch' | 'rally' | 'enter' | 'capture' | 'build' | 'repair' | 'claim' | 'attack' | 'move' | 'rebuild'; site?: Bld } {
     const sel = this.selected().filter((u) => u.team === 0);
     if (!sel.length) return { kind: this.selBld?.team !== 0 ? 'none' : CHARGE[this.selBld.type] ? 'launch' : 'rally' };
     const [wx, gy] = this.groundAt(px, py), site = this.bldAtScreen(px, py);
-    if (site && CAPTURE[site.type] && !(blow && site.type === 'dam') && sel.some((u) => !u.def.vehicle) && (site.team !== 0 || CAPTURE[site.type].garrison)) return { kind: site.team === 0 ? 'enter' : 'capture', site };
+    if (site && CAPTURE[site.type] && sel.some((u) => !u.def.vehicle) && (site.team !== 0 || CAPTURE[site.type].garrison)) return { kind: site.team === 0 ? 'enter' : 'capture', site };
     if (site && site.team === 0 && site.max > 0 && !site.camp && (site.rise < 1 || site.hp < site.max) && sel.some((u) => u.type === 'builder')) return { kind: site.rise < 1 ? 'build' : 'repair', site };
     if (sel.some((u) => u.type === 'builder') && this.fallenAt(wx, gy)) return { kind: 'rebuild' };
     const foe = sel.some((u) => u.def.weapon) ? this.enemyAt(px, py) : null;
-    if (foe && (this.isUnit(foe) || (foe.type !== 'dam' && foe.type !== 'bridge') || sel.some((u) => u.def.weapon && WEAPONS[u.def.weapon].kind === 'shell'))) return { kind: 'attack' }; // a dam or bridge needs explosives
+    if (foe && (this.isUnit(foe) || foe.type !== 'bridge' || sel.some((u) => u.def.weapon && WEAPONS[u.def.weapon].kind === 'shell'))) return { kind: 'attack' }; // a bridge needs explosives
     const d = this.unitAt(px, py);
     if (d && d.team === 2 && d.def.weapon && this.sees(d.x, d.y) && sel.some((u) => !u.def.air)) return { kind: 'claim' };
     return { kind: 'move' };
@@ -1601,7 +1597,7 @@ export class Game {
     for (const u of this.selected()) { if (u.ride) this.dismount(u); u.fallBack = false; u.scouting = false; } this.unpatrol(this.selected()); for (const d of this.divisions) if (d?.attack && d.units.some((u) => u.selected)) d.attack = false; // (and an attacking division stands down) // a new order: off the vehicle first, and no longer falling back
     const sel = this.selected().filter((u) => u.team === 0);
     if (!sel.length) return;
-    let [wx, gy] = line ? [line.mx, line.my] : this.groundAt(px, py); const { kind, site } = line ? { kind: 'move', site: null } : this.intent(px, py, amove); // (ATTACK on a dam blows it, even with soldiers along)
+    let [wx, gy] = line ? [line.mx, line.my] : this.groundAt(px, py); const { kind, site } = line ? { kind: 'move', site: null } : this.intent(px, py);
     if (site && (kind === 'enter' || kind === 'capture')) { // infantry sent onto a capturable site go in and take it
       const foot = sel.filter((u) => !u.def.vehicle);
       for (const u of foot) { this.sendIn(u, site); u.face = null; } // each to the nearest open side
@@ -1614,8 +1610,8 @@ export class Game {
     if (site && (kind === 'build' || kind === 'repair')) { for (const u of crew) this.assignSite(u, site); this.say(crew[0], 'move'); return; }
     if (kind === 'rebuild') { const f = this.fallenAt(wx, gy); if (f) { this.rebuildBridge(f, 0, crew); this.bark = { who: 'Builder', line: `Rebuilding the bridge: $${DEF.bridge.cost} as we go.`, t: 3 }; } return; }
     for (const u of crew) { u.buildSite = null; u.hold = true; u.rest = 0; } // sent somewhere on purpose: it rests there a while before going back to the queue
-    const enemy = line ? null : this.enemyAt(px, py), concrete = !!enemy && !this.isUnit(enemy) && (enemy.type === 'dam' || enemy.type === 'bridge');
-    const can = (u: Unit) => !!u.def.weapon && (!concrete || WEAPONS[u.def.weapon!].kind === 'shell'); // a dam or bridge only falls to explosives
+    const enemy = line ? null : this.enemyAt(px, py), concrete = !!enemy && !this.isUnit(enemy) && enemy.type === 'bridge';
+    const can = (u: Unit) => !!u.def.weapon && (!concrete || WEAPONS[u.def.weapon!].kind === 'shell'); // a bridge only falls to explosives
     if (enemy && sel.some(can)) { // attack!
       const go = sel.filter(can), [ex, ey] = this.posOf(enemy), mx = go.reduce((a, u) => a + u.x, 0) / go.length, my = go.reduce((a, u) => a + u.y, 0) / go.length, far = dm.hypot(ex - mx, ey - my);
       if (go.length > 1 && far > 12 * CELL) { // far off: they march there together in formation (fighting what's in the way), then all strike at once, rather than arriving one by one to be picked off
@@ -2118,8 +2114,6 @@ export class Game {
     if ((this.cloakT -= dt) <= 0) { this.cloakT = 0.25; this.updateCloak(); }
     if ((this.marauderT -= dt) <= 0) { this.marauderT = 0.5; this.updateMarauders(); }
     if ((this.divT -= dt) <= 0) { this.divT = 1; this.updateDivisions(); this.updateScouts(); this.updatePatrols(); }
-    this.updateSeasons();
-    if (this.floods.length) this.updateFloods(dt);
     this.updateFire(dt);
     this.buildGrid(); this.pathBudget = 30; pathStats.work = 0;
     this.updateRadar(dt);
@@ -2180,7 +2174,6 @@ export class Game {
     if ((this.claimT -= dt) <= 0) { this.claimT = 0.3; this.claimAndCollect(); }
     if ((this.crateT -= dt) <= 0) { this.crateT = 75; this.dropCrates(this.stats.time < 180); }
     if (!this.lesson) this.prizeTick();
-    if (WEST && !this.lesson) this.twisterTick(dt);
     if (WEST) { // fire arrows burning, and stampedes running
       for (const u of this.units) if (u.burn > this.time) this.storm(u, dt * (u.def.air ? BURN_DPS.air : BURN_DPS.veh), 'fire');
       for (const b of this.blds) if ((b.burn ?? 0) > this.time && b.dying < 0) this.storm(b, dt * BURN_DPS.bld, 'fire');
@@ -2411,7 +2404,7 @@ export class Game {
     return this.treeCells;
   }
   // where each tree of the map stands on screen (as scr gives it), worked out once: a tree never moves, and the ground under a
-  // standing one never changes height (a flood that changes it washes the tree away). Thousands are in view at once.
+  // standing one never changes height. Thousands are in view at once.
   private treeAt: Float64Array | null = null;
   treeSpots() {
     if (!this.treeAt) { const t = this.terrain, a = (this.treeAt = new Float64Array(t.trees.length * 2)); t.trees.forEach(([x, y], i) => { const [sx, sy] = toScreen(x, y); a[i * 2] = sx; a[i * 2 + 1] = sy - t.lift(x, y); }); }
@@ -2429,7 +2422,6 @@ export class Game {
     this.treeSort = { rows: [...rows], lens: rows.map((row) => row.length), list };
     return list;
   }
-  dropTrees(ids: number[]) { const gone = new Set(ids); for (let r = 0; r < N; r++) if (this.trees[r].some((tr) => gone.has(tr.i))) this.trees[r] = this.trees[r].filter((tr) => !gone.has(tr.i)); this.treeCells = null; } // (trees a flood took, on the page: see split.ts)
   fallingRows = new Set<number>(); // rows with a tree on its way down (only those are looked at each tick, not the whole wood)
   treeFalls(tr: { y: number; fall: number }) { tr.fall = 0; this.fallingRows.add(Math.floor(tr.y / CELL)); }
   updateTrees(dt: number) {
@@ -2579,19 +2571,6 @@ export class Game {
     const day = this.sunNow();
     if (this.state !== 'title') { this.updateHillShade(day); this.drawHillShade(vx, vy, day); } // the land's own shadows: hills and mountains darken the ground away from the sun
     if (this.state !== 'title') this.drawBorders(vx, vy);
-    for (const f of this.floods) { // floodwater rushing down the valley: streaks racing downstream, foam on the front
-      const n = Math.min(Math.floor(f.at), f.cells.length), fade = Math.max(0, 1 - f.t / 40), C2 = CELL;
-      for (let k = 0; k < n; k += 2) {
-        const i = f.cells[k], cx = ((i % N) + 0.5) * C2, cy = (Math.floor(i / N) + 0.5) * C2, front = n - k < 14;
-        const ph = ((this.time * 60 + (i * 37) % 97) % 40) - 20, gx = cx + f.ux * ph, gy = cy + f.uy * ph, [sx, sy] = toScreen(gx, gy), x = Math.round(sx - vx), y = Math.round(sy - vy);
-        if (x < -10 || y < -10 || x > this.FW + 10 || y > this.FH + 10) continue;
-        const [ex, ey] = toScreen(gx + f.ux * 6, gy + f.uy * 6);
-        ctx.fillStyle = front ? `rgba(240,250,255,${0.9 * fade + 0.1})` : `rgba(220,240,250,${0.55 * fade})`;
-        for (let s = 0; s <= 3; s++) ctx.fillRect(Math.round(x + ((ex - sx) * s) / 3), Math.round(y + ((ey - sy) * s) / 3), front ? 2 : 1, 1);
-      }
-    }
-    const damShown = [this.hoverBld, this.selBld].find((b) => b?.type === 'dam' && b.dying < 0);
-    if (damShown) { const d = this.dams.find((x) => x.b === damShown && !x.burst); if (d) { const blink = 0.45 + dm.sin(this.time * 4) * 0.2; ctx.fillStyle = `rgba(110,190,255,${blink})`; for (const i of d.zone) { const [sx, sy] = toScreen(((i % N) + 0.5) * CELL, (Math.floor(i / N) + 0.5) * CELL); if (sx - vx > -12 && sx - vx < this.FW + 12 && sy - vy > -12 && sy - vy < this.FH + 12) ctx.fillRect(Math.round(sx - vx) - 5, Math.round(sy - vy) - 3, 10, 6); } } } // the valley it would flood
     // What's drawn, nearest last. Most things (trees, people and animals, units) are plain records, drawn by the code after the
     // sort: with tens of thousands, making two little functions for each, every frame, was a large part of the drawing. The rest
     // bring their own draw and shadow. (sp at sx, sy: what casts a shadow under a flare.)
@@ -2631,7 +2610,7 @@ export class Game {
     for (const b of this.blds) {
       if (b.type === 'bridge') continue; // the deck is painted on the map
       if (!this.friendly(b.team) && b.team !== 2 && !b.seen) continue; // never spotted: not on your map yet
-      const lk = this.looks[this.lookKey(b)], s = (lk.frames && b.rise >= 1 && b.dying < 0 ? frameAt(lk.frames, this.time * 4) : lk.body)[0]; // (a dam faces the way its water runs; WILD WEST: a windmill's fan turns)
+      const lk = this.looks[this.lookKey(b)], s = (lk.frames && b.rise >= 1 && b.dying < 0 ? frameAt(lk.frames, this.time * 4) : lk.body)[0]; // (WILD WEST: a windmill's fan turns)
       const [bx, by] = this.scr({ x: (b.cx + b.w / 2) * CELL, y: (b.cy + b.h / 2) * CELL }), x = bx - vx, y = by - vy;
       if (x < -120 || x > this.FW + 120 || y < -160 || y > this.FH + 100) continue;
       const front = toScreen((b.cx + b.w) * CELL, (b.cy + b.h) * CELL)[1]; // its nearest corner decides draw order
@@ -2718,10 +2697,6 @@ export class Game {
         items.push({ y: sy, draw: () => sprite(sp, x, y - bob), shadow: () => shadow(sp, x, y), sp, sx: x, sy: y - bob });
         if (k % 3 === 0 && fx() < 0.5) this.puffs.push({ x: sx - m.dx * 10, y: sy - 2, vx: (fx() - 0.5) * 20, vy: -6 - fx() * 6, t: 0, life: 1.4, c: fx() < 0.5 ? '#b89a6c' : '#9a7e56', s: 2 });
       }
-    }
-    if (this.twister && this.twisterS() >= 0) { // WILD WEST: the funnel, a twisting column of dust, narrow at the ground and spreading up into the sky, with debris whirling round it
-      const [gx, gy] = this.twisterAt(this.twisterS()), [px, py] = this.scr({ x: gx, y: gy }), x = px - vx, y = py - vy, T0 = this.time;
-      if (x > -80 && x < this.FW + 80 && y > -20 && y < this.FH + 120) items.push({ y: py + 6, shadow: () => {}, draw: () => drawTwister(W, x, y, T0) });
     }
     if (WEST) { // WILD WEST: the railroad: sleepers and two iron rails across the land, on timber trestles over water
       const r = this.railroad(), t = this.terrain, px = -r.dy, py = r.dx;
@@ -2919,16 +2894,6 @@ export class Game {
       for (let k = 0; k < 48; k++) { const a = (k / 48) * TAU + this.time * 0.6; if (k % 3) ctx.fillRect(Math.round(x + dm.cos(a) * r), Math.round(y + dm.sin(a) * r * SQ), 2, 1); }
       const s = `SUPPLY DROP ${Math.ceil(left)}`; text(ctx, s, x - Math.round(textWidth(s) / 2), y - 4, C.gold, 1, C.ink);
     }
-    if (this.twister) { // WILD WEST: the twister's track, seen by everyone through the fog: what's left of it in dashes with arrows the way it goes, and before it's down, the time left
-      const w = this.twister, s0 = Math.max(0, this.twisterS()), left = w.at - this.stats.time;
-      const dot = (gx: number, gy: number, c: string, sz = 2) => { const [px, py] = this.scr({ x: gx, y: gy }), x = Math.round(px - vx), y = Math.round(py - vy); if (x < -4 || y < -4 || x > this.FW + 4 || y > this.FH + 4) return; ctx.fillStyle = C.ink; ctx.fillRect(x - 1, y - 1, sz + 2, sz + 1); ctx.fillStyle = c; ctx.fillRect(x, y, sz, sz - 1); };
-      const flash = Math.floor(this.time * 3) % 2 ? '#ffcf6a' : '#e8a048';
-      for (let ss = s0; ss <= w.len; ss += 8) for (const side of [-1, 1]) { const [gx, gy] = this.twisterAt(ss); dot(gx - w.dy * TWISTER_R * side, gy + w.dx * TWISTER_R * side, flash); } // the edges of the swath it will tear
-      for (let ss = s0 + ((this.time * 40) % 48); ss <= w.len; ss += 48) for (let k = -3; k <= 3; k++) { // chevrons marching the way it goes
-        const [gx, gy] = this.twisterAt(ss - Math.abs(k) * 6); dot(gx - w.dy * k * 8, gy + w.dx * k * 8, '#ffcf6a', 3);
-      }
-      if (left > 0) { const [px, py] = this.scr({ x: this.twisterAt(0)[0], y: this.twisterAt(0)[1] }), l = `TWISTER ${Math.ceil(left)}`; text(ctx, l, Math.round(px - vx - textWidth(l) / 2), Math.round(py - vy) - 10, '#e8a048', 1, C.ink); }
-    }
     for (const m of this.strikes) { const [mx, my] = this.strikePos(m); ctx.fillStyle = '#fff8d0'; ctx.fillRect(Math.round(mx - vx) - 1, Math.round(my - vy) - 1, 3, 3); ctx.fillStyle = '#ff8a30'; ctx.fillRect(Math.round(mx - vx), Math.round(my - vy) + 2, 1, 2); }
     for (const u of this.units) if (u.team === 0 && u.selected && u.buildSite && u.buildSite.rise < 1) { // a selected builder's trip to a far site, dotted (for every builder at once it was a tangle of lines)
       const b = u.buildSite, [ax, ay] = this.scr(u), [bx, by] = this.scr({ x: (b.cx + b.w / 2) * CELL, y: (b.cy + b.h / 2) * CELL }), n = dm.hypot(bx - ax, by - ay);
@@ -2962,10 +2927,10 @@ export class Game {
       const hb = this.hoverBld, seenU = over && !job && this.spot(over); // (taking the building behind: name the building)
       // the less obvious things a right-click will do get a word in gold beside the cursor
       if (this.state === 'play' && this.inView(M.y) && !M.drag && !this.placing && kind !== 'select') {
-        const blow = this.aiming === 'attack' && this.intent(M.x + vx, M.y + vy, true).kind === 'attack' && (this.hoverBld?.type === 'dam' || this.hoverBld?.type === 'bridge');
+        const blow = this.aiming === 'attack' && this.intent(M.x + vx, M.y + vy).kind === 'attack' && this.hoverBld?.type === 'bridge';
         const it = blow ? 'attack' : this.aiming === 'attack' ? 'amove' : this.aiming === 'guard' ? 'guard' : this.intent(M.x + vx, M.y + vy).kind, uplink = this.selBld;
         verb = it === 'launch' && uplink ? ((uplink.timer ?? 0) >= CHARGE[uplink.type] ? (uplink.type === 'empCannon' ? 'EMP PULSE' : 'ORBITAL STRIKE') : `${uplink.type === 'empCannon' && this.nations(0) ? 'HERD GATHERING' : 'CHARGING'} ${Math.floor(((uplink.timer ?? 0) / CHARGE[uplink.type]) * 100)}%`)
-          : it === 'attack' && this.hoverBld?.type === 'dam' ? 'BLOW THE DAM' : it === 'attack' && this.hoverBld?.type === 'bridge' ? 'BLOW THE BRIDGE' : it === 'rebuild' ? `REBUILD THE BRIDGE $${DEF.bridge.cost}` : ({ guard: this.guardFrom ? 'PATROL THIS LINE' : this.hoverBld?.team === 0 ? 'GUARD THIS BUILDING' : 'GUARD HERE', amove: 'ATTACK-MOVE', rally: 'SET RALLY POINT', enter: 'MOVE IN', capture: 'CAPTURE', build: 'BUILD', repair: 'REPAIR', claim: 'CLAIM' } as Record<string, string>)[it] ?? '';
+          : it === 'attack' && this.hoverBld?.type === 'bridge' ? 'BLOW THE BRIDGE' : it === 'rebuild' ? `REBUILD THE BRIDGE $${DEF.bridge.cost}` : ({ guard: this.guardFrom ? 'PATROL THIS LINE' : this.hoverBld?.team === 0 ? 'GUARD THIS BUILDING' : 'GUARD HERE', amove: 'ATTACK-MOVE', rally: 'SET RALLY POINT', enter: 'MOVE IN', capture: 'CAPTURE', build: 'BUILD', repair: 'REPAIR', claim: 'CLAIM' } as Record<string, string>)[it] ?? '';
       }
       if (verb === 'BUILD' || verb === 'REPAIR') cursorKind = 'build'; // a right-click puts the builders to work: the cursor says so
       if (verb === 'CAPTURE' || verb === 'CLAIM') cursorKind = 'capture'; // taking it, not shooting it: a gold flag, not the red gunsight
@@ -3002,7 +2967,7 @@ export class Game {
   }
 
   // ---- combat ----
-  isUnit(t: Unit | Bld): t is Unit { return !!t && 'def' in t; } // (no attacker: fire, floods and blasts)
+  isUnit(t: Unit | Bld): t is Unit { return !!t && 'def' in t; } // (no attacker: fire and blasts)
   alive(t: Unit | Bld) { return !!t && !t.gone && (this.isUnit(t) || t.dying < 0); } // (a flag, not a search: this runs for every unit every step)
   drop(u: Unit) { u.gone = true; this.culled = true; } // off the field for good (see units)
   dropBld(b: Bld) { b.gone = true; this.blds = this.blds.filter((o) => o !== b); this.eyesStale = true; }
@@ -3057,7 +3022,7 @@ export class Game {
     const u = this.unitAt(px, py);
     if (u && this.hostile(u.team, 0) && this.spot(u)) return u;
     const b = this.bldAtScreen(px, py);
-    if (b && ((b.type === 'dam' && !this.friendly(b.team)) || (b.type === 'bridge' && b.team === 2 && b.rise >= 1)) && b.dying < 0) return b; // anyone may blow a dam (not their own) or a bridge: only ever on purpose
+    if (b && b.type === 'bridge' && b.team === 2 && b.rise >= 1 && b.dying < 0) return b; // anyone may blow a bridge: only ever on purpose
     return b && b.max > 0 && this.hostile(b.team, 0) && b.dying < 0 && b.seen ? b : null;
   }
   nearestEnemy(team: number, x: number, y: number, range: number, min = 0, w?: Weapon): Unit | Bld | null {
@@ -3084,7 +3049,7 @@ export class Game {
     }
     if (best || w?.airOnly) return best; // soldiers and vehicles first, buildings after (flak never shoots buildings)
     const r = range + 3 * CELL, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S));
-    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) for (const b of this.bgrid[gy * GB + gx]) if (b.dying < 0 && b.type !== 'dam' && this.hostile(team, b.team)) { const d = this.reach(x, y, b); if (d < bd) { bd = d; best = b; } } // (a dam is only ever blown on purpose)
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) for (const b of this.bgrid[gy * GB + gx]) if (b.dying < 0 && this.hostile(team, b.team)) { const d = this.reach(x, y, b); if (d < bd) { bd = d; best = b; } }
     return best;
   }
 
@@ -3336,7 +3301,7 @@ export class Game {
     }
     if (w.kind === 'bullet') {
       this.tracers.push({ x0: mx, y0: my, x1: ts + (fx() - 0.5) * 4, y1: ty + (fx() - 0.5) * 3, t: 0, ...(bow && { arrow: true }) });
-      if (this.isUnit(t) || (t.type !== 'dam' && t.type !== 'bridge')) this.damage(t, (w.dmg[this.armourOf(t)] ?? 0) * (0.8 + Math.random() * 0.4), team, src); // bullets just chip concrete and timber: only blasts bring a dam or bridge down
+      if (this.isUnit(t) || t.type !== 'bridge') this.damage(t, (w.dmg[this.armourOf(t)] ?? 0) * (0.8 + Math.random() * 0.4), team, src); // bullets just chip timber: only blasts bring a bridge down
       this.puffs.push({ x: ts + (fx() - 0.5) * 4, y: ty, vx: (fx() - 0.5) * 10, vy: -6, t: 0, life: 0.25, c: '#d8c8a0', s: 1 });
       audio.shot(w, ...this.posOf(src), gx, gy, 0, bow);
       return;
@@ -3362,7 +3327,7 @@ export class Game {
     const hit: Unit[] = [];
     this.near(gx, gy, r + 12, (u) => { if (!u.def.air && this.hostile(team, u.team) && dm.hypot(u.x - gx, u.y - gy) - u.def.radius < r) hit.push(u); });
     for (const u of hit) { u.flashAt = this.time; const d = dm.hypot(u.x - gx, u.y - gy) - u.def.radius; this.damage(u, (w.dmg[this.armourOf(u)] ?? 0) * (1 - (Math.max(0, d) / r) * 0.6), team, src); }
-    for (const b of this.blds) if (b.max > 0 && (this.hostile(team, b.team) || ((b.type === 'dam' || b.type === 'bridge') && b.team === 2)) && this.reach(gx, gy, b) < r * 0.5) { b.hitAt = this.time; this.damage(b, w.dmg.bld, team, src); } // (dams and bridges belong to nobody: any blast can bring them down)
+    for (const b of this.blds) if (b.max > 0 && (this.hostile(team, b.team) || (b.type === 'bridge' && b.team === 2)) && this.reach(gx, gy, b) < r * 0.5) { b.hitAt = this.time; this.damage(b, w.dmg.bld, team, src); } // (bridges belong to nobody: any blast can bring them down)
     if (w.clears) for (const b of this.blds) if (CAPTURE[b.type] && b.garrison > 0 && this.hostile(team, b.team) && this.reach(gx, gy, b) < r && Math.random() < 0.4) b.garrison--; // a grenade through the window
     if (!arrow) this.scorch(sx, sy, r * 0.6);
     this.knockTrees(gx, gy, r);
@@ -3422,10 +3387,10 @@ export class Game {
     }
   }
 
-  // A building brought down by a side: yours count (enemy buildings razed, dams and bridges blown, Field Commands felled)
+  // A building brought down by a side: yours count (enemy buildings razed, bridges blown, Field Commands felled)
   razedBy(b: Bld, team: number) {
     if (team !== 0) return;
-    const st = this.stats; if (b.type === 'dam') st.dams++; else if (b.type === 'bridge') st.bridges++; else if (this.hostile(0, b.team)) { st.razed[0]++; if (b.type === 'fieldCommand') st.hearts++; }
+    const st = this.stats; if (b.type === 'bridge') st.bridges++; else if (this.hostile(0, b.team)) { st.razed[0]++; if (b.type === 'fieldCommand') st.hearts++; }
   }
   // One of yours destroyed an enemy: by what, and the battle's best unit so far
   tallyKill(t: Unit, src: Unit | Bld | null) {
@@ -3626,14 +3591,12 @@ export class Game {
     this.dropBld(b);
     if (b.type === 'bridge') { this.breakBridge(b); return; }
     if (b.type === 'reactor') this.meltdown((b.cx + 1.5) * CELL, (b.cy + 1.5) * CELL);
-    if (b.type === 'dam') { this.burstDam(b); for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0; this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1); this.addBld('damRuin', 2, b.cx, b.cy, b.w, b.h, 'Breached Dam'); this.blds[this.blds.length - 1].face = b.face; return; } // its breached wall stays
     const boom = BOOM[b.type]; // fuel goes up, and can set off what's next to them
     if (boom) this.blowUp((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, boom[0], boom[1]);
     if (DEF[b.type]) this.leaveScrap((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, DEF[b.type].cost * 0.3, Math.ceil(Math.max(b.w, b.h) / 2));
     if (b.team === 0 && b.max > 0 && b.type !== 'wall') this.stats.bldsLost++;
     for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
-    if (this.terrain.type[this.terrain.idx(b.cx, b.cy)] === T.WATER) return; // under a flood: the rubble sinks out of sight
     this.rubble(b.cx, b.cy, b.w, b.h);
     for (let i = 0; i < b.w * b.h; i++) { const [sx, sy] = toScreen((b.cx + fx() * b.w) * CELL, (b.cy + fx() * b.h) * CELL); this.fires.push({ x: sx, y: sy, t: 10 + fx() * 8, s: 10 }); }
     const [sx, sy] = toScreen((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL);
@@ -4013,14 +3976,14 @@ export class Game {
     { const R = this.hillR, M = N * R, t = this.terrain; this.hillH = new Float32Array(M * M); // raised ground's height, for the land's shadows
       for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) this.hillH[y * M + x] = t.elev[t.idx(Math.floor(x / R), Math.floor(y / R))] * LIFT; }
     const t = this.terrain, STEP = 2, SH = [0x34322e, 0x44423c, 0x5a5750, 0x6e6a60, 0x7c786c, 0x8c887c, 0xa8a294, 0xc4beb2];
-    for (const [px, py, pr] of t.peaks) {
-      const K = pr * 11, R = pr * 1.3; // pixels of height per unit, and reach in squares
+    t.peaks.forEach(([px, py, pr], me) => {
+      const mesa = WEST || !!t.kind.mesa, K = WEST ? pr * 11 : mesa ? pr * 17 : 126, R = pr * 1.3; // (a badlands mesa stands taller than a Wild West one) // pixels of height per unit (a mountain's own height grows with its size: see mountainH), and reach in squares
       const gx0 = Math.max(0, Math.floor(px - R)) * CELL, gx1 = Math.min(N, Math.ceil(px + R)) * CELL, gy0 = Math.max(0, Math.floor(py - R)) * CELL, gy1 = Math.min(N, Math.ceil(py + R)) * CELL;
-      const W = Math.ceil((gx1 - gx0) / STEP), Hh = Math.ceil((gy1 - gy0) / STEP), hm = new Float32Array(W * Hh).fill(-1);
+      const W = Math.ceil((gx1 - gx0) / STEP), Hh = Math.ceil((gy1 - gy0) / STEP), hm = new Float32Array(W * Hh).fill(-1), mine = new Uint8Array(W * Hh); // mine: this peak's own part of its range (the rest is drawn by its neighbours, so a range has no seams or doubled rock)
       for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) {
         const gx = gx0 + i * STEP, gy = gy0 + j * STEP, c = t.idx(Math.min(N - 1, Math.floor(gx / CELL)), Math.min(N - 1, Math.floor(gy / CELL)));
         if (t.type[c] !== T.ROCK) continue;
-        const h = t.mountainH(gx, gy); if (h > 0) hm[j * W + i] = h;
+        const h = t.mountainH(gx, gy); if (h > 0) { hm[j * W + i] = h; mine[j * W + i] = +(t.peakOf === me); }
       }
       // distance from the rock's edge (two-pass chamfer), so the slopes rise gently from the foot instead of in steps
       const dist = new Float32Array(W * Hh);
@@ -4033,27 +3996,29 @@ export class Game {
       }
       const FOOT = (2.5 * CELL) / STEP; // the first two and a half squares in from the edge rise gently
       for (let k = 0; k < W * Hh; k++) if (hm[k] > 0) { const f = Math.min(1, dist[k] / FOOT); hm[k] *= f * f * (3 - 2 * f); }
-      if (WEST) for (let k = 0; k < W * Hh; k++) if (hm[k] > 0) hm[k] = Math.min(0.42, hm[k] * 2.6); // (WILD WEST: a mesa: steep sides up to a flat top, well below the snow)
-      const pts: { sx: number; base: number; top: number; c: number[]; body: number[] }[] = [];
+      if (mesa) for (let k = 0; k < W * Hh; k++) if (hm[k] > 0) hm[k] = Math.min(0.42, hm[k] * 2.6); // (WILD WEST: a mesa: steep sides up to a flat top, well below the snow)
+      const pts: { sx: number; base: number; top: number; floor: number; c: number[]; body: number[] }[] = [];
       for (let j = 1; j < Hh - 1; j++) for (let i = 1; i < W - 1; i++) {
-        const h = hm[j * W + i]; if (h <= 0) continue;
+        const h = hm[j * W + i]; if (h <= 0 || !mine[j * W + i]) continue;
         const gx = gx0 + i * STEP, gy = gy0 + j * STEP, [sx, sy] = toScreen(gx, gy), base = sy - t.lift(gx, gy);
         const hx = Math.max(0, hm[j * W + i + 1]) - Math.max(0, hm[j * W + i - 1]), hy = Math.max(0, hm[(j + 1) * W + i]) - Math.max(0, hm[(j - 1) * W + i]);
         const n = hash3(gx, 91, gy), snow = 1.0 + (hash3(gx >> 3, 92, gy >> 3) - 0.5) * 0.16, lift = dm.pow(h, 1.1) * K;
         // lit by each of the day's suns (as the buildings are): the slope's facing against the sun's direction
         const slx = (hx * K) / (2 * STEP), sly = (hy * K) / (2 * STEP), nl = Math.sqrt(slx * slx + 1 + sly * sly);
-        const c = SUN_GROUND.map(([gxs, gys, ys]) => (WEST ? frontier(rock(gxs, gys, ys), gx, gy) : rock(gxs, gys, ys))); // (WILD WEST: red sandstone and pale caps, as the painted ground)
+        const c = SUN_GROUND.map(([gxs, gys, ys]) => (WEST ? frontier(rock(gxs, gys, ys), gx, gy) : mesa ? desert(rock(gxs, gys, ys)) : rock(gxs, gys, ys))); // (badlands: red sandstone) // (WILD WEST: red sandstone and pale caps, as the painted ground)
         function rock(gxs: number, gys: number, ys: number) {
           const light = Math.max(0, Math.min(1, (0.56 * ((-slx * gxs - sly * gys + ys) / nl)) / ys + 0.04));
           if (h > snow) return light > 0.55 ? 0xf0f2f4 : light > 0.32 ? 0xcdd4dc : 0x9aa6b4;
           if (h < 0.12) return n < 0.5 ? 0x7c786c : 0x5c5a52; // scree
           return SH[Math.max(0, Math.min(SH.length - 1, Math.floor(light * (SH.length - 0.01) + (n - 0.5) * 0.9)))];
         }
-        pts.push({ sx: Math.round(sx), base: Math.round(base), top: Math.round(base - lift), c, body: c.map((v) => shadeHex(v, 0.86)) });
+        // its face runs down to the ground, unless the rock just in front of it on screen is a neighbouring peak's: that peak's own slope covers the rest (else a range shows a wall at every join)
+        const kf = (j + 1) * W + i + 1, hf = hm[kf], floor = hf > 0 && !mine[kf] ? Math.min(base, toScreen(gx + STEP, gy + STEP)[1] - t.lift(gx + STEP, gy + STEP) - dm.pow(hf, 1.1) * K + 1) : base;
+        pts.push({ sx: Math.round(sx), base: Math.round(base), top: Math.round(base - lift), floor: Math.round(floor), c, body: c.map((v) => shadeHex(v, 0.86)) });
         const R = this.hillR, ti = Math.min(N * R - 1, Math.floor(gy / (CELL / R))) * N * R + Math.min(N * R - 1, Math.floor(gx / (CELL / R)));
         this.hillH[ti] = Math.max(this.hillH[ti], t.lift(gx, gy) + lift); // (and it casts its shadow by this height)
       }
-      if (!pts.length) continue;
+      if (!pts.length) return;
       let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
       for (const p of pts) { minX = Math.min(minX, p.sx); maxX = Math.max(maxX, p.sx + STEP); minY = Math.min(minY, p.top); maxY = Math.max(maxY, p.base); }
       const cw = maxX - minX + 1, chh = maxY - minY + 2;
@@ -4063,9 +4028,9 @@ export class Game {
         const cx = cv.getContext('2d')!, img = cx.createImageData(cw, chh), d = img.data, ybuf = new Int32Array(cw).fill(chh);
         const put = (x: number, y: number, c: number) => { const q = (y * cw + x) * 4; d[q] = c >> 16; d[q + 1] = (c >> 8) & 255; d[q + 2] = c & 255; d[q + 3] = 255; };
         for (const p of pts) for (let o = 0; o < STEP; o++) {
-          const x = p.sx - minX + o, top = p.top - minY, base = p.base - minY;
+          const x = p.sx - minX + o, top = p.top - minY;
           if (x < 0 || x >= cw || top >= ybuf[x]) continue;
-          for (let y = Math.max(0, top); y < Math.min(ybuf[x], base + 1); y++) put(x, y, y === top ? p.c[k] : p.body[k]);
+          for (let y = Math.max(0, top); y < Math.min(ybuf[x], Math.max(top, p.floor - minY) + 1); y++) put(x, y, y === top ? p.c[k] : p.body[k]);
           if (top < ybuf[x]) ybuf[x] = Math.max(0, top);
         }
         cx.putImageData(img, 0, 0);
@@ -4073,41 +4038,7 @@ export class Game {
       });
       const [, csy] = toScreen((px + 0.5) * CELL, (py + 0.5) * CELL);
       this.mountains.push({ img: imgs[1], imgs, x: minX, y: minY, sortY: csy });
-    }
-  }
-  // ---- the map changes: a burst dam's lake runs dry, and its flood drains away ----
-  updateSeasons() {
-    for (const dr of this.drains) if (this.time >= dr.at) { // a burst dam's lake has run dry: its bed is open mud, a new way across for good
-      const cells = this.terrain.drainLake(dr.k), lk = this.terrain.lakes[dr.k];
-      if (cells.length) {
-        const set = new Set(cells), chunks = this.terrain.chunksOver((i) => set.has(i));
-        this.paintLayer('drain', chunks);
-        this.landT = 0;
-        this.banner = { title: 'THE LAKE HAS RUN DRY', sub: 'ITS BED IS OPEN GROUND, AND SUNKEN WRECKS LIE IN THE MUD', t: 5, c: C.cream };
-        const dam = this.dams.find((d) => d.lake === dr.k); if (dam) this.recedes.push({ zone: dam.zone, at: this.time + 150 });
-        this.warn('The lake has drained: its bed can be crossed.', [lk[0] * CELL, lk[1] * CELL]);
-      }
-    }
-    this.drains = this.drains.filter((dr) => this.time < dr.at);
-    for (const rc of this.recedes) if (this.time >= rc.at) { // with no lake behind it the flood drains away: bare, scoured earth and a dry stream bed
-      const t = this.terrain, gone: number[] = [];
-      for (const i of rc.zone) if (t.type[i] === T.WATER) { t.type[i] = T.DIRT; this.reshaped.set(i, T.DIRT); gone.push(i); t.changedAt(i); }
-      if (gone.length || rc.zone.length) { this.repaintSquares(rc.zone); this.landT = 0; this.warn('The flood has drained away: the valley can be crossed again.', [((rc.zone[0] % N) + 0.5) * CELL, (Math.floor(rc.zone[0] / N) + 0.5) * CELL]); }
-    }
-    this.recedes = this.recedes.filter((rc) => this.time < rc.at);
-  }
-  // Paint a layer of the map (a drained lake's mud) in the background, then show it.
-  paintLayer(mode: 'drain', chunks: number[]) {
-    const t = this.terrain;
-    if (!chunks.length) return;
-    try {
-      for (let w = 0; w < 2; w++) {
-        const mine = chunks.filter((_, k) => k % 2 === w); if (!mine.length) continue;
-        const worker = new Worker(new URL('./paint.worker.ts', import.meta.url), { type: 'module', name: PAINTER() });
-        worker.onmessage = (e) => { t.putLayer(e.data.i, e.data.d); if (e.data.i === mine[mine.length - 1]) worker.terminate(); };
-        worker.postMessage({ seed: t.seed, players: t.players, chunks: mine, mode, drained: [...t.drained] });
-      }
-    } catch { /* no workers: the change still happens, it just isn't drawn */ }
+    });
   }
   // ---- day and night ----
   // Illumination flares: purely for show (night never hides anything), fired up over fights after dark.
@@ -4542,54 +4473,6 @@ export class Game {
       this.burning.set(i, left - 0.5);
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (!t.inside(nx, ny)) continue; const j = t.idx(nx, ny); if (t.forest[j] && !this.burning.has(j) && this.burning.size < 300 && Math.random() < FIRE_SPREAD) this.lightSquare(j); }
       this.near((x + 0.5) * CELL, (y + 0.5) * CELL, 20, (u) => { if (!u.def.air && t.cellOf(u.x) === x && t.cellOf(u.y) === y) this.damage(u, (u.def.vehicle ? 6 : 14) * 0.5, 2, null as any); });
-    }
-  }
-  // ---- dams and floods ----
-  dams: { b: Bld; zone: number[]; burst: boolean; ux: number; uy: number; lake: number }[] = []; drains: { k: number; at: number }[] = []; recedes: { zone: number[]; at: number }[] = [];
-  floodMask = new Uint16Array(N * N); // which dam's valley each square lies in (0: none)
-  floods: { cells: number[]; at: number; ux: number; uy: number; t: number; done?: boolean }[] = [];
-  burstDam(b: Bld) {
-    const d = this.dams.find((x) => x.b === b); if (!d || d.burst) return;
-    d.burst = true; audio.fx('dam', (b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL);
-    this.floods.push({ cells: d.zone, at: 0, ux: d.ux, uy: d.uy, t: 0 });
-    for (const i of d.zone) this.floodMask[i] = 0;
-    this.warn('A dam has burst! The valley is flooding.', this.posOf(b));
-    this.drains.push({ k: d.lake, at: this.time + 15 }); // and the lake behind it runs dry
-    this.quake(1.2, ...this.scr({ x: (b.cx + b.w / 2) * CELL, y: (b.cy + b.h / 2) * CELL }));
-  }
-  // the water runs down the valley, nearest squares first
-  updateFloods(dt: number) {
-    for (const f of this.floods) {
-      f.t += dt;
-      const to = Math.min(f.cells.length, Math.floor((f.at += dt * 14)));
-      for (let k = Math.floor(f.at - dt * 14); k < to; k++) if (k >= 0 && k < f.cells.length) this.floodCell(f.cells[k]);
-      if (f.at >= f.cells.length && !f.done) { f.done = true; this.landT = 0; }
-    }
-    this.floods = this.floods.filter((f) => f.t < 40); // the rush settles after a while
-  }
-  // The dam's outflow: a narrow stream winding down the middle of its valley (just a picture: units wade it)
-  floodCell(i: number) {
-    const t = this.terrain, x = i % N, y = (i / N) | 0, gx = (x + 0.5) * CELL, gy = (y + 0.5) * CELL;
-    t.type[i] = T.WATER; t.elev[i] = 0; t.forest[i] = 0; t.scrap[i] = 0; t.changedAt(i);
-    for (const r of [y - 1, y, y + 1]) if (this.trees[r]) this.trees[r] = this.trees[r].filter((tr) => t.idx(t.cellOf(tr.x), t.cellOf(tr.y)) !== i);
-    this.near(gx, gy, 20, (u) => { if (!u.def.air && t.cellOf(u.x) === x && t.cellOf(u.y) === y) this.damage(u, u.hp + 1, 2, null as any); }); // swept away
-    for (const b of [...this.blds]) if (b.max > 0 && b.dying < 0 && b.team !== 2 && x >= b.cx && x < b.cx + b.w && y >= b.cy && y < b.cy + b.h) this.damage(b, b.hp + 1, 2, null as any);
-    this.crates = this.crates.filter((c) => t.cellOf(c.x) !== x || t.cellOf(c.y) !== y); // and loose crates float off
-    this.paintFlood([i]);
-    const [sx, sy] = toScreen(gx, gy);
-    for (let k = 0; k < 2; k++) this.puffs.push({ x: sx + (fx() - 0.5) * 20, y: sy - 4, vx: (fx() - 0.5) * 20, vy: -16, t: 0, life: 0.6, c: fx() < 0.5 ? '#e8f4fa' : '#9ac4d8', s: 1 });
-  }
-  paintFlood(cells: number[]) {
-    const t = this.terrain, near = new Set<number>(); // each new water square and its banks, each painted once
-    for (const i of cells) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (t.inside((i % N) + dx, ((i / N) | 0) + dy)) near.add(i + dy * N + dx);
-    // paint the new water with rounded edges: a pixel is water where the blend of the nearest squares is mostly water
-    const wet = (a: number, b: number) => (t.type[Math.max(0, Math.min(N - 1, b)) * N + Math.max(0, Math.min(N - 1, a))] === T.WATER ? 1 : 0);
-    for (const k of near) for (let py = ((k / N) | 0) * CELL, y1 = py + CELL; py < y1; py++) for (let px = (k % N) * CELL, x1 = px + CELL; px < x1; px++) {
-      const fx = px / CELL - 0.5 + dm.sin(py * 0.13) * 0.12, fy = py / CELL - 0.5 + dm.sin(px * 0.11) * 0.12, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
-      const w = (wet(ix, iy) * (1 - tx) + wet(ix + 1, iy) * tx) * (1 - ty) + (wet(ix, iy + 1) * (1 - tx) + wet(ix + 1, iy + 1) * tx) * ty;
-      if (w <= 0.5) continue;
-      const h = hash3(px, 51, py), c = w < 0.6 ? (h < 0.5 ? '#c8d8d0' : '#6a8a80') : h < 0.05 ? '#6a909a' : vnoise2(px, py) > 0.5 ? '#26445a' : '#2e5266'; // foam at the edge
-      const [sx, sy] = toScreen(px, py); t.dot(Math.round(sx), Math.round(sy), c);
     }
   }
   // ---- marauders ----
@@ -5117,7 +5000,6 @@ export class Game {
       const wild = a.kind === 'deer' || WILDLIFE.includes(a.kind); let threat: { x: number; y: number } | null = null, td = wild ? 90 : person ? 170 : 46; // (wild animals keep further off, and from anyone)
       if (a.kind !== 'car' && a.kind !== 'pickup' && ((this.lifeTick + a.step) % 3) < 1) { // looked at every few frames, through the unit grid
         this.near(a.x, a.y, td, (u) => { if (u.team === 2 || (!person && !wild && !u.def.vehicle) || (person && !u.def.weapon && !u.def.vehicle)) return; const d = dm.hypot(u.x - a.x, u.y - a.y); if (d < td) { td = d; threat = u; } });
-        if (this.twister && this.twisterS() > -10) { const [tx, ty] = this.twisterAt(Math.max(0, this.twisterS())); if (dm.hypot(tx - a.x, ty - a.y) < 260) threat = { x: tx, y: ty }; } // (WILD WEST: a twister coming sends everyone running)
         if (person && !threat) for (const b of [...this.blasts, ...this.tracers.map((r) => ({ x: r.x1, y: r.y1 }))]) { const [gx, gy] = toGround(b.x, b.y); if (dm.hypot(gx - a.x, gy - a.y) < 220) { threat = { x: gx, y: gy }; break; } } // explosions and gunfire nearby
       }
       if (a.hidden) { if (threat) a.hidden = 8; else if ((a.hidden -= dt) <= 0) { a.hidden = 0; a.goal = null; } continue; } // indoors: wait for calm
@@ -5412,7 +5294,7 @@ export class Game {
       yy += bh + 8;
       // how the game is set up, in a line; it opens the settings
       const plan = this.plan === 'random' ? [] : [`${this.plan.toUpperCase()} PLAN`], teams = storedPlayers() === 4 ? (this.mode === 'teams' ? ', 2 V 2' : ', FREE FOR ALL') : '';
-      const sum = [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, `${this.sizeName()} MAP`, ...(this.R.endless ? [] : [`$${this.money}`]), ...(this.hints ? [] : ['NO HINTS'])];
+      const sum = [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, this.terrain.kind.id === 'classic' ? `${this.sizeName()} MAP` : `${this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY' ? `${this.terrain.kind.rare}: ` : ''}${this.sizeName()} ${this.terrain.kind.name}`, ...(this.R.endless ? [] : [`$${this.money}`]), ...(this.hints ? [] : ['NO HINTS'])];
       const on = hot?.id === 'setup' || this.under(L.x0, yy, L.rw, 16), cta = 'SETTINGS >';
       while (sum.length > 1 && textWidth(sum.join('  ·  ')) > L.rw - 32 - textWidth(cta)) sum.pop(); // (what doesn't fit is a click away)
       this.menuRects.push({ id: 'setup', x: L.x0, y: yy, w: L.rw, h: 16 });
@@ -5451,19 +5333,19 @@ export class Game {
   // The settings page's list: what each is on the left, its value between arrows on the right (a click turns it to the
   // next), grouped by a little space: the enemy, the sides, the world, the screen and sound.
   drawSettings(rows: { id: string; label: string }[], px: number, py: number, pw: number) {
-    const ctx = this.ctx, t = this.time, HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'STARTING MONEY', hints: 'HINTS', newmap: 'THIS MAP', sound: 'SOUND', brightness: 'BRIGHTNESS' };
+    const ctx = this.ctx, t = this.time, HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'STARTING MONEY', hints: 'HINTS', newmap: 'THIS MAP', seed: 'MAP SEED', sound: 'SOUND', brightness: 'BRIGHTNESS' };
     const ph = 17 + rows.length * 16 + 3 * 5;
     panel(ctx, px, py, pw, ph); rivets(ctx, px, py, pw, ph);
     let ty = py + 14; // (under its name plate)
     for (const m of rows) {
       if (m.id === 'side' || m.id === 'size' || m.id === 'sound') ty += 5; // (a gap before the sides, the world, and the screen and sound)
-      const hot = this.menuItems[this.menuHot]?.id === m.id || this.under(px, ty - 3, pw, 14), value = m.id === 'newmap' ? 'MAKE A NEW ONE' : m.label.slice(m.label.indexOf(': ') + 2);
+      const hot = this.menuItems[this.menuHot]?.id === m.id || this.under(px, ty - 3, pw, 14), value = m.id === 'seed' && this.seedEdit !== null ? this.seedEdit + (Math.floor(t * 2) % 2 ? '_' : ' ') : m.label.slice(m.label.indexOf(': ') + 2);
       this.menuRects.push({ id: m.id, x: px, y: ty - 3, w: pw, h: 14 });
       if (hot) { ctx.fillStyle = C.red; ctx.fillRect(px + 6, ty - 3, pw - 12, 13); ctx.fillStyle = C.redL; ctx.fillRect(px + 6, ty - 3, pw - 12, 1); ctx.fillStyle = C.redD; ctx.fillRect(px + 6, ty + 9, pw - 12, 1); }
       text(ctx, HEAD[m.id], px + 12, ty, hot ? C.cream : C.muted, 1, C.ink);
       const vw = textWidth(value), vx = px + pw - 22 - vw, bob = hot ? Math.floor(t * 4) % 2 : 0;
-      text(ctx, value, vx, ty, hot ? C.gold : C.cream, 1, C.ink);
-      if (m.id !== 'newmap') { text(ctx, '<', vx - 10 - bob, ty, hot ? C.gold : C.goldD, 1, C.ink); text(ctx, '>', px + pw - 16 + bob, ty, hot ? C.gold : C.goldD, 1, C.ink); }
+      text(ctx, value, vx, ty, hot || (m.id === 'newmap' && (this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY')) || (m.id === 'seed' && this.seedEdit !== null) ? C.gold : C.cream, 1, C.ink); // (a rare map's name shines)
+      if (m.id !== 'seed') { text(ctx, '<', vx - 10 - bob, ty, hot ? C.gold : C.goldD, 1, C.ink); text(ctx, '>', px + pw - 16 + bob, ty, hot ? C.gold : C.goldD, 1, C.ink); }
       ty += 16;
     }
   }
@@ -5649,7 +5531,7 @@ export class Game {
       ...(this.R.endless ? [] : [['MONEY EARNED', '$' + num(st.earned)]] as [string, string][]), ['BIGGEST ARMY', num(st.peakArmy)],
       ...this.ais.filter((a) => this.hostile(0, a.me)).map((a) => [`${['', 'RED', '', 'GREEN', 'GOLD'][a.me]} STRATEGY`, a.planName.toUpperCase()] as [string, string]),
       ...(CHALLENGE[this.challenge] ? [[CHALLENGE[this.challenge].rival ? 'RIVAL' : 'CHALLENGE', this.challengeResult()]] as [string, string][] : []),
-      ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : [])];
+      ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : []), ['MAP', this.terrain.kind.name], ['SEED', this.seed]]; // (the map and its seed: to play a good one again, or share it)
     const FW = this.FW - SB, W = Math.min(FW - 12, 580), x0 = Math.round((FW - W) / 2), wide = W >= 440, ph = Math.max(rows.length * 11 + 10, 104), tall = 50 + ph + 6 + 62 + 8 + this.menuItems.length * 16 + 16; // (centred over the battlefield, clear of the side panel)
     const y = Math.max(6, Math.round((this.FH - tall) / 2) - 6), title = won ? 'VICTORY' : 'DEFEAT', s = 4, x = Math.round((FW - textWidth(title, s)) / 2);
     if (won) this.sunburst(Math.round(FW / 2), y + 14, Math.round(Math.min(FW, this.FH) * 0.24));
@@ -5957,12 +5839,6 @@ export class Game {
     if (this.goalAt && this.hints) { const [a, b] = flat(this.goalAt[0], this.goalAt[1]), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 2 + ((this.time * 5) % 4); ctx.fillStyle = C.gold; for (let k = 0; k < 12; k++) ctx.fillRect(Math.round(px + dm.cos(k / 12 * 6.283) * r), Math.round(py + dm.sin(k / 12 * 6.283) * r), 1, 1); ctx.fillRect(px - 1, py - 1, 2, 2); } // the checklist's next place, pulsing gold
     if (this.prize) { const [a, b] = flat(this.prize.x, this.prize.y), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 3 + ((this.time * 6) % 5); ctx.fillStyle = '#ffe080'; for (let k = 0; k < 14; k++) ctx.fillRect(Math.round(px + dm.cos(k / 14 * 6.283) * r), Math.round(py + dm.sin(k / 14 * 6.283) * r), 1, 1); ctx.fillRect(px - 1, py - 1, 3, 3); } // a supply drop coming: a gold ring on the radar
     for (const c of this.claims) { const [a, b] = flat(c.x, c.y), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc); ctx.fillStyle = C.ink; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = Math.floor(this.time * 2) % 2 ? C.gold : '#d0a030'; ctx.fillRect(px - 1, py - 1, 3, 3); } // WILD WEST: gold claims still worth working, on the radar
-    if (this.twister) { // WILD WEST: a twister's track on the radar, what's left of it, and the funnel itself
-      const w = this.twister, s0 = Math.max(0, this.twisterS());
-      ctx.fillStyle = '#e8a048';
-      for (let ss = s0; ss <= w.len; ss += 3 * CELL) { const [a, b] = flat(...this.twisterAt(ss)); ctx.fillRect(mx + 1 + Math.floor(a * sc), my + 1 + Math.floor(b * sc), 1, 1); }
-      const [a, b] = flat(...this.twisterAt(s0)), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc); ctx.fillStyle = Math.floor(this.time * 4) % 2 ? '#fff0c0' : '#a07850'; ctx.fillRect(px - 1, py - 1, 3, 3);
-    }
     for (const p of this.pings) if (p.dmg >= 120) { // attack markers: pulsing red rings
       const [a, b] = flat(p.x, p.y), px = mx + 1 + Math.floor(a * sc), py = my + 1 + Math.floor(b * sc), r = 3 + ((this.time * 8) % 6);
       ctx.fillStyle = Math.floor(this.time * 4) % 2 ? '#ff3020' : '#ffd040';
@@ -6013,10 +5889,10 @@ export class Game {
       this.hudTips.push({ x, y, w: bw, h: 16, title: STANCE[st].label, body: STANCE[st].tip });
     });
     y += 26;
-    // the commander's own powers: the general never touches these (nor the uplink, the EMP or a dam)
+    // the commander's own powers: the general never touches these (nor the uplink or the EMP)
     const pts = Math.floor(this.points[0]);
     head('YOUR CALL-INS', y, `${pts.toLocaleString('en-US')} PTS`);
-    this.hudTips.push({ x: L, y: y - 1, w: W, h: 10, title: 'YOUR CALL-INS', body: 'POWERS ONLY YOU CAN USE: YOUR GENERAL NEVER CALLS THEM IN, NEVER FIRES THE UPLINK OR THE EMP AND NEVER BLOWS A DAM. POINTS COME FROM THE FIGHTING: A SIXTEENTH OF THE PRICE OF EVERY ENEMY YOUR TROOPS DESTROY, AND OF EVERY UNIT YOU LOSE, SO THE WORSE IT GOES THE MORE YOU CAN CALL IN.' });
+    this.hudTips.push({ x: L, y: y - 1, w: W, h: 10, title: 'YOUR CALL-INS', body: 'POWERS ONLY YOU CAN USE: YOUR GENERAL NEVER CALLS THEM IN, AND NEVER FIRES THE UPLINK OR THE EMP. POINTS COME FROM THE FIGHTING: A SIXTEENTH OF THE PRICE OF EVERY ENEMY YOUR TROOPS DESTROY, AND OF EVERY UNIT YOU LOSE, SO THE WORSE IT GOES THE MORE YOU CAN CALL IN.' });
     y += 13;
     (['reinforce', 'barrage', 'orbital'] as const).forEach((id, i) => {
       const c = CALLS[id], x = L + i * (bw + 2), ready = pts >= c.cost, short = ({ reinforce: 'TROOPS', barrage: 'BARRAGE', orbital: 'ORBITAL' })[id];
@@ -6651,7 +6527,7 @@ export class Game {
   }
 
   // Where a side's reinforcements arrive (AUTOPILOT's call-in): its captured site closest to the enemy, else its Field Command
-  isPost(b: Bld) { return !!CAPTURE[b.type] && b.type !== 'bunker' && b.type !== 'dam' && b.dying < 0; }
+  isPost(b: Bld) { return !!CAPTURE[b.type] && b.type !== 'bunker' && b.dying < 0; }
   hq(team: number) { return this.blds.find((b) => b.team === team && b.type === 'fieldCommand' && b.dying < 0); }
   forwardSite(team: number) {
     const foe = this.hq(team === 0 ? 1 : 0), home = this.hq(team); if (!foe || !home) return home;
@@ -6747,65 +6623,8 @@ export class Game {
   }
   trainAt = 40; // when the next train sets off (in the view's own time: it's looks only)
 
-  // ---- WILD WEST: twisters ----
-  // A tornado crosses the map every five minutes from minute 6. Everyone is warned 40 seconds ahead, its whole track drawn
-  // on the ground and the radar with a countdown, so it never decides a fight by luck: it decides who reads it. The track
-  // threatens every side about equally (it passes about as close to each base). It moves slower than a soldier walks, and
-  // anything under it is torn at: soldiers and wagons badly, balloons worst, buildings a share of their strength each second,
-  // cactus flattened. Townsfolk shelter from it and animals scatter; the computer moves its troops aside (it sees what you see).
-  twister: { x0: number; y0: number; dx: number; dy: number; len: number; amp: number; ph: number; at: number } | null = null; twisterT = 360;
-  twisterAt(s: number): [number, number] { const w = this.twister!, wob = dm.sin(s / (9 * CELL) + w.ph) * w.amp; return [w.x0 + w.dx * s - w.dy * wob, w.y0 + w.dy * s + w.dx * wob]; } // a point along its track (a gentle weave, the same for everyone)
-  twisterS() { const w = this.twister; return w ? (this.stats.time - w.at) * TWISTER_SPEED : -1; } // how far along its track it is (below 0: not yet down)
-  twisterTick(dt: number) {
-    const now = this.stats.time, t = this.terrain;
-    if (!this.twister && now >= this.twisterT) {
-      this.twisterT = now + 300;
-      const bases = this.sides.map((sd) => t.bases[this.baseOf(sd)].map((v) => (v + 0.5) * CELL));
-      let best: TwisterPick | null = null;
-      for (let k = 0; k < 400; k++) { // a track that passes about as close to every base, near enough to matter, never straight over a heart
-        const cx = (8 + Math.random() * (N - 16)) * CELL, cy = (8 + Math.random() * (N - 16)) * CELL, a = Math.random() * TAU, dx = dm.cos(a), dy = dm.sin(a);
-        if (!t.inside(t.cellOf(cx), t.cellOf(cy))) continue;
-        const ds = bases.map(([bx, by]) => Math.abs((bx - cx) * dy - (by - cy) * dx));
-        const near = Math.min(...ds), score = Math.max(...ds) - near + Math.abs(near - 22 * CELL) * 0.3;
-        if (near < 9 * CELL || (best && score >= best.score)) continue;
-        best = { cx, cy, dx, dy, score };
-      }
-      if (!best) return;
-      let back = 0, fwd = 0; const { cx, cy, dx, dy } = best;
-      while (t.inside(t.cellOf(cx - dx * (back + CELL)), t.cellOf(cy - dy * (back + CELL)))) back += CELL; // from edge to edge
-      while (t.inside(t.cellOf(cx + dx * (fwd + CELL)), t.cellOf(cy + dy * (fwd + CELL)))) fwd += CELL;
-      this.twister = { x0: cx - dx * back, y0: cy - dy * back, dx, dy, len: back + fwd, amp: (1 + Math.random() * 1.5) * CELL, ph: Math.random() * TAU, at: now + TWISTER_WARN };
-      this.warn(`A twister touches down in ${TWISTER_WARN} seconds! Its track is marked: get clear of it.`, this.twisterAt(0));
-      this.banner = { title: 'TWISTER WARNING', sub: 'GET YOUR TROOPS OUT OF ITS PATH  (CLICK ALERT TO VIEW)', t: 4, c: '#e8a048' };
-    }
-    const w = this.twister, sNow = this.twisterS(); if (!w) return;
-    if (sNow > w.len) { this.twister = null; return; }
-    // the computer sees it coming and steps aside: its troops near the track ahead (the next twelve seconds of it) move off it, once a second
-    if ((this.twisterDodgeT -= dt) <= 0) {
-      this.twisterDodgeT = 1;
-      const ahead: [number, number][] = []; for (let k = 0; k <= 12; k += 2) { const ss = Math.max(0, sNow) + k * TWISTER_SPEED; if (ss <= w.len) ahead.push(this.twisterAt(ss)); }
-      const minds = new Set(this.ais.map((a) => a.me)); if (this.R.auto) minds.add(0);
-      for (const u of this.units) {
-        if (!minds.has(u.team) || u.ride || u.dodgeT > now) continue;
-        const hit = ahead.find(([x, y]) => dm.hypot(u.x - x, u.y - y) < TWISTER_R * 2.2 + u.def.radius); if (!hit) continue;
-        const side = Math.sign((u.x - hit[0]) * -w.dy + (u.y - hit[1]) * w.dx) || 1, gx = u.x - w.dy * side * 6 * CELL, gy = u.y + w.dx * side * 6 * CELL;
-        if (this.pathBudget <= 0) break;
-        this.pathBudget--; u.dodgeT = now + 8; u.target = null; u.goal = [gx, gy]; u.path = u.def.air ? [] : findPath(t, u.x, u.y, gx, gy, u.def.crush);
-      }
-    }
-    if (sNow < 0) return;
-    // touched down: everything under it is torn at
-    const [x, y] = this.twisterAt(sNow);
-    this.near(x, y, TWISTER_R + 30, (u) => {
-      const d = dm.hypot(u.x - x, u.y - y) - u.def.radius; if (d > TWISTER_R) return;
-      this.storm(u, dt * (u.def.air ? 140 : u.def.vehicle ? (u.type === 'colossus' ? 300 : 110) : 45) * (1 - Math.max(0, d) / TWISTER_R * 0.5));
-    });
-    for (const b of this.blds) if (b.max > 0 && b.dying < 0 && b.rise >= 1 && this.reach(x, y, b) < TWISTER_R * 0.8) this.storm(b, dt * b.max * (b.type === 'fieldCommand' ? 0.03 : 0.09));
-    if ((this.twisterFx -= dt) <= 0) { this.twisterFx = 0.5; this.knockTrees(x, y, TWISTER_R * 1.1); const [sx, sy] = this.scr({ x, y }); this.quake(0.12, sx, sy); if ((this.twisterRoar -= 0.5) <= 0) { this.twisterRoar = 4; audio.fx(WEST_TWISTER_SOUND, x, y); } } // (its roar every few seconds: each recording runs about five)
-  }
-  twisterDodgeT = 0; twisterFx = 0; twisterRoar = 0;
-  // A twister's toll: no side did it, so nobody earns for it and nobody bears a grudge
-  storm(t: Unit | Bld, amt: number, by = 'twister') { // by: what did it (a twister, fire, a stampede), for the news
+  // Harm with no side behind it (fire, a stampede): nobody earns for it and nobody bears a grudge
+  storm(t: Unit | Bld, amt: number, by: string) { // by: what did it (fire, a stampede), for the news
     if (!this.alive(t) || amt <= 0) return;
     t.hp -= amt;
     if (this.isUnit(t)) { t.flashAt = this.time; if (t.riders.length) for (const r of [...t.riders]) this.dismount(r); if (t.hp <= 0) this.killUnit(t); }
@@ -7464,23 +7283,3 @@ function trimBox(s: Sprite) {
 let genMs = 0; // how long making the map took (for the load report)
 const nextFrame = () => new Promise<void>((r) => { waiting.push(r); chan.port2.postMessage(0); });
 
-// WILD WEST: a twister's funnel at (x, y) on screen at time T0: a solid dark column, a rope at the ground spreading up into a
-// storm cloud, leaning and snaking, pale streaks spiralling up it, a skirt of dust churning at its foot and debris whirling round
-export function drawTwister(ctx: Paint, x: number, y: number, T0: number) {
-  const H = 104, sway = (h: number) => dm.sin(T0 * 1.1 + h * 0.045) * h * 0.14 + dm.sin(T0 * 2.3) * 2; // the column leans and snakes
-  const dust = (n: number, rx: number, ry: number, oy: number, spin: number, cols: string[]) => { for (let k = 0; k < n; k++) { const a = k * 2.399 + T0 * spin, r = rx * (0.45 + ((k * 7) % 11) / 20); ctx.fillStyle = cols[k % cols.length]; ctx.fillRect(Math.round(x + dm.cos(a) * r), Math.round(y + oy + dm.sin(a) * r * ry), 3, 2); } };
-  dust(110, 32, 0.45, -3, 2.5, ['rgba(150,118,84,0.75)', 'rgba(122,96,70,0.8)', 'rgba(178,148,110,0.6)']); // the dust skirt behind
-  for (let h = 0; h < H; h++) { // the column, one row at a time from the ground up
-    const f = h / H, r = 2.5 + dm.pow(f, 1.7) * 30 + dm.sin(h * 0.7 + T0 * 6) * (0.6 + f * 1.5), cx = x + sway(h), cy = y - h;
-    for (let dx = -Math.ceil(r); dx <= Math.ceil(r); dx++) {
-      if (Math.abs(dx) > r) continue;
-      const u = dx / r, band = dm.sin(dm.asin(Math.max(-1, Math.min(1, u))) * 2 + h * 0.22 - T0 * 9); // streaks wrapping round it, rising as it turns
-      const lit = 0.55 - u * 0.25 + (band > 0.55 ? 0.28 : 0) - f * 0.12; // lit from the left, darker up into the cloud
-      const v = Math.max(0.18, Math.min(0.85, lit)), c = Math.round(v * 150);
-      ctx.fillStyle = `rgb(${c + 18},${c + 6},${c - 8})`; ctx.fillRect(Math.round(cx + dx), cy, 1, 1);
-    }
-  }
-  for (let k = 0; k < 160; k++) { const a = k * 2.399 + T0 * 0.8, r = 6 + ((k * 13) % 40); ctx.fillStyle = k % 4 === 0 ? 'rgba(104,94,88,0.9)' : k % 2 ? 'rgba(66,58,54,0.9)' : 'rgba(82,72,66,0.9)'; ctx.fillRect(Math.round(x + sway(H) + dm.cos(a) * r * 1.2) - 3, Math.round(y - H - 4 + dm.sin(a) * r * 0.22) - 1, 7, 3); } // the storm cloud it hangs from
-  dust(60, 28, 0.4, 1, -3.1, ['rgba(160,128,92,0.85)', 'rgba(134,106,76,0.85)']); // the dust skirt in front
-  for (let k = 0; k < 18; k++) { const h = (k * 37 + T0 * 26) % 90, a = k * 1.7 + T0 * 7, r = 8 + h * 0.36; ctx.fillStyle = k % 4 ? '#2e241a' : '#7a5a34'; ctx.fillRect(Math.round(x + sway(h) + dm.cos(a) * r), Math.round(y - h + dm.sin(a) * r * 0.3), k % 3 ? 1 : 2, k % 3 ? 1 : 2); } // boards and brush whirling round it
-}

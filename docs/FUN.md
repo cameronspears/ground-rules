@@ -35,7 +35,7 @@ Anything that doesn't feed one of those three is a candidate to cut.
 | **Challenge** | **Core** | Outthinking an opponent who plays by the same rules. |
 | **Expression** | Strong second | Building *your* empire your way: where you spread, how you fortify, what army you field. |
 | **Submission** | Strong second | The calm pleasure of watching a base grow and the border creep outward (why Factorio and SimCity hold people for hours). |
-| **Narrative** | Light, emergent | Stories the game makes on its own: the night the dam broke, the citadel changing hands. No scripted story, and no labels on it (named battles and war reports were cut: they told you what you could already see). |
+| **Narrative** | Light, emergent | Stories the game makes on its own: the bridge that fell under an army, the citadel changing hands. No scripted story, and no labels on it (named battles and war reports were cut: they told you what you could already see). |
 | **Discovery** | Light | Scouting, finding oil, uncovering the map. Nice, not the reason to play. |
 | **Fellowship** | Not now | Single player against the computer. |
 
@@ -51,7 +51,7 @@ The doc warns that some kinds of fun clash. For us, **challenge fights submissio
 | **Blizzard** (StarCraft) | Easy to learn, hard to master. A small set of units, each with a distinct look and role, about a dozen per side. | We had 17 units, 8 defences and about 15 support buildings, several sharing a lane; after the cuts it's 13 units, 5 defences and 11 other buildings. Fewer, sharper pieces read better at a glance, which matters even more with thousands of units on screen. |
 | **Chris Taylor** (Supreme Commander, our named inspiration) | At huge scale, the game moves from tactics to logistics, so the controls must zoom out with it. | Big-picture tools are must-haves: divisions, the builder queue, armies marching together, zooming out. Fiddly one-unit tricks (stealing cash with a spy) matter far less. |
 | **Raph Koster** (*A Theory of Fun*) | Fun is learning. When there's nothing new to master, boredom sets in. | Depth should come from a few rules that combine in many ways, not many rules that each need learning. |
-| **Tynan Sylvester** (RimWorld) | Elegance: a few mechanics that interact create endless stories. Every mechanic spends the player's attention, which is limited. | Our best moments are elegant interactions: chain explosions, fire spreading through woods, a blown dam flooding a valley. Spend the attention budget there. |
+| **Tynan Sylvester** (RimWorld) | Elegance: a few mechanics that interact create endless stories. Every mechanic spends the player's attention, which is limited. | Our best moments are elegant interactions: chain explosions, fire spreading through woods, a blown bridge dropping an army into the river. Spend the attention budget there. |
 | **Sid Meier, again** | When tuning, double it or cut it in half. Small nudges teach you nothing. | When something isn't working, make a big change, then pull back. |
 
 ## 4. Every piece, judged
