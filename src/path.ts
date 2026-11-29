@@ -18,10 +18,10 @@ const verify = () => (globalThis as { pathVerify?: boolean }).pathVerify === tru
 // globalThis.pathTiming: add up the time spent planning routes in globalThis.pathMs, the slowest one in pathWorst (the stuck-hunter's
 // speed readout; off in play, as reading the clock costs time of its own). In Node it reads the processor time this process
 // used, not the wall clock, so other work on the machine doesn't count
-type Timed = { pathTiming?: boolean; pathMs?: number; pathWorst?: number; pathCalls?: number; process?: { cpuUsage(): { user: number; system: number } } };
+type Timed = { pathTiming?: boolean; pathMs?: number; pathWorst?: number; pathCalls?: number; pathSlow?: number[]; process?: { cpuUsage(): { user: number; system: number } } };
 const clock = () => { const p = (globalThis as Timed).process; if (p?.cpuUsage) { const c = p.cpuUsage(); return (c.user + c.system) / 1000; } return performance.now(); };
 function timed<A extends unknown[], R>(f: (...a: A) => R): (...a: A) => R {
-  return (...a: A) => { const G = globalThis as Timed; if (!G.pathTiming) return f(...a); const t0 = clock(), r = f(...a), ms = clock() - t0; G.pathMs = (G.pathMs ?? 0) + ms; G.pathCalls = (G.pathCalls ?? 0) + 1; if (ms > (G.pathWorst ?? 0)) G.pathWorst = ms; return r; };
+  return (...a: A) => { const G = globalThis as Timed; if (!G.pathTiming) return f(...a); const t0 = clock(), r = f(...a), ms = clock() - t0; G.pathMs = (G.pathMs ?? 0) + ms; G.pathCalls = (G.pathCalls ?? 0) + 1; if (ms > (G.pathWorst ?? 0)) G.pathWorst = ms; if (ms > 5) { const h = (G.pathSlow ??= [0, 0, 0]); h[0]++; if (ms > 16) h[1]++; if (ms > 33) h[2]++; } return r; };
 }
 export const findPath = timed(findPathRaw);
 function findPathRaw(t: Terrain, sx: number, sy: number, tx: number, ty: number, crush: boolean, maxNodes = 50000): [number, number][] {
