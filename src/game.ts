@@ -13,7 +13,7 @@ const model = (key: string, make: () => ModelDef, nation = false) => (nation && 
 import { PRICE, Side, SIDE_NOTE, SWARM_ROLE, SWARM_VS, SWARM_SHORT, SWARM_SEATS, swarmUnit, swarmBuild, DRONE, NESTS } from './swarm';
 import { BUILDS, DEF, POWER, Production, BuildDef, Job, UPLINK_TIME, EMP_R, EMP_STUN, CHARGE, INTERCEPT_RANGE, INTERCEPT_RELOAD, SCRAP_LOAD, HARVEST_RATE, UNLOAD_RATE, LAND_RATE, MARAUDER } from './build';
 import { AI, Level, Plan, LEVELS } from './ai';
-import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta } from './save';
+import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta, makeBackup, readBackup, restoreBackup } from './save';
 import { teamColors, TEAMS, ModelDef, VB } from './models';
 import { findPath, sharedPath, roadRoute, pathStats, clear as clearLine } from './path';
 import { Territory } from './territory';
@@ -26,7 +26,7 @@ import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
 import { C, panel, rivets, inset, button, Button, cursor, bar, glass, plate } from './ui';
 import { MainSide, type Internals } from './split';
-import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo } from './career';
+import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo, watchCareer, readCareer } from './career';
 import { CHALLENGE, CHALLENGES, RIVALS, graded } from './challenges';
 import { type View, type Toast, type Host, drawRecords, drawToasts, drawNote, commander, chart, medalIcon, insignia, num } from './records';
 import { hillRows } from './hills';
@@ -730,6 +730,7 @@ export class Game {
     addEventListener('resize', () => this.resize());
     this.bindInput();
     addEventListener('visibilitychange', () => { if (document.hidden) void this.saveGame('auto'); }); // leaving the page (or switching away) keeps the battle
+    watchCareer((c) => { this.service.career = c; }); // (two tabs open: each battle and medal lands in the one record)
     this.load();
     (window as any).game = this;
     // the pictures drawn many times a frame, kept on the graphics card: drawn from a canvas, each draw copied its pixels over again
@@ -812,7 +813,7 @@ export class Game {
     let chal = ''; try { chal = sessionStorage.getItem('conquer-challenge') ?? ''; sessionStorage.removeItem('conquer-challenge'); } catch {}
     if (chal) this.menu('challenge:' + chal); // (a challenge started or restarted, once the map was made again)
     else if (skip) this.menu('deploy'); // 'restart' goes straight back into battle
-    try { const tab = sessionStorage.getItem('conquer-records'); sessionStorage.removeItem('conquer-records'); if (tab) this.service.view = { tab: tab as View['tab'], sel: 0 }; } catch {} // (back where you were after a new paint)
+    try { const tab = sessionStorage.getItem('conquer-records'); sessionStorage.removeItem('conquer-records'); if (tab) this.service.view = tab === 'restored' ? { tab: 'overview', sel: 0, keep: { step: 'said', text: 'BACKUP RESTORED. WELCOME BACK, COMMANDER.', t: this.time } } : { tab: tab as View['tab'], sel: 0 }; } catch {} // (back where you were after a new paint or a restore)
   }
 
   // The pictures not yet baked, a few at a time between frames, while you're on the menu
@@ -5543,6 +5544,31 @@ export class Game {
     if (id.startsWith('rec:battle:')) { S.view.sel = Number(id.slice(11)) || 0; return; }
     if (id.startsWith('rec:form:')) { S.view = { tab: 'battles', sel: Number(id.slice(9)) || 0 }; return; }
     if (id.startsWith('rec:trim:')) { const t = TRIMS.find((q) => q.id === id.slice(9)); if (t && unlocked(t, c)) { c.trim = t.id; saveCareer(c); this.wear(); } return; }
+    if (id === 'rec:backup' && typeof document !== 'undefined') { // (the page's: the rules' copy has no browser to save from)
+      const view = S.view;
+      void makeBackup().then((b) => {
+        const name = `ground-rules-backup-${new Date(b.at).toLocaleDateString('en-CA')}.json`, a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(b)], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        view.keep = { step: 'said', text: `BACKUP SAVED TO YOUR DOWNLOADS: ${name.toUpperCase()}`, t: this.time };
+      }, () => { view.keep = { step: 'said', text: 'THE BACKUP COULD NOT BE MADE. TRY AGAIN.', t: this.time }; });
+      return;
+    }
+    if (id === 'rec:restore' && typeof document !== 'undefined') { // pick the file (in the click itself, as browsers ask), then ask before replacing anything
+      const view = S.view, pick = document.createElement('input'); pick.type = 'file'; pick.accept = '.json,application/json';
+      pick.onchange = () => void pick.files?.[0]?.text().then((t) => {
+        const b = readBackup(t);
+        view.keep = b ? { step: 'ask', from: readCareer(b.keys['conquer-career']), at: b.at, data: b } : { step: 'said', text: "THAT FILE ISN'T A GROUND RULES BACKUP.", t: this.time };
+      });
+      pick.click(); return;
+    }
+    if (id === 'rec:cancel') { S.view.keep = undefined; return; }
+    const keep = S.view.keep;
+    if (id === 'rec:replace' && keep?.step === 'ask' && typeof document !== 'undefined') { // then the page starts afresh on it, back here
+      const view = S.view;
+      void restoreBackup(keep.data).then(() => { try { sessionStorage.setItem('conquer-records', 'restored'); } catch {} location.reload(); },
+        () => { view.keep = { step: 'said', text: 'THE BACKUP COULD NOT BE RESTORED. TRY AGAIN.', t: this.time }; });
+      return;
+    }
     if (id.startsWith('rec:paint:')) { // the army's pictures are baked in their paint as the page loads: a new paint loads it again, back here
       const p = PAINTS.find((q) => q.id === id.slice(10));
       if (p && unlocked(p, c) && c.paint !== p.id) { c.paint = p.id; saveCareer(c); try { sessionStorage.setItem('conquer-records', 'armoury'); } catch {} location.reload(); }

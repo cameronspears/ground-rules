@@ -31,11 +31,14 @@ export interface Career {
 }
 const KEY = 'conquer-career', HISTORY = 30;
 const fresh = (): Career => ({ v: 1, xp: 0, battles: 0, wins: 0, time: 0, streak: 0, bestStreak: 0, tot: {}, units: {}, by: {}, rec: {}, played: [], chal: {}, orders: { week: 0, done: [] }, medals: {}, seen: 0, paint: 'field', trim: 'red', history: [] });
-export function loadCareer(): Career {
-  try { const c = JSON.parse(localStorage.getItem(KEY) || 'null'); if (c?.v === 1) return { ...fresh(), ...c }; } catch {}
-  return fresh();
-}
+export function loadCareer(): Career { try { return readCareer(localStorage.getItem(KEY)); } catch { return fresh(); } }
+export function readCareer(json: string | null | undefined): Career { try { const c = JSON.parse(json || 'null'); if (c?.v === 1) return { ...fresh(), ...c }; } catch {} return fresh(); }
 export function saveCareer(c: Career) { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch {} }
+// Another tab of the game that writes the record: take its copy, so this tab's next write adds to it rather than wiping it out
+export function watchCareer(take: (c: Career) => void) { addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) take(loadCareer()); }); }
+// Once there's a battle on record, ask the browser to keep this site's data for good rather than clear it to make room
+// (Chrome and Safari decide quietly; Firefox asks the player once)
+function keepForGood() { try { if (typeof document !== 'undefined') void navigator.storage?.persisted?.().then((yes) => yes || navigator.storage.persist()); } catch {} }
 
 export const LEVELS = ['easy', 'normal', 'hard', 'brutal'];
 const atLeast = (level: string, min: string) => LEVELS.indexOf(level) >= LEVELS.indexOf(min);
@@ -271,5 +274,6 @@ export function recordBattle(c0: Career, st: Stats, info: BattleInfo, end: 'won'
   const battle: Battle = { ...info, at: Date.now(), won: end === 'won', time: Math.floor(real), kills: sum(st.slain), lost: st.lost[0], built: st.built[0], razed: st.razed[0], caps: st.caps, earned: Math.round(st.earned), peakArmy: st.peakArmy, peakLand: st.peakLand, mvp: { type: st.mvp.type, kills: st.mvp.kills, rank: st.mvp.rank }, chart: st.chart, medals: [...new Set(medals)], xp, ...(ch && cg ? { chal: { ...cg, better: beats(ch.goal, cg, c0.chal[ch.id]) } } : {}) };
   c.history = [battle, ...c.history].slice(0, HISTORY);
   saveCareer(c);
+  keepForGood();
   return { c, battle, rankWas };
 }
