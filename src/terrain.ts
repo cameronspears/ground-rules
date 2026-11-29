@@ -65,13 +65,87 @@ function vnoise(x: number, y: number, s: number, seed: number) {
   return 0.5 + ((GRAD[a] * tx + GRAD[a + 1] * ty) * (1 - u) + (GRAD[b] * (tx - 1) + GRAD[b + 1] * ty) * u) * (1 - v) + ((GRAD[c] * tx + GRAD[c + 1] * (ty - 1)) * (1 - u) + (GRAD[d] * (tx - 1) + GRAD[d + 1] * (ty - 1)) * u) * v;
 }
 type P = [number, number];
+type Peak = [number, number, number, number]; // a mountain's peak: x, y, radius, and how tall for its size (a range's main summit 1)
 // Symmetry: a duel map is mirrored through the centre; a map for three or four is turned four ways.
 function orbitFor(players: number) { const M = (p: P): P => [N - 1 - p[0], N - 1 - p[1]], Rot = (p: P): P => [N - 1 - p[1], p[0]]; return (p: P): P[] => (players > 2 ? [p, Rot(p), M(p), Rot(M(p))] : [p, M(p)]); }
 const lerp = (a: P, b: P, t: number): P => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-// a small seeded random number generator, so a seed always makes the same map
-function rng(seed: number) {
-  let a = seed >>> 0;
-  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+// Seeds. A map's seed is a 64-bit whole number, as Minecraft's are: about 18 quintillion worlds, each its own (kept as
+// its decimal text, since a JavaScript number can't hold 64 bits exactly). Everything that makes the map is drawn from
+// all 64 bits: the layout's dice, its type, the turn of its dials and the salt of every noise field, so no two seeds
+// share a map, a texture or a coincidence. All of it is whole-number arithmetic, the same on every device.
+const U64 = (1n << 64n) - 1n;
+export function seedKey(s: number | string | bigint): string { // any seed, in its one canonical form
+  try { return BigInt.asIntN(64, typeof s === 'number' ? BigInt(Math.trunc(s)) : BigInt(s)).toString(); } catch { return seedFrom(String(s)); }
+}
+// A seed from what a player typed: a whole number (up to 64 bits) is itself; anything else (a word, a name, a sentence)
+// is hashed to a full 64-bit seed (FNV-1a), so "dragon" is always the same map, and no two words are likely to share one.
+export function seedFrom(text: string): string {
+  const t = text.trim();
+  if (/^-?\d{1,20}$/.test(t)) { const b = BigInt(t); if (b >= -(1n << 63n) && b < 1n << 64n) return BigInt.asIntN(64, b).toString(); } // (signed or unsigned 64-bit, as Minecraft players write them)
+  let h = 0xcbf29ce484222325n; for (const c of t.toUpperCase()) { h ^= BigInt(c.codePointAt(0)!); h = (h * 0x100000001b3n) & U64; }
+  return BigInt.asIntN(64, h).toString();
+}
+export function randomSeed(): string { const hi = BigInt((Math.random() * 4294967296) >>> 0), lo = BigInt((Math.random() * 4294967296) >>> 0); return BigInt.asIntN(64, (hi << 32n) | lo).toString(); } // (a new map: all 64 bits at random)
+function halves(seed: string): [number, number] { const b = BigInt.asUintN(64, BigInt(seed)); return [Number(b & 0xffffffffn) | 0, Number(b >> 32n) | 0]; } // the seed's low and high 32 bits
+const fmix = (h: number) => { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); return h ^ (h >>> 16); }; // scrambles 32 bits thoroughly
+const mix = (lo: number, hi: number, k: number) => fmix(fmix(lo ^ Math.imul(k + 1, 0x9e3779b1)) ^ Math.imul(hi ^ 0x27d4eb2f, 0x165667b1) ^ k) >>> 0; // one steady 32-bit number from the whole seed (k: which one)
+// the layout's dice: a 128-bit generator (sfc32), its state filled from both halves of the seed
+function rng(lo: number, hi: number) {
+  let a = mix(lo, hi, 101) | 0, b = mix(lo, hi, 102) | 0, c = mix(lo, hi, 103) | 0, d = 1;
+  const next = () => { const t = (((a + b) | 0) + d) | 0; d = (d + 1) | 0; a = b ^ (b >>> 9); b = (c + (c << 3)) | 0; c = (c << 21) | (c >>> 11); c = (c + t) | 0; return (t >>> 0) / 4294967296; };
+  for (let i = 0; i < 15; i++) next();
+  return next;
+}
+// gradient noise like vnoise, but its corners hashed with a 32-bit salt by whole-number mixing, so every seed's field is its own
+function snoise(x: number, y: number, s: number, salt: number) {
+  const fx = x / s, fy = y / s, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+  const u = tx * tx * tx * (tx * (tx * 6 - 15) + 10), v = ty * ty * ty * (ty * (ty * 6 - 15) + 10);
+  const g = (cx: number, cy: number) => (fmix(Math.imul(cx, 0x27d4eb2d) ^ Math.imul(cy, 0x165667b1) ^ salt) >>> 24) << 1; // (a corner's slope: one of the 256)
+  const a = g(ix, iy), b = g(ix + 1, iy), c = g(ix, iy + 1), d = g(ix + 1, iy + 1);
+  return 0.5 + ((GRAD[a] * tx + GRAD[a + 1] * ty) * (1 - u) + (GRAD[b] * (tx - 1) + GRAD[b + 1] * ty) * u) * (1 - v) + ((GRAD[c] * tx + GRAD[c + 1] * (ty - 1)) * (1 - u) + (GRAD[d] * (tx - 1) + GRAD[d + 1] * (ty - 1)) * u) * v;
+}
+// Map types. Every seed rolls one: most maps are CLASSIC, some lean one way, a few are rare, and now and then one is
+// legendary: something you may never see again. Each type is only a set of dials on the one generator (the same
+// mirrored layout, citadel, flanks and towns), so every map stays fair, and the generator then makes sure it's playable.
+// weight: how often it comes up (out of 100). river: river width. ponds, peaks, ridges: how many. peakR: how big
+// the mountains. lakes: how many sets of lakes. high: how much plateau (the noise level above which ground is high;
+// lower is more). ramps: how many ways up a plateau. woods: how much forest (lower is more). rocks: scattered rocks.
+// sea: how far a sea creeps in from the edges (0: none). range: peaks crowd into ranges and massifs.
+// The rarer dials: ring (a ring round the citadel: of mountains, a caldera, or water, an inland sea crossed by
+// causeways), wall (a mountain wall between the sides, broken by a few passes), isles (how much of the land is sea:
+// an archipelago), gap (room between peaks), tall (how tall a peak for its size), foot (foothills round peaks; on
+// unless false), dirt (how much bare earth; lower is more), mesa (its peaks are flat-topped red sandstone mesas),
+// rivers (the chance a map of this type has a river at all: a dry map has none, no moat and no crossings).
+// Each map then decides: dry (no river), inlet (its rivers run in from the edge and end in a lake, so none crosses the
+// middle: no island), townRing (how far out its towns sit), towns (how many sets of them).
+export type MapKind = { id: string; name: string; rare: string; note: string; weight: number; river: number; ponds: number; lakes: number; peaks: number; peakR: number; ridges: number; high: number; ramps: number; woods: number; rocks: number; sea: number; range?: boolean; mesa?: boolean; ring?: 'rock' | 'water'; wall?: boolean; isles?: number; gap?: number; tall?: number; foot?: boolean; dirt?: number; rivers?: number; dry?: boolean; inlet?: boolean; townRing?: number; towns?: number };
+const base = { river: 1, ponds: 1, lakes: 1, peaks: 1, peakR: 1, ridges: 1, high: 0.64, ramps: 0.05, woods: 0.67, rocks: 1, sea: 0 };
+export const KINDS: MapKind[] = [
+  { ...base, id: 'classic', name: 'CLASSIC', rare: 'COMMON', note: 'RIVERS, RIDGES, WOODS AND HILLS IN BALANCE.', weight: 40 , rivers: 0.65},
+  { ...base, id: 'highlands', name: 'HIGHLANDS', rare: 'UNCOMMON', note: 'MOUNTAIN RANGES AND LONG RIDGES: FEW WAYS THROUGH, AND HIGH GROUND WORTH HOLDING.', weight: 8, river: 0.9, ponds: 0.5, peaks: 3, peakR: 1.1, ridges: 1.7, high: 0.58, ramps: 0.06, woods: 0.7, rocks: 3, range: true , rivers: 0.6},
+  { ...base, id: 'lakelands', name: 'LAKELANDS', rare: 'UNCOMMON', note: 'A WIDE RIVER AND MANY LAKES: WATER SHAPES EVERY FIGHT.', weight: 8, river: 1.5, ponds: 3, lakes: 2, peaks: 0.5, ridges: 0.6, high: 0.68, woods: 0.66, rocks: 0.5 },
+  { ...base, id: 'wildwood', name: 'WILDWOOD', rare: 'UNCOMMON', note: 'DEEP FOREST EVERYWHERE: AMBUSHES, AND TANKS CRUSHING THEIR OWN ROADS.', weight: 8, peaks: 0.5, ridges: 0.6, high: 0.66, woods: 0.52, rocks: 0.5 , rivers: 0.7},
+  { ...base, id: 'plains', name: 'OPEN PLAINS', rare: 'UNCOMMON', note: 'WIDE OPEN GROUND, NO RIDGES AND THIN WOODS: TANK COUNTRY.', weight: 8, river: 0.9, ponds: 0.5, peaks: 0.5, peakR: 0.8, ridges: 0, high: 0.78, woods: 0.75, rocks: 0.3 , rivers: 0},
+  { ...base, id: 'badlands', name: 'BADLANDS', rare: 'UNCOMMON', note: 'TOWERING RED MESAS AND DRY CANYONS: A MAZE OF ROCK TO AMBUSH IN, AND HIGH GROUND BETWEEN.', weight: 8, river: 0.8, ponds: 0.3, peaks: 9, peakR: 0.72, ridges: 0.5, high: 0.58, ramps: 0.04, woods: 0.8, rocks: 2, dirt: 0.52, gap: 4, foot: false, mesa: true , rivers: 0},
+  { ...base, id: 'coast', name: 'DROWNED COAST', rare: 'RARE', note: 'A SEA HAS SWALLOWED THE EDGES OF THE WORLD: A NARROW LAND OF LAKES AND SHALLOWS.', weight: 3.5, river: 1.8, ponds: 2.5, lakes: 2, peaks: 0.5, ridges: 0.5, high: 0.7, woods: 0.66, rocks: 0.5, sea: 1 },
+  { ...base, id: 'roof', name: 'ROOF OF THE WORLD', rare: 'RARE', note: 'GIANT MOUNTAINS AND HIGH PLATEAUS: EVERY PASS IS A FORTRESS.', weight: 3.5, river: 0.8, ponds: 0.5, peaks: 6, peakR: 1.3, ridges: 2, high: 0.52, ramps: 0.08, woods: 0.72, rocks: 4, range: true , rivers: 0.6},
+  { ...base, id: 'needles', name: 'STONE FOREST', rare: 'RARE', note: 'HUNDREDS OF FEET OF SHEER STONE: A FOREST OF SNOW-TIPPED NEEDLES TO HIDE AN ARMY IN.', weight: 3.5, ponds: 0.5, peaks: 16, peakR: 0.42, ridges: 0.3, woods: 0.62, rocks: 2, gap: 2, tall: 2.6, foot: false , rivers: 0.5},
+  { ...base, id: 'inland', name: 'INLAND SEA', rare: 'RARE', note: 'THE CITADEL STANDS ON AN ISLAND IN A GREAT LAKE, REACHED ONLY BY LONG CAUSEWAYS.', weight: 3.5, ponds: 0.5, ridges: 0.8, ring: 'water' , rivers: 0.5},
+  { ...base, id: 'isles', name: 'THOUSAND ISLANDS', rare: 'LEGENDARY', note: 'MORE SEA THAN LAND: ISLANDS JOINED BY SHALLOWS, WITH ROADS WADING BETWEEN THEM.', weight: 2, river: 1.3, ponds: 0, lakes: 0, peaks: 0.5, ridges: 0.4, high: 0.72, rocks: 0.5, isles: 0.47 },
+  { ...base, id: 'caldera', name: 'THE CALDERA', rare: 'LEGENDARY', note: 'THE MIDDLE OF THE WORLD IS AN OLD VOLCANO: A RING OF MOUNTAINS WITH ONE GATE FOR EACH SIDE.', weight: 2, ponds: 0.5, peaks: 1, ridges: 0.6, high: 0.66, rocks: 2, ring: 'rock' , rivers: 0.5},
+  { ...base, id: 'divide', name: 'THE GREAT DIVIDE', rare: 'LEGENDARY', note: 'A WALL OF MOUNTAINS STANDS BETWEEN THE ARMIES, BROKEN BY A FEW NARROW PASSES.', weight: 2, ponds: 0.5, peaks: 1, ridges: 0.5, high: 0.62, rocks: 2, wall: true },
+];
+// which type a seed makes (its own mix of the seed's bits, so it doesn't follow the noise or the layout's dice)
+export function kindOf(seed: number | string): MapKind {
+  const [lo, hi] = halves(seedKey(seed));
+  let roll = (mix(lo, hi, 0) / 4294967296) * 100;
+  for (const k of KINDS) { if (roll < k.weight) return k; roll -= k.weight; }
+  return KINDS[0];
+}
+// and how this map turns the dials of its type a little either way, so no two maps of a type are alike
+function dialsOf(seed: string): MapKind {
+  const [s0, s1] = halves(seed), k = kindOf(seed), v = (i: number, lo: number, hi: number) => lo + (mix(s0, s1, i) / 4294967296) * (hi - lo);
+  return { ...k, river: Math.max(0.85, k.river * v(1, 0.88, 1.15)), ponds: k.ponds * v(2, 0.6, 1.5), peaks: k.peaks * v(3, 0.7, 1.35), peakR: k.peakR * v(4, 0.9, 1.12), ridges: k.ridges * v(5, 0.6, 1.4), high: k.high + v(6, -0.03, 0.03), woods: k.woods + v(7, -0.025, 0.025), dry: v(9, 0, 1) >= (k.rivers ?? 1), inlet: !k.wall && !k.isles && v(12, 0, 1) < 0.5, townRing: v(10, 0.31, 0.41), towns: 3 + Math.floor(v(11, 0, 2.99)) };
 }
 // a lake's shore distance from its centre in a direction: a smooth, wavy outline (turned with each symmetric copy)
 function shoreR(lk: number[], a: number) { const t = a - lk[3]; return lk[2] * (0.8 + 0.12 * dm.sin(2 * t + lk[4]) + 0.08 * dm.sin(3 * t + lk[5]) + 0.04 * dm.sin(5 * t + lk[6])); }
@@ -124,9 +198,6 @@ function segIndex(lines: P[][], margin: number, upTo = Infinity) { // upTo: dist
     return best;
   };
 }
-// the stream search's working tables (see flowFrom), made on first use and let go once the map is made
-const FLOW_POPS = 250000; // the most squares a stream's search looks at
-let flowTables: { g: Float64Array; from: Int32Array; done: Uint8Array; seen: number[]; heap: Int32Array; hf: Float64Array } | null = null;
 function lineDist(x: number, y: number, pts: P[]) {
   let best = 1e9, bx = 0;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -159,7 +230,7 @@ const WOODS_RAMP = [shadeHex(FOREST[0], 0.82), FOREST[0], FOREST[1], FOREST[2]],
 // WILD WEST: the painted map is regraded into desert as it's painted. Green turns to sun-baked sand and dry
 // scrub, grey rock to red sandstone, snow to pale caps; water and the dark of the map's edge stay as they are.
 const deserted = new Map<number, number>();
-function desert(col: number) {
+export function desert(col: number) {
   let v = deserted.get(col); if (v !== undefined) return v;
   const r = (col >> 16) / 255, g = ((col >> 8) & 255) / 255, b = (col & 255) / 255;
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, dd = mx - mn;
@@ -229,113 +300,8 @@ export class Terrain {
   changedAt(i: number) { const x = i % N, y = (i / N) | 0; this.changed(x, y, x, y); }
   scrap = new Uint16Array(N * N);
   chunks: HTMLCanvasElement[] = [];
-  // The map changes during a game. Those changes are painted in the background as layers: 'drain'
-  // paints only the drained lakes (as mud), baked into the map for good.
-  paintMode: null | 'drain' | 'patch' = null; patchMask = new Set<number>(); bridgeCols: number[] = []; // patch: repaint just these squares as they now are (a fallen or rebuilt bridge)
-  drained = new Set<number>(); // lakes whose dam has gone
-  // Where a dam's stream runs: like water, down into the low ground and along it, meandering, to other
-  // water (a river, another lake or pond; the citadel's moat only as a last resort) or off the map's
-  // edge, round plateaus and over nothing built. (It used to weigh distance most, so it ran a ruler
-  // line to the nearest water, which was often the moat.) The route's corners are then rounded off
-  // and it's laid square by square with no gaps.
-  flowFrom(lk: number[], dx: number, dy: number, ux: number, uy: number, free: (x: number, y: number) => boolean): { pts: P[]; cells: [number, number][] } | null {
-    const H = this.height, own = (x: number, y: number) => dm.hypot(x - lk[0], y - lk[1]) < lk[2] * 1.4 + 4; // (its own lake's water is no place to end)
-    const goal = (x: number, y: number) => { if (x <= 1 || y <= 1 || x >= N - 2 || y >= N - 2) return true; const q = this.type[this.idx(x, y)]; return (q === T.WATER || (q === T.FORD && !this.streamUnder.has(this.idx(x, y)))) && !own(x, y); };
-    const ox = dx - 0.5, oy = dy - 0.5, sx = Math.round(ox + ux * 4), sy = Math.round(oy + uy * 4); // it runs straight out for a few squares before it may turn
-    for (let k = 2; k <= 4; k++) if (!free(Math.round(ox + ux * k), Math.round(oy + uy * k))) return null;
-    // the search keeps a heading too, so turns cost: water bends gently, it doesn't zigzag
-    const D8: [number, number][] = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], d0 = D8.findIndex(([a, b]) => a === ux && b === uy);
-    // (the search's tables are flat arrays over every square, heading and straight run (and one more per square, for ending there), kept for the whole map-making and
-    // wiped after each search: the same answers as maps and sets, many times faster on the biggest map)
-    const S = (flowTables ??= { g: new Float64Array(N * N * 25).fill(1e9), from: new Int32Array(N * N * 25).fill(-1), done: new Uint8Array(N * N * 25), seen: [] as number[], heap: new Int32Array(3 * FLOW_POPS + 8), hf: new Float64Array(3 * FLOW_POPS + 8) }), { g, from, done, seen, heap, hf } = S;
-    const st0 = (this.idx(sx, sy) * 8 + d0) * 3; let hn = 1; heap[0] = st0; hf[0] = 0; g[st0] = 0; seen.push(st0); // (the heap: hn entries; each step adds at most three)
-    const push = (i: number, f: number) => { heap[hn] = i; hf[hn] = f; hn++; for (let k = hn - 1; k > 0;) { const q = (k - 1) >> 1; if (hf[q] <= hf[k]) break; const a = heap[q]; heap[q] = heap[k]; heap[k] = a; const b = hf[q]; hf[q] = hf[k]; hf[k] = b; k = q; } };
-    const pop = () => { const top = heap[0]; hn--; const li = heap[hn], lf = hf[hn]; if (hn) { heap[0] = li; hf[0] = lf; for (let k = 0; ;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < hn && hf[l] < hf[m]) m = l; if (r < hn && hf[r] < hf[m]) m = r; if (m === k) break; const a = heap[m]; heap[m] = heap[k]; heap[k] = a; const b = hf[m]; hf[m] = hf[k]; hf[k] = b; k = m; } } return top; };
-    // What the water feels: the lie of the land plus small rolls (a few squares across) it won't climb.
-    // Low ground is cheap and high ground dear, so it finds the valley floor and follows it; distance alone counts for little.
-    const lie = new Map<number, number>(), feel = (i: number) => { let v = lie.get(i); if (v === undefined) { const px = (i % N) * CELL, py = ((i / N) | 0) * CELL; v = H[i] + (vnoise(px, py, 12 * CELL, 211) - 0.5) * 1.6 + (vnoise(px, py, 5 * CELL, 212) - 0.5) * 0.5; lie.set(i, v); } return v; };
-    // the citadel's moat is dug, not a valley: water keeps off the ground round it and joins the river well away from it
-    const C0 = N / 2 - 0.5, byKeep = (i: number) => dm.hypot((i % N) - C0, ((i / N) | 0) - C0) < this.island + 14;
-    const H0 = H[this.idx(sx, sy)], fc = new Map<number, number>(), fall = (i: number) => { let v = fc.get(i); if (v === undefined) { const px = (i % N) * CELL, py = ((i / N) | 0) * CELL; v = (0.3 + 0.8 * dm.exp(Math.min(2, feel(i) - H0))) * dm.exp((vnoise(px, py, 9 * CELL, 213) - 0.5) * 4) * (byKeep(i) ? 4 : 1); fc.set(i, v); } return v; }; // what a square costs to cross: dear above the head of the stream, cheap below it, and in patches dearer or cheaper still, which the water swings round (everywhere, the valley floor too)
-    // Where it may end: a river, another lake or the map's edge. A little pond only if nothing else is anywhere near
-    // (a pond fed by a stream would need an outlet too, and it hems in the land round it, and the roads); the moat only as a last resort.
-    const pondOf = new Map<number, boolean>(), pond = (i: number) => {
-      if (this.type[i] !== T.WATER) return false;
-      let v = pondOf.get(i); if (v !== undefined) return v;
-      const seen = [i], has = new Set(seen); for (let k = 0; k < seen.length && seen.length < 200; k++) { const c = seen[k], cx = c % N, cy = (c / N) | 0; for (const [ex, ey] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const x = cx + ex, y = cy + ey, j = this.idx(x, y); if (this.inside(x, y) && !has.has(j) && this.type[j] === T.WATER) { has.add(j); seen.push(j); } } }
-      v = seen.length < 200; for (const c of seen) pondOf.set(c, v); return v;
-    };
-    const endCost = (i: number) => (byKeep(i) ? 60 : pond(i) ? 400 : 0), GOAL = N * N * 24;
-    let end = -1, endFrom = -1, n = 0; const STRAIGHT = [0], TURNS = [0, 1, -1];
-    while (hn && n++ < FLOW_POPS) {
-      const cur = pop(); if (done[cur]) continue; done[cur] = 1;
-      if (cur >= GOAL) { end = cur - GOAL; endFrom = from[cur]; break; }
-      const cool = cur % 3, ci = Math.floor(cur / 24), cd = Math.floor(cur / 3) % 8, cx = ci % N, cy = (ci / N) | 0;
-      for (const turn of cool ? STRAIGHT : TURNS) { // straight on, or an eighth of a turn once it has run straight for two squares: water sweeps round, it never turns a corner
-        const nd = (cd + turn + 8) % 8, [ex, ey] = D8[nd], x = cx + ex, y = cy + ey; if (!this.inside(x, y)) continue;
-        const ni = this.idx(x, y), len = ex && ey ? 1.414 : 1;
-        if (goal(x, y)) { const ns = GOAL + ni, ng = g[cur] + len + endCost(ni); if (ng < g[ns]) { if (g[ns] === 1e9 && from[ns] < 0) seen.push(ns); g[ns] = ng; from[ns] = cur; push(ns, ng); } continue; }
-        if (!free(x, y) || (ex && ey && (!free(cx + ex, cy) || !free(cx, cy + ey)))) continue; // no squeezing between corners
-        const ns = (ni * 8 + nd) * 3 + (turn ? 2 : Math.max(0, cool - 1)), ng = g[cur] + len * fall(ni) + (turn ? 0.3 : 0) + 10 * Math.max(0, feel(ni) - feel(ci)); // water won't climb, keeps low, bends gently
-        if (ng < g[ns]) { if (g[ns] === 1e9 && from[ns] < 0) seen.push(ns); g[ns] = ng; from[ns] = cur; push(ns, ng); }
-      }
-    }
-    const raw: P[] = [];
-    if (end >= 0) { raw.push([end % N, (end / N) | 0]); for (let c = endFrom; c >= 0; c = from[c]) { const ci = Math.floor(c / 24); raw.push([ci % N, (ci / N) | 0]); } raw.reverse(); }
-    for (const i of seen) { g[i] = 1e9; from[i] = -1; done[i] = 0; } seen.length = 0;
-    if (end < 0) return null;
-    const head: P[] = [[ox + ux * 1.4, oy + uy * 1.4], [ox + ux * 3, oy + uy * 3]]; // straight out of the dam's middle (which falls between squares), then onto its route
-    const ok = (x: number, y: number) => free(Math.round(x), Math.round(y)) || goal(Math.round(x), Math.round(y)); // the rounded line still on open ground
-    // the widest curve: thin the route's points out and round it off; where the curve would cut onto
-    // blocked ground, only that stretch is drawn back towards the route (which is all open ground)
-    const mid = raw.slice(1, -1).filter((_, i) => i % 3 === 2), sm = smoothLine([...head, ...mid, raw[raw.length - 1]], 4);
-    for (const p of sm) {
-      if (ok(p[0], p[1])) continue;
-      let best = raw[0], bd = 1e9; for (const r of raw) { const d = dm.hypot(r[0] - p[0], r[1] - p[1]); if (d < bd) { bd = d; best = r; } }
-      for (let f = 0.25; f <= 1; f += 0.25) { const x = p[0] + (best[0] - p[0]) * f, y = p[1] + (best[1] - p[1]) * f; if (ok(x, y) || f === 1) { p[0] = x; p[1] = y; break; } }
-    }
-    const pts: P[] = [sm[0]]; // evenly spaced, half a square apart
-    for (let i = 1; i < sm.length; i++) { let [px, py] = pts[pts.length - 1]; const [bx, by] = sm[i]; let d = dm.hypot(bx - px, by - py); while (d >= 0.5) { px += ((bx - px) / d) * 0.5; py += ((by - py) / d) * 0.5; pts.push([px, py]); d = dm.hypot(bx - px, by - py); } }
-    const cells: [number, number][] = [], has = new Set<number>(), add = (x: number, y: number) => { const i = this.idx(x, y); if (!has.has(i) && !goal(x, y)) { has.add(i); cells.push([x, y]); } };
-    let last: P | null = null;
-    for (let k = 2; k <= 4; k++) add(Math.round(ox + ux * k), Math.round(oy + uy * k));
-    for (const [px, py] of pts) { const x = Math.round(px), y = Math.round(py); if (last && last[0] !== x && last[1] !== y) { if (free(x, last[1])) add(x, last[1]); else add(last[0], y); } add(x, y); last = [x, y]; } // side by side, never just corner to corner: no breaks
-    return pts.length >= 6 ? { pts, cells } : null;
-  }
-  // for each square near a stream, the stream's points close by (x, y, half-width, lake), for the painter
-  private streamIdx: Map<number, number[]> | null = null;
-  streamNear() {
-    if (this.streamIdx) return this.streamIdx;
-    const m = new Map<number, number[]>();
-    for (const st of this.streams) st.pts.forEach(([x, y], k) => {
-      const w = 0.42 + 0.3 * Math.min(1, k / 80);
-      for (let cy = Math.floor(y - 1.6); cy <= Math.ceil(y + 1.6); cy++) for (let cx = Math.floor(x - 1.6); cx <= Math.ceil(x + 1.6); cx++) { if (!this.inside(cx, cy)) continue; const i = this.idx(cx, cy); let a = m.get(i); if (!a) m.set(i, (a = [])); a.push(x, y, w, st.lake); }
-    });
-    return (this.streamIdx = m);
-  }
-  // how far inside a lake's outlet channel a point is (in squares; negative outside): wide at the lake, narrow at the dam
-  inChannel(ch: { ax: number; ay: number; bx: number; by: number }, x: number, y: number, wob: number) {
-    const dx = ch.bx - ch.ax, dy = ch.by - ch.ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ch.ax) * dx + (y - ch.ay) * dy) / L));
-    const d = dm.hypot(x - ch.ax - dx * t, y - ch.ay - dy * t), w = 2.2 - t * 1.1 + wob;
-    return w - d;
-  }
-  // A lake's dam has gone: its water runs out and the bed is open mud (the same on every thread)
-  drainLake(k: number) {
-    const lk = this.lakes[k]; if (!lk || this.drained.has(k)) return [];
-    this.drained.add(k); this.changed();
-    const out: number[] = [];
-    for (let y = Math.floor(lk[1] - lk[2] * 1.3); y <= lk[1] + lk[2] * 1.3; y++) for (let x = Math.floor(lk[0] - lk[2] * 1.3); x <= lk[0] + lk[2] * 1.3; x++) {
-      if (!this.inside(x, y)) continue;
-      const i = this.idx(x, y);
-      if (this.type[i] === T.WATER && dm.hypot(x - lk[0], y - lk[1]) < lk[2] * 1.25) {
-        const wreck = vnoise(x * CELL, y * CELL, 70, 96) > 0.74 && dm.hypot(x - lk[0], y - lk[1]) < lk[2] * 0.8; // what sank over the years: scrap for salvagers
-        this.type[i] = wreck ? T.SCRAP : T.DIRT; this.elev[i] = 0; if (wreck) this.scrap[i] = 500 + Math.floor(hash3(x, 97, y) * 400); out.push(i);
-      }
-    }
-    for (const st of this.streams) if (st.lake === k) for (const i of st.cells) if (this.type[i] === T.FORD) { this.type[i] = T.DIRT; out.push(i); } // its stream runs dry
-    for (const ch of this.channels) if (ch.lake === k) for (let y = Math.floor(Math.min(ch.ay, ch.by) - 3); y <= Math.max(ch.ay, ch.by) + 3; y++) for (let x = Math.floor(Math.min(ch.ax, ch.bx) - 3); x <= Math.max(ch.ax, ch.bx) + 3; x++) { if (!this.inside(x, y)) continue; const i = this.idx(x, y); if (this.type[i] === T.WATER && this.inChannel(ch, x, y, 0) > -0.5) { this.type[i] = T.DIRT; out.push(i); } }
-    return out;
-  }
+  // The map changes during a game. Those changes are painted in the background as layers.
+  paintMode: null | 'patch' = null; patchMask = new Set<number>(); bridgeCols: number[] = []; // patch: repaint just these squares as they now are (a fallen or rebuilt bridge)
   // which painted pieces of the map show some of these squares
   chunksOver(cells: (i: number) => boolean) {
     const out: number[] = [];
@@ -350,7 +316,7 @@ export class Terrain {
     }
     return out;
   }
-  // a layer back from the painters (a drained lake, a patch), baked into the map
+  // a layer back from the painters (a patch), baked into the map
   putLayer(i: number, d: Uint8ClampedArray) {
     const c = document.createElement('canvas');
     c.width = CH; c.height = CH;
@@ -365,14 +331,14 @@ export class Terrain {
   roadLines: P[][] = []; // dirt roads: the loop between the towns, their streets and the citadel drives (cell coordinates)
   villages: P[] = [];
   rivers: P[][] = [];
+  causeways: [number, number][] = []; // an inland sea's causeways (the first side's): the gate's direction and how far out from the middle it reaches the shore
+  moat = true; // the citadel has a moat (a river meets in the middle, or an inland sea): a dry map's stands on open ground
   island = 13; gates: number[] = []; gateW = 4; // the citadel's radius, in squares, the directions of its gates, and how far each gate's shallows reach either side of its line
   flanks: P[] = []; // the middle of each flank compound (a fuel depot, a repair yard and a power plant halfway between neighbouring bases)
   fordPts: P[] = []; // the middle of each ford
-  dams: { lake: number; x: number; y: number; zone: number[]; face: number; ux: number; uy: number }[] = []; // face: which way the water runs (0 +x, 1 +y, 2 -x, 3 -y) // each dam's footprint corner and the squares it floods, nearest first
   height = new Float32Array(N * N); // the lie of the land (higher is higher): water runs down it, plants read its slopes
-  channels: { lake: number; ax: number; ay: number; bx: number; by: number }[] = []; // each lake's outlet, narrowing to its dam
-  streams: { lake: number; pts: P[]; cells: number[] }[] = []; streamUnder = new Map<number, number>(); // the stream below each dam (shallow, fordable), and the ground it runs over
-  lakes: number[][] = []; peaks: [number, number, number][] = []; riverHW = new Float32Array(N * N); // lakes: x, y, radius, turn, three wave phases; peaks: x, y, radius; riverHW: the river's half-width near each square // big lakes and mountain massifs: x, y, radius
+  lakes: number[][] = []; peaks: Peak[] = []; riverHW = new Float32Array(N * N); // lakes: x, y, radius, turn, three wave phases; peaks: x, y, radius; riverHW: the river's half-width near each square // big lakes and mountain massifs: x, y, radius
+  kind: MapKind = KINDS[0]; // what type of map the seed made (see KINDS)
   orbit: (p: P) => P[] = (p) => [p]; // the symmetric copies of a square (set when the map is made)
   // civilian buildings and capturable sites: kind + footprint in cells
   sites: { kind: string; cx: number; cy: number; w: number; h: number }[] = [];
@@ -380,11 +346,12 @@ export class Terrain {
   oil: { cx: number; cy: number; big: boolean; found: boolean; tapped: boolean }[] = [];
   private wE: Float32Array; private wT: Float32Array; // precomputed edge-warp fields (quarter res)
 
-  constructor(public seed = 1, public players = 2) { this.generate(); }
+  seed: string; // the map's seed, a 64-bit whole number in its decimal text (see seedKey)
+  constructor(seed: number | string = 1, public players = 2) { this.seed = seedKey(seed); this.generate(); }
   // The made map as plain data, to hand to the paint workers (making it again in each costs seconds,
   // and a few touches use true randomness, so a remade map can differ in small ways).
-  toData() { const skip = new Set(['chunks', 'minimap', 'pixel', 'ground', 'wE', 'wT', 'dotCtx', 'pending', 'streamIdx', 'worn']); return Object.fromEntries(Object.entries(this).filter(([k, v]) => !skip.has(k) && typeof v !== 'function')); }
-  static fromData(d: Record<string, unknown>): Terrain { const t = Object.create(Terrain.prototype) as Terrain; Object.assign(t, { chunks: [], pending: new Map(), streamIdx: null, dotCtx: [], pixel: null, ground: null, aim: null }, d); t.orbit = orbitFor(t.players); return t; }
+  toData() { const skip = new Set(['chunks', 'minimap', 'pixel', 'ground', 'wE', 'wT', 'dotCtx', 'pending', 'glints', 'worn']); return Object.fromEntries(Object.entries(this).filter(([k, v]) => !skip.has(k) && typeof v !== 'function')); }
+  static fromData(d: Record<string, unknown>): Terrain { const t = Object.create(Terrain.prototype) as Terrain; Object.assign(t, { chunks: [], glints: [], pending: new Map(), dotCtx: [], pixel: null, ground: null, aim: null }, d); t.orbit = orbitFor(t.players); return t; }
 
   idx(cx: number, cy: number) { return cy * N + cx; }
   cellOf(px: number) { return Math.floor(px / CELL); }
@@ -411,7 +378,9 @@ export class Terrain {
   // prize, rocky ridges with narrow passes, plateaus, villages on a loop road, scrap fields and
   // capture sites in mirrored pairs.
   generate() {
-    const R = rng(this.seed), r = (a: number, b: number) => a + R() * (b - a), S = Math.abs(this.seed) % 997; // small: big seeds break the noise
+    const [lo, hi] = halves(this.seed), R = rng(lo, hi), r = (a: number, b: number) => a + R() * (b - a);
+    const salts: number[] = [], salt = (k: number) => (salts[k] ??= mix(lo, hi, 1000 + k)); // each noise field's own salt, from the whole seed
+    const K = this.kind = WEST ? KINDS[0] : dialsOf(this.seed); // its type: a set of dials on what follows (the Wild West is its own kind of land)
     const four = this.players > 2, C: P = [N / 2 - 0.5, N / 2 - 0.5], SP = PLAY; // SP: distances across the map are set against the playable ground's size
     const pick = (m: number): P => { for (;;) { const x = r(0, N), y = r(0, N); if (this.edge(x, y) >= m) return [x, y]; } }; // a random spot at least m squares in from the edge
     const outTo = (p: P, past: number): P => { const dx = p[0] - C[0], dy = p[1] - C[1], k = (HALF + past * Math.SQRT2) / (Math.abs(dx) + Math.abs(dy)); return [C[0] + dx * k, C[1] + dy * k]; }; // out from the middle that way, to just past the edge
@@ -420,11 +389,11 @@ export class Terrain {
     this.orbit = orbit;
     // the one square in each symmetric set used for "random" choices, so all copies choose alike
     const canon = (x: number, y: number) => { let bx = x, by = y; for (const [a, b] of orbit([x, y])) if (b * N + a < by * N + bx) { bx = a; by = b; } return [bx, by]; };
-    const ch = (x: number, y: number, k: number) => { const [a, b] = canon(x, y); return hash3(a, k + S, b); };
+    const ch = (x: number, y: number, k: number) => { const [a, b] = canon(x, y); return (fmix(Math.imul(a, 0x27d4eb2d) ^ Math.imul(b, 0x165667b1) ^ salt(500 + k)) >>> 0) / 4294967296; };
     // symmetric noise: averaged over the symmetric copies, so it matches everywhere and stays smooth
     const sn = (x: number, y: number, s: number, k: number) => { // (the copies worked out in place, in orbit's order: called for every square many times over)
-      const mx = N - 1 - x, my = N - 1 - y; let v = vnoise(x, y, s, k + S);
-      if (four) { v += vnoise(N - 1 - y, x, s, k + S); v += vnoise(mx, my, s, k + S); v += vnoise(N - 1 - my, mx, s, k + S); } else v += vnoise(mx, my, s, k + S);
+      const mx = N - 1 - x, my = N - 1 - y, z = salt(k); let v = snoise(x, y, s, z);
+      if (four) { v += snoise(N - 1 - y, x, s, z); v += snoise(mx, my, s, z); v += snoise(N - 1 - my, mx, s, z); } else v += snoise(mx, my, s, z);
       return Math.max(0, Math.min(1, 0.5 + (v / (four ? 4 : 2) - 0.5) * (four ? 2.3 : 1.7)));
     };
     const be = r(18, 26), bd = (HALF - be * Math.SQRT2) / 2, b0: P = [Math.round(C[0] - bd), Math.round(C[1] + bd)]; // the first base: at the left end of the screen's rectangle, be squares in from the edge
@@ -452,47 +421,105 @@ export class Terrain {
     }
     half.push(C);
     half.splice(0, half.length, ...smoothLine(half, 3)); // a river bends in curves, never corners (ends kept, so the halves meet straight through the middle)
-    this.rivers = four ? [0, 1, 2, 3].map((k) => half.map((p) => orbit(p)[k])) : [[...half, ...half.slice(0, -1).reverse().map(M)]];
-    const riverAt = segIndex(this.rivers, 48), riverMemo = new Float64Array(N * N).fill(-1); // (asked of every square several times over: each answer kept)
+    // Or the rivers run in from the map's edge and end in a lake partway in, one for each side, so none crosses the middle: the land
+    // is shaped by water without being cut in two (no crossings, no moat, no island). Laid for the first side, clear of its base, its
+    // flank compound and the middle, and turned onto the others.
+    const inletEnds: [number, number, number][] = [];
+    if (!K.dry && K.inlet) {
+      const flankAt = orbit([C[0] + dm.cos(fa) * SP * 0.28, C[1] + dm.sin(fa) * SP * 0.28]);
+      let line: P[] | null = null;
+      for (let tries = 0; tries < 150 && !line; tries++) {
+        const sa = a0 + (R() < 0.5 ? -1 : 1) * r(0.45, 1.0) * (four ? 0.5 : 1), start = outTo([C[0] + dm.cos(sa) * 40, C[1] + dm.sin(sa) * 40], 3);
+        const ea = sa + r(-0.3, 0.3), ed = SP * r(0.18, 0.3), end: P = [C[0] + dm.cos(ea) * ed, C[1] + dm.sin(ea) * ed];
+        const L = dm.hypot(end[0] - start[0], end[1] - start[1]), px = -(end[1] - start[1]) / L, py = (end[0] - start[0]) / L, pts: P[] = [start];
+        for (let k = 1; k < 5; k++) { const f = k / 5, j = r(-1, 1) * SP * 0.05; pts.push([start[0] + (end[0] - start[0]) * f + px * j, start[1] + (end[1] - start[1]) * f + py * j]); }
+        pts.push(end);
+        const fine = smoothLine(pts, 3), ok = fine.every(([x, y]) => (this.edge(x, y) < 6 || dBase(x, y) > 24) && flankAt.every(([fx, fy]) => dm.hypot(x - fx, y - fy) > 20) && dm.hypot(x - C[0], y - C[1]) > 13 + 22); // (13: the citadel's reach)
+        if (ok && dBase(end[0], end[1]) > 34) line = fine;
+      }
+      if (line) { this.rivers = orbit(line[0]).map((_, o) => line!.map((p) => orbit(p)[o])); const er = r(8, 11); for (const [x, y] of orbit(line[line.length - 1])) inletEnds.push([x, y, er]); }
+      else { K.dry = true; K.inlet = false; } // (nowhere a river fits: this one's dry)
+    } else this.rivers = K.dry ? [] : four ? [0, 1, 2, 3].map((k) => half.map((p) => orbit(p)[k])) : [[...half, ...half.slice(0, -1).reverse().map(M)]]; // (a dry map has none: its line above is only a guide)
+    if (K.dry) this.rivers = [];
+    const cross = !K.dry && !K.inlet; // a river crosses the middle (and so meets there, round the citadel's island)
+    const riverAt = !this.rivers.length ? () => 1e9 : segIndex(this.rivers, 48), riverMemo = new Float64Array(N * N).fill(-1); // (asked of every square several times over: each answer kept)
     const riverD = (x: number, y: number) => { if (!Number.isInteger(x) || !Number.isInteger(y) || !this.inside(x, y)) return riverAt(x, y); const i = this.idx(x, y); if (riverMemo[i] < 0) riverMemo[i] = riverAt(x, y); return riverMemo[i]; };
     // crossings: bridges (duels only: straight decks) and fords, all in symmetric sets
     const along = (f: number): P => { const i = Math.min(half.length - 2, Math.floor(f * (half.length - 1))), t = f * (half.length - 1) - i; return [half[i][0] + (half[i + 1][0] - half[i][0]) * t, half[i][1] + (half[i + 1][1] - half[i][1]) * t]; };
-    const RING = SP * 0.36; // towns sit in a loose ring this far out from the middle, and the main road loops through them
+    const RING = SP * (K.townRing ?? 0.36); // towns sit in a loose ring this far out from the middle (nearer or further, map to map), and the main road loops through them
     // the bridges, on that ring, where the river runs across a bridge's deck (decks run north-south on the grid), not along it
-    const bridgeCost = (f: number) => { const [x, y] = along(f), [ax, ay] = along(Math.max(0, f - 0.02)), [bx, by] = along(Math.min(1, f + 0.02)); return Math.abs(dm.hypot(x - C[0], y - C[1]) - RING) + Math.max(0, Math.abs(by - ay) / (Math.abs(bx - ax) + 1e-6) - 0.8) * 20; };
-    let fb = 0.3; for (let f = 0.1; f < 0.9; f += 0.01) if (bridgeCost(f) < bridgeCost(fb)) fb = f;
-    const bridges = four ? [] : [Math.round(along(fb)[0]), N - 2 - Math.round(along(fb)[0])];
+    const bridgeCost = (f: number) => { const [x, y] = along(f), [ax, ay] = along(Math.max(0, f - 0.02)), [bx, by] = along(Math.min(1, f + 0.02)); return Math.abs(dm.hypot(x - C[0], y - C[1]) - RING) + Math.max(0, Math.abs(by - ay) / (Math.abs(bx - ax) + 1e-6) - 0.8) * 20 + deckLong(x, y) * 4 + (Math.abs(f - 0.62) < 0.1 ? 40 : 0); }; // (and a short deck square across the river, away from the fords: a long one lies half along it, and its roads hug the bank)
+    const deckLong = (x: number, y: number) => { const cx = Math.round(x); let n = 0; for (let yy = Math.round(y) - 18; yy <= Math.round(y) + 18; yy++) if (this.inside(cx, yy) && riverD(cx, yy) < 3.6 * K.river) n++; return Math.max(0, n - 8); }; // how much longer than a plain crossing the deck there would be
+    let fb = 0.3; for (let f = 0.22; f < 0.85; f += 0.01) if (bridgeCost(f) < bridgeCost(fb)) fb = f;
+    const bridges = four || K.isles || !cross ? [] : [Math.round(along(fb)[0]), N - 2 - Math.round(along(fb)[0])];
     this.bridgeCols = bridges;
-    const fords: P[] = four ? [...orbit(along(0.3)), ...orbit(along(0.66))] : orbit(along(0.62));
-    const island = 13; this.island = island; // the citadel: a big island with a moat, and wide shallow gates on every side
+    const inSea = K.ring === 'water', fords: P[] = !cross ? [] : four ? [...orbit(along(0.3)), ...orbit(along(inSea ? 0.47 : 0.66))] : inSea ? [] : orbit(along(0.62)); // (an inland sea swallows the inner fords: four players' sit out past its shore, and a duel's river is crossed at its bridges)
+    const island = 13; this.island = island; this.moat = cross || K.ring === 'water'; // the citadel: a big island with a moat, and wide shallow gates on every side
     // Its gates: a duel's two facing each base, four players' one; and on the flanks, one where each river
     // meets the moat, its mouth gone shallow, so the citadel opens onto both banks of the flank. Worked out
     // for the first side, then turned onto the others (so the list is the first side's gates, then each copy's).
     const ang = (p: P) => dm.atan2(p[1] - C[1], p[0] - C[0]), adiff = (a: number, b: number) => dm.atan2(dm.sin(a - b), dm.cos(a - b));
     const mouthAt = (d: number): P => { for (let k = half.length - 1; k > 0; k--) if (dm.hypot(half[k - 1][0] - C[0], half[k - 1][1] - C[1]) >= d) { const [ax, ay] = half[k - 1], [bx, by] = half[k], da = dm.hypot(ax - C[0], ay - C[1]), db = dm.hypot(bx - C[0], by - C[1]), t = (da - d) / (da - db || 1); return [ax + (bx - ax) * t, ay + (by - ay) * t]; } return half[0]; };
-    const m0 = ang(mouthAt(island + 2)), mouthDirs = orbit(mouthAt(island + 2)).map(ang), rMid = island + 1.5;
+    const m0 = ang(mouthAt(island + 2)), mouthDirs = !cross ? [] : orbit(mouthAt(island + 2)).map(ang), rMid = island + 1.5;
     const keepOff = (g: number) => { for (const m of mouthDirs) { const d = adiff(g, m), sep = (this.gateW * 2 + 3) / rMid; if (Math.abs(d) < sep) g = m + (d < 0 ? -sep : sep); } return g; }; // a base's gate stays clear of a river's
-    const own = four ? [keepOff(m0 + (adiff(a0, m0) < 0 ? -1 : 1) * Math.PI / 4), m0] : [keepOff(a0 - 0.42), keepOff(a0 + 0.42), m0];
-    if (!four && Math.abs(adiff(m0, fa)) > 0.6) own.push(keepOff(fa)); // the river met the moat well round from the flank: a gate of its own faces the flank compound // (four: the base's gate halfway between the rivers either side)
+    const own = !cross ? (four ? [a0, a0 + Math.PI / 4] : [a0 - 0.42, a0 + 0.42, fa]) : four ? [keepOff(m0 + (adiff(a0, m0) < 0 ? -1 : 1) * Math.PI / 4), m0] : [keepOff(a0 - 0.42), keepOff(a0 + 0.42), m0]; // (a dry map's: one for each base, and one toward each flank)
+    if (cross && !four && Math.abs(adiff(m0, fa)) > 0.6) own.push(keepOff(fa)); // the river met the moat well round from the flank: a gate of its own faces the flank compound // (four: the base's gate halfway between the rivers either side)
     const turned = (g: number) => orbit([C[0] + dm.cos(g) * 40, C[1] + dm.sin(g) * 40]).map(ang);
     const gates = this.gates = Array.from({ length: orbit([0, 0]).length }, (_, o) => own.map((g) => turned(g)[o])).flat();
     const gate = (x: number, y: number) => { const a = dm.atan2(y - C[1], x - C[0]), dc = dm.hypot(x - C[0], y - C[1]); return gates.some((g) => Math.abs(adiff(a, g)) * dc < this.gateW); };
     const mouths = orbit(mouthAt(island + 5.5)); // the river mouths' shallows, out past the moat
-    this.fordPts = [...fords, ...mouths];
+    this.fordPts = [...fords, ...(K.ring === 'water' || !cross ? [] : mouths)]; // (an inland sea's rivers just flow into it)
     this.flanks = orbit([C[0] + dm.cos(fa) * SP * 0.28, C[1] + dm.sin(fa) * SP * 0.28]); // (where each compound aims to go; kept clear of ponds, lakes, mountains, ridges, scrap, rocks and rises)
     const dFlank = (x: number, y: number) => { let d = Infinity; for (const [fx, fy] of this.flanks) d = Math.min(d, dm.hypot(x - fx, y - fy)); return d; };
+    // the sea (a rare map's): how far it reaches in from the edge here, ragged along the coast; it keeps off the bases and flank compounds
+    const SEA = K.sea * 28, seaD = (x: number, y: number) => (K.sea ? K.sea * (6 + sn(x, y, 24, 33) * 22) : 0), sea = (x: number, y: number) => K.sea > 0 && this.edge(x, y) < seaD(x, y) && dBase(x, y) > 44 && dFlank(x, y) > 16 && crossPts.every(([cx, cy]) => dm.hypot(x - cx, y - cy) > 18); // (and it leaves the river's crossings on dry land)
+    // a ring round the citadel (a caldera's rim, or an inland sea's far shore): how far out it reaches; and the inland sea's own reach here, ragged
+    const ringR = K.ring === 'water' ? SP * 0.2 : K.ring ? SP * 0.17 : 0, lakeR = (x: number, y: number) => (K.ring === 'water' ? SP * 0.07 + (sn(x, y, 16, 37) * 0.65 + sn(x, y, 6, 38) * 0.35) * SP * 0.12 : 0);
+    // an inland sea's causeways: straight raised roads of earth from the far shore to the citadel, one in front of each gate that faces a base
+    // (the rivers' gates have the river), laid out to just past the shore along their line
+    const cwDirs = K.ring === 'water' ? gates.filter((g) => mouthDirs.every((m) => Math.abs(adiff(g, m)) > 0.35)) : [];
+    const cwEnd = cwDirs.map((g) => { let far = island + 3; for (let d = island; d < SP * 0.3; d += 0.5) { const x = C[0] + dm.cos(g) * d, y = C[1] + dm.sin(g) * d; if (d < island + 3 + lakeR(x, y) + 1.5) far = d; } return far + 2.5; });
+    const causeway = (x: number, y: number) => cwDirs.some((g, k) => { const ox = x - C[0], oy = y - C[1], along = ox * dm.cos(g) + oy * dm.sin(g), across = Math.abs(-ox * dm.sin(g) + oy * dm.cos(g)); return along > island - 2 && along < cwEnd[k] && across < 1.7; });
+    this.causeways = cwDirs.slice(0, cwDirs.length / orbit([0, 0]).length).map((g, k) => [g, cwEnd[k]]);
+    // an archipelago: the sea everywhere the noise runs low, except round the bases, the flank compounds and the citadel
+    const crossPts = [...(bridges.length ? orbit(along(fb)) : []), ...fords], isleAt = new Uint8Array(K.isles ? N * N : 0); // (the river's crossings keep dry land round them, so roads reach them)
+    const isle = (x: number, y: number) => !!K.isles && crossPts.every(([cx, cy]) => dm.hypot(x - cx, y - cy) > 14) && dBase(x, y) > 30 && dFlank(x, y) > 15 && dm.hypot(x - C[0], y - C[1]) > island + 9 && sn(x, y, 26, 51) * 0.7 + sn(x, y, 9, 52) * 0.3 < K.isles;
     // ponds
-    const ponds: [number, number, number][] = [];
-    for (let k = 0; k < 600 && ponds.length < (four ? 8 : 4); k++) {
-      const [x, y] = pick(20), rad = r(3, 6);
-      if (dBase(x, y) < 30 || riverD(x, y) < rad + 10 || dFlank(x, y) < rad + 12 || orbit([x, y]).some(([a, b]) => ponds.some(([px, py]) => dm.hypot(px - a, py - b) < 30))) continue;
+    const ponds: [number, number, number][] = [...inletEnds], pondGap = Math.max(18, 30 / Math.sqrt(K.ponds));
+    for (let k = 0; k < 1500 && ponds.length < (four ? 8 : 4) * K.ponds; k++) {
+      const [x, y] = pick(20 + SEA), rad = r(3, 6);
+      if (dBase(x, y) < 30 || riverD(x, y) < rad + 10 || dFlank(x, y) < rad + 12 || dm.hypot(x - C[0], y - C[1]) < ringR + rad + 8 || orbit([x, y]).some(([a, b]) => ponds.some(([px, py]) => dm.hypot(px - a, py - b) < pondGap))) continue;
       for (const [a, b] of orbit([x, y])) ponds.push([a, b, rad]);
     }
     // big lakes and mountain massifs: a symmetric set of each, clear of bases, rivers, the middle and each other
-    const lakes: number[][] = [], peaks: [number, number, number][] = [];
-    const clear = (x: number, y: number, rad: number) => dBase(x, y) > rad + 26 && dFlank(x, y) > rad + 14 && riverD(x, y) > rad + 9 && dm.hypot(x - C[0], y - C[1]) > rad + 22 && this.edge(x, y) > rad + 6
-      && orbit([x, y]).every(([a, b]) => [...lakes, ...peaks, ...ponds].every(([px, py, pr]) => dm.hypot(px - a, py - b) > pr + rad + 10));
-    if (!WEST) { // lakes (each with a dam) go where the action is: partway out from the middle, close to the routes between bases (WILD WEST: open plains, no mountain lakes or dams)
+    const lakes: number[][] = [], peaks: Peak[] = [];
+    // is there room here? mine: the range being laid, whose peaks may overlap this one (that's what makes a range);
+    // a mountain land's ranges may also crowd up against each other into great massifs
+    const clear = (x: number, y: number, rad: number, mine: Peak[] | null = null, peaking = mine !== null) => dBase(x, y) > rad + 26 && dFlank(x, y) > rad + 14 && riverD(x, y) > rad + 9 && dm.hypot(x - C[0], y - C[1]) > rad + 22 + ringR && this.edge(x, y) > rad + 6 + SEA
+      && orbit([x, y]).every(([a, b]) => [...lakes, ...peaks, ...ponds, ...(mine ?? [])].every((q) => dm.hypot(q[0] - a, q[1] - b) > (mine?.includes(q as Peak) ? (q[2] + rad) * 0.3 : mine && K.range && peaks.includes(q as Peak) ? (q[2] + rad) * 0.75 : q[2] + rad + (peaking && lakes.includes(q as number[]) ? 22 : peaking && peaks.includes(q as Peak) ? K.gap ?? 10 : 10)))); // (a range keeps well off a lake, so its shore stays open ground)
+    if (K.ring === 'rock') { // the caldera's rim: overlapping peaks round the middle, open where each side's gate faces out and where the rivers run
+      const sector = (Math.PI * 2) / orbit([0, 0]).length;
+      for (let a = a0 - sector / 2; a < a0 + sector / 2;) {
+        const rad = r(9, 12), rr = SP * 0.165 + r(-3, 3), x = C[0] + dm.cos(a) * rr, y = C[1] + dm.sin(a) * rr, open = Math.abs(adiff(a, a0)) < 0.2;
+        a += (rad * 0.95) / rr;
+        if (open || riverD(x, y) < rad + 4 || dFlank(x, y) < rad * 1.3 + 14) continue; // (clear of the flank compounds, rock and all)
+        const tall = r(1.05, 1.4); for (const [px, py] of orbit([x, y])) peaks.push([px, py, rad, tall]);
+      }
+    }
+    if (K.wall) { // the great divide: a wall of mountains well in from the river on each side's bank, a few passes through it, so each side's flank compound lies beyond one wall
+      const pts: P[] = []; for (let k = 1; k < half.length; k++) { const [ax, ay] = half[k - 1], [bx, by] = half[k], L = dm.hypot(bx - ax, by - ay); for (let t = 0; t < L; t += 1) pts.push([ax + ((bx - ax) * t) / L, ay + ((by - ay) * t) / L]); }
+      const passes = [r(0.26, 0.34), r(0.55, 0.66)].map((f) => f * pts.length);
+      for (let s0 = 0; s0 < pts.length;) {
+        const rad = r(9, 12), k = Math.floor(s0), [px, py] = pts[k], [qx, qy] = pts[Math.min(pts.length - 1, k + 2)], L = dm.hypot(qx - px, qy - py) || 1;
+        let nx = -(qy - py) / L, ny = (qx - px) / L; if ((b0[0] - px) * nx + (b0[1] - py) * ny < 0) { nx = -nx; ny = -ny; } // toward this side's base
+        const d = 34 + rad * 0.5 + r(-3, 3), x = px + nx * d, y = py + ny * d;
+        s0 += rad * 1.0;
+        if (passes.some((g) => Math.abs(k - g) < 9) || dBase(x, y) < rad + 18 || dFlank(x, y) < rad + 8 || this.edge(x, y) < rad + 2 || dm.hypot(x - C[0], y - C[1]) < island + 14 + rad) continue;
+        const tall = r(1, 1.35); for (const [a2, b2] of orbit([x, y])) peaks.push([a2, b2, rad, tall]);
+      }
+    }
+    if (!WEST) { // lakes go where the action is: partway out from the middle, close to the routes between bases (WILD WEST: open plains, no mountain lakes)
+      for (let set = 0; set < K.lakes; set++) { // (a lakeland's second set finds the next best spot, clear of the first)
       let best: number[] | null = null, bs = -1e9;
       for (let k = 0; k < 900; k++) {
         const rad = r(13, 18), [x, y] = pick(20);
@@ -502,8 +529,25 @@ export class Terrain {
         if (score > bs) { bs = score; best = [x, y, rad]; }
       }
       if (best) { const ph = [r(0, 6.28), r(0, 6.28), r(0, 6.28)]; orbit([best[0], best[1]]).forEach(([a, b], o) => lakes.push([a, b, best![2], o * (four ? Math.PI / 2 : Math.PI), ...ph])); }
+      }
     }
-    for (let k = 0; k < 800 && peaks.length < (four ? 8 : 4) / (WEST ? 2 : 1); k++) { const rad = WEST ? r(6, 9) : r(9, 14), [x, y] = pick(20); if (clear(x, y, rad)) for (const [a, b] of orbit([x, y])) peaks.push([a, b, rad]); } // (WILD WEST: fewer and smaller: mesas, not mountains)
+    if (WEST) for (let k = 0; k < 800 && peaks.length < (four ? 8 : 4) / 2; k++) { const rad = r(6, 9), [x, y] = pick(20); if (clear(x, y, rad)) for (const [a, b] of orbit([x, y])) peaks.push([a, b, rad, 1]); } // (WILD WEST: a few lone mesas, not mountains)
+    else { // mountain ranges: each a chain of peaks along a winding spine, one tall main summit and lower peaks either side, saddles between
+      const sets = Math.round(2 * K.peaks), lone = (K.tall ?? 1) > 1.5, lenLo = K.range ? 3 : 1, lenHi = K.range ? 7 : lone ? 1 : 3; // (a needle stands alone)
+      for (let k = 0, made = 0; k < 400 * Math.max(1, sets) && made < sets; k++) {
+        const rad = r(9, 14) * K.peakR, [x0, y0] = pick(20), n = Math.floor(r(lenLo, lenHi + 0.99)), top = Math.floor(r(0, n - 0.01));
+        if (!clear(x0, y0, rad, null, true)) continue;
+        const mine: Peak[] = []; let x = x0, y = y0, a = r(0, Math.PI * 2);
+        for (let q = 0; q < n; q++) {
+          const big = q === top, pr = big ? rad : rad * r(0.5, 0.85), tall = (big ? 1 : r(0.6, 0.88)) * (K.tall ?? 1) * (lone ? r(0.75, 1.15) : 1);
+          if (q && !clear(x, y, pr, mine)) break;
+          mine.push([x, y, pr, tall]);
+          a += r(-0.45, 0.45); const st = (pr + rad * 0.6) * 0.62; x += dm.cos(a) * st; y += dm.sin(a) * st;
+        }
+        for (const [px, py, pr, tall] of mine) for (const [a2, b2] of orbit([px, py])) peaks.push([a2, b2, pr, tall]);
+        made++;
+      }
+    }
     this.lakes = lakes; this.peaks = peaks;
     // scrap: a field near each base, symmetric sets out in the open, and the rich island in the middle
     const fields: [number, number, number, number][] = []; // x, y, radius, richness
@@ -515,26 +559,31 @@ export class Terrain {
       for (const [a, b] of orbit([x, y])) fields.push([a, b, rad, rich]);
     }
     fields.push([C[0], C[1], 4.5, 2.2]);
+    // foothills: a shelf of high ground round every range, ragged at its edge, so a mountain rises off a plateau worth holding (ramps are cut into it below, as into any plateau)
+    const foot = (x: number, y: number) => { if (WEST || K.foot === false) return false; for (const [px, py, pr] of peaks) { const R = pr * 1.25 + 7; if (Math.abs(x - px) < R && Math.abs(y - py) < R && dm.hypot(x - px, y - py) < pr * 1.2 + 1 + sn(x, y, 9, 17) * 6) return true; } return false; };
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       if (!this.inside(x, y)) continue; // off the map: left as it is
       const i = this.idx(x, y), db = dBase(x, y), dr = riverD(x, y);
-      const hw = 1.8 + sn(x, y, 11, 4) * 1.8, dc = dm.hypot(x - C[0], y - C[1]);
+      const hw = (1.8 + sn(x, y, 11, 4) * 1.8) * K.river, dc = dm.hypot(x - C[0], y - C[1]);
       this.riverHW[i] = hw;
       let t = T.GRASS;
-      if (sn(x, y, 13, 6) > 0.74 || db < 7) t = T.DIRT;
-      if ((dr < hw || dc < island + 3) && dc >= island) {
+      if (sn(x, y, 13, 6) > (K.dirt ?? 0.74) || db < 7) t = T.DIRT;
+      const lr = lakeR(x, y);
+      if ((dr < hw || (this.moat && dc < island + 3 + lr)) && dc >= island) { // (a dry map's citadel stands on open ground: no river, no moat)
         t = T.WATER;
-        if (bridges.includes(x) || bridges.includes(x - 1)) t = T.BRIDGE;
-        else if (this.fordPts.some(([fx, fy]) => dm.hypot(x - fx, y - fy) < 3.5) || (dc < island + 3 && gate(x, y))) t = T.FORD; // wide shallow gates across the moat
+        if ((bridges.includes(x) || bridges.includes(x - 1)) && dc > island + 5 + lr) t = T.BRIDGE;
+        else if (this.fordPts.some(([fx, fy]) => dm.hypot(x - fx, y - fy) < 3.5 * Math.max(1, K.river)) || (dc < island + 3 && gate(x, y) && K.ring !== 'water')) t = T.FORD; // wide shallow gates across the moat (an inland sea has causeways instead)
+        if (K.ring === 'water' && causeway(x, y)) t = dr < hw ? T.FORD : T.DIRT; // (a causeway is dry land, fording the river where it meets it)
       }
+      if (t !== T.FORD && t !== T.BRIDGE && (sea(x, y) || isle(x, y))) { t = T.WATER; if (K.isles && isle(x, y)) isleAt[i] = 1; }
       for (const [px, py, pr] of ponds) if (Math.abs(x - px) < pr * 1.25 && Math.abs(y - py) < pr * 1.25 && dm.hypot(x - px, y - py) < pr * (0.8 + sn(x, y, 4, 12) * 0.4)) t = T.WATER; // (the first tests skip squares out of reach of any noise)
       for (const lk of lakes) if (Math.abs(x - lk[0]) < lk[2] * 1.1 && Math.abs(y - lk[1]) < lk[2] * 1.1 && dm.hypot(x - lk[0], y - lk[1]) < shoreR(lk, dm.atan2(y - lk[1], x - lk[0]))) t = T.WATER; // lakes, with smooth wavy shores
       for (const [sx, sy, sr, rich] of fields)
         if (t !== T.WATER && t !== T.BRIDGE && t !== T.FORD && Math.abs(x - sx) < sr * 1.3 && Math.abs(y - sy) < sr * 1.3 && dm.hypot(x - sx, y - sy) < sr * (0.75 + sn(x, y, 3, 8) * 0.5)) { t = T.SCRAP; this.scrap[i] = Math.round((300 + ch(x, y, 1) * 400) * rich); }
-      if (t === T.GRASS && db > 14 && dr > 5 && dFlank(x, y) > 9 && ch(x, y, 2) < 0.004) t = T.ROCK; // scattered rocks
+      if (t === T.GRASS && db > 14 && dr > 5 && dFlank(x, y) > 9 && ch(x, y, 2) < 0.004 * K.rocks) t = T.ROCK; // scattered rocks
       this.type[i] = t;
       let e = 0;
-      if (sn(x, y, 30, 5) > 0.64 && db > 20 && dr > 6 && dc > island + 4 && dFlank(x, y) > 10 && this.edge(x, y) > 3 && t !== T.SCRAP && t !== T.WATER && lakes.every((lk) => dm.hypot(x - lk[0], y - lk[1]) > lk[2] * 1.9)) e = 2; // (lakes lie in low ground, never sunk in a plateau)
+      if ((sn(x, y, 30, 5) > K.high || foot(x, y)) && db > 20 && dr > 6 && dc > island + 4 && dFlank(x, y) > 10 && this.edge(x, y) > 3 && t !== T.SCRAP && t !== T.WATER && t !== T.FORD && t !== T.BRIDGE && dc > ringR + 4 && lakes.every((lk) => dm.hypot(x - lk[0], y - lk[1]) > lk[2] * 1.9)) e = 2; // (lakes lie in low ground, never sunk in a plateau)
       this.elev[i] = e;
     }
     // square off each bridge: both columns span the same rows and rest one cell onto each bank
@@ -564,17 +613,17 @@ export class Terrain {
       const i = this.idx(x, y);
       if (this.elev[i] !== 2) continue;
       const edge = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.elev[this.idx(x + dx, y + dy)] === 0);
-      if (edge && ch(x, y, 3) < 0.05) ramps.push(i); // few ramps: high ground is worth taking and holding
+      if (edge && ch(x, y, 3) < K.ramps) ramps.push(i); // few ramps: high ground is worth taking and holding
     }
     for (const i of ramps) this.elev[i] = 1;
     // rocky ridges with gaps (the passes), in symmetric sets
     const ridges: P[][] = [];
-    for (let k = 0; k < 900 && ridges.length < (four ? 24 : 16); k++) {
+    for (let k = 0; k < 900 * Math.max(1, K.ridges) && ridges.length < (four ? 24 : 16) * K.ridges; k++) {
       const [x, y] = pick(10);
       if (dBase(x, y) < 26 || riverD(x, y) < 10) continue;
       const a = r(0, Math.PI * 2), len = r(26, 50), pts: P[] = [[x, y]];
       for (let s = 1; s <= 3; s++) { const b = a + r(-0.5, 0.5); pts.push([pts[s - 1][0] + dm.cos(b) * len / 3, pts[s - 1][1] + dm.sin(b) * len / 3]); }
-      if (this.flanks.some(([fx, fy]) => lineDist(fx, fy, pts)[0] < 12) || pts.some(([px, py]) => dBase(px, py) < 22 || riverD(px, py) < 8 || this.edge(px, py) < 3)) continue;
+      if (this.flanks.some(([fx, fy]) => lineDist(fx, fy, pts)[0] < 12) || lakes.some((lk) => lineDist(lk[0], lk[1], pts)[0] < lk[2] * 1.7 + 3) || pts.some(([px, py]) => dBase(px, py) < 22 || dm.hypot(px - C[0], py - C[1]) < ringR + 4 || riverD(px, py) < 8 || this.edge(px, py) < 3)) continue;
       const gap = r(0.35, 0.65), pieces: P[][] = [pts.slice(0, 2).concat([lerp(pts[1], pts[2], gap - 0.12)]), [lerp(pts[1], pts[2], gap + 0.12), ...pts.slice(2)]];
       for (const pc of pieces) for (let o = 0; o < orbit(pc[0]).length; o++) ridges.push(pc.map((p) => orbit(p)[o]));
     }
@@ -598,79 +647,24 @@ export class Terrain {
         const i = this.idx(x, y), e = this.elev[i];
         let h = sn(x, y, 70, 41) * 1.4 + sn(x, y, 26, 42) * 0.4 + (e === 2 ? 2.6 : e === 1 ? 1.3 : 0) + (this.type[i] === T.ROCK ? 1.5 : 0);
         h -= 1.8 * dm.exp(-riverD(x, y) / 10); // the river's valley
+        if (K.sea) h -= 2.2 * dm.exp(-Math.max(0, this.edge(x, y) - seaD(x, y)) / 8); // the land falls away to the sea
         for (const lk of lakes) { const d = dm.hypot(x - lk[0], y - lk[1]) / lk[2]; if (d < 2) h -= 1.6 * dm.pow(1 - d / 2, 1.5); } // lake basins
         for (const [px, py, pr] of ponds) { const d = dm.hypot(x - px, y - py) / pr; if (d < 2.5) h -= 0.8 * (1 - d / 2.5); }
         H[i] = h;
       }
       for (let pass = 0; pass < 2; pass++) { const c = H.slice(); for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) { const i = this.idx(x, y); if (this.elev[i]) continue; let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += c[i + dy * N + dx]; H[i] = s / 9; } } // soften the low ground (cliff edges stay sharp)
     }
-    // Dams close a lake's outlet. Each lake gets one where it faces the middle: its outflow runs along
-    // one side of the grid (so the dam, drawn four ways, always faces along it), a narrow channel joins
-    // the lake to the dam, and a stream runs on below it down the valley. All of it is real ground that
-    // villages and roads must respect, and it's laid for a whole symmetric set of lakes at once (twins
-    // get matching dams, or none), so mirrored roads stay right.
-    const damAt: { lakeNo: number; dx: number; dy: number; ux: number; uy: number }[] = [];
-    const setSize = orbit([0, 0]).length, turnDir = (ux: number, uy: number, o: number): [number, number] => (four ? (o === 0 ? [ux, uy] : o === 1 ? [-uy, ux] : o === 2 ? [-ux, -uy] : [uy, -ux]) : o === 0 ? [ux, uy] : [-ux, -uy]);
-    const M2 = (p: P, o: number) => orbit(p)[o]; // the same transform for points and squares
-    // can a square take this, on every twin? (built ground, rock, a rise, water or a crossing: no)
-    // (asked of the same squares thousands of times while the streams are routed, so each answer is kept until the map next changes)
-    const freeMemo = [new Int8Array(N * N), new Int8Array(N * N)];
-    const freeAll = (x: number, y: number, water = false) => { if (!this.inside(x, y)) return false; const m = freeMemo[+water], i = this.idx(x, y); if (!m[i]) m[i] = freeCheck(x, y, water) ? 1 : -1; return m[i] > 0; };
-    const freeCheck = (x: number, y: number, water: boolean) => orbit([x, y]).every(([a, b]) => { if (!this.inside(a, b)) return false; const ii = this.idx(a, b), w = this.type[ii]; return !this.occupied[ii] && w !== T.ROCK && (water || w !== T.WATER) && w !== T.BRIDGE && w !== T.FORD && this.elev[ii] === 0 && dBase(a, b) > 20; });
-    // a whole candidate for the first lake of a set, or null: dam, channel back to the lake, stream on below
-    const plan = (lk: number[], ux: number, uy: number, s2: number) => {
-      const sr = shoreR(lk, dm.atan2(uy, ux)), dx = Math.round(lk[0] + ux * (sr + s2)), dy = Math.round(lk[1] + uy * (sr + s2));
-      for (const [x, y] of [[dx - 1, dy - 1], [dx, dy - 1], [dx - 1, dy], [dx, dy]]) if (!freeAll(x, y)) return null;
-      const ch = { ax: lk[0] + ux * (sr - 2.5), ay: lk[1] + uy * (sr - 2.5), bx: dx - 0.5 - ux * 1.1, by: dy - 0.5 - uy * 1.1 }; // ends against the dam's upstream face
-      for (let y = Math.floor(Math.min(ch.ay, ch.by) - 3); y <= Math.max(ch.ay, ch.by) + 3; y++) for (let x = Math.floor(Math.min(ch.ax, ch.bx) - 3); x <= Math.max(ch.ax, ch.bx) + 3; x++) if (this.inside(x, y) && this.inChannel(ch, x, y, 0) > 0 && !freeAll(x, y, true)) return null; // a channel only through open ground
-      const flow = this.flowFrom(lk, dx, dy, ux, uy, freeAll); // the stream: downhill to other water
-      return flow ? { dx, dy, ch, pts: flow.pts, scells: flow.cells } : null;
-    };
-    const planAt = (lk: number[], ux: number, uy: number, s2: number) => {
-      const sr = shoreR(lk, dm.atan2(uy, ux)), key = `${ux},${uy},${Math.round(lk[0] + ux * (sr + s2))},${Math.round(lk[1] + uy * (sr + s2))}`;
-      if (!plans.has(key)) plans.set(key, plan(lk, ux, uy, s2));
-      return plans.get(key)!;
-    };
-    const plans = new Map<string, ReturnType<typeof plan>>(); // (a plan depends only on where its dam lands: nearby tries often land on the same square)
-    for (let k0 = 0; k0 + setSize <= this.lakes.length; k0 += setSize) {
-      freeMemo[0].fill(0); freeMemo[1].fill(0); plans.clear(); // (the last set's dams changed the ground)
-      const lk = this.lakes[k0], a0 = dm.atan2(C[1] - lk[1], C[0] - lk[0]) / (Math.PI / 2), q0 = Math.round(a0), q1 = a0 > q0 ? q0 + 1 : q0 - 1;
-      // every side is tried; the outlet whose stream runs most downhill wins (the side facing the middle breaks ties)
-      let best: ReturnType<typeof plan> = null, ux = 0, uy = 0, bs = 1e9;
-      [q0, q1, q0 + 2, q1 + 2].forEach((q, rank) => {
-        const vx = Math.round(dm.cos(q * Math.PI / 2)), vy = Math.round(dm.sin(q * Math.PI / 2));
-        const bendsOf = (q: NonNullable<ReturnType<typeof plan>>) => { let b2 = 0; const P2 = q.pts; for (let k = 2; k < P2.length - 2; k++) { const ax = P2[k][0] - P2[k - 2][0], ay = P2[k][1] - P2[k - 2][1], bx = P2[k + 2][0] - P2[k][0], by = P2[k + 2][1] - P2[k][1]; if ((ax * bx + ay * by) / (dm.hypot(ax, ay) * dm.hypot(bx, by) || 1) < 0.5) b2++; } return b2; };
-        let c: ReturnType<typeof plan> = null, s2 = 2.5; for (; s2 < 9 && !c; s2 += 0.5) c = planAt(lk, vx, vy, s2);
-        for (let tries = 0; c && bendsOf(c) && tries < 3 && s2 < 11; tries++, s2 += 1.5) { const c2 = planAt(lk, vx, vy, s2); if (c2 && !bendsOf(c2)) c = c2; } // a bend after the dam? try it a little further out
-        if (!c) return;
-        let bends = 0; const P2 = c.pts; for (let k = 2; k < P2.length - 2; k++) { const ax = P2[k][0] - P2[k - 2][0], ay = P2[k][1] - P2[k - 2][1], bx = P2[k + 2][0] - P2[k][0], by = P2[k + 2][1] - P2[k][1]; if ((ax * bx + ay * by) / (dm.hypot(ax, ay) * dm.hypot(bx, by) || 1) < 0.5) bends++; } // sharp bends count against it
-        let lo = 1e9, climb = 0; for (const [x, y] of c.pts) { const h = this.height[this.idx(Math.round(x), Math.round(y))]; climb += Math.max(0, h - lo); lo = Math.min(lo, h); }
-        const score = climb * 10 + bends * 50 + rank * 0.8 + c.pts.length * 0.01;
-        if (score < bs) { bs = score; best = c; ux = vx; uy = vy; }
-      });
-      if (!best) continue;
-      { // what rise is left, the stream wears down: its bed (and a little either side) never stands above the water upstream (on every twin, rounded each twin's own way)
-        let lo = 1e9; for (const [x, y] of (best as NonNullable<ReturnType<typeof plan>>).pts) { const cells = orbit([x, y]).flatMap(([a, b]) => orbit([Math.round(a), Math.round(b)])); for (const [a, b] of cells) { const i = this.idx(a, b); lo = Math.min(lo, this.height[i]); } for (const [a, b] of cells) for (let ey = -1; ey <= 1; ey++) for (let ex = -1; ex <= 1; ex++) if (this.inside(a + ex, b + ey)) { const i = this.idx(a + ex, b + ey); if (this.height[i] > lo) this.height[i] = ex || ey ? (this.height[i] + lo) / 2 : lo; } }
-      }
-      // laid once, then copied exactly onto every twin (computing each twin on its own drifts by a square through rounding)
-      const { dx, dy, ch, pts, scells } = best;
-      for (let o = 0; o < setSize; o++) {
-        const lakeNo = k0 + o, [vx, vy] = turnDir(ux, uy, o), [a1, b1] = M2([ch.ax, ch.ay], o), [c1, d1] = M2([ch.bx, ch.by], o);
-        const chO = { lake: lakeNo, ax: a1, ay: b1, bx: c1, by: d1 };
-        this.channels.push(chO);
-        for (let y = Math.floor(Math.min(chO.ay, chO.by) - 3); y <= Math.max(chO.ay, chO.by) + 3; y++) for (let x = Math.floor(Math.min(chO.ax, chO.bx) - 3); x <= Math.max(chO.ax, chO.bx) + 3; x++) if (this.inside(x, y) && this.inChannel(chO, x, y, 0) > 0) { const ii = this.idx(x, y); this.type[ii] = T.WATER; this.elev[ii] = 0; this.forest[ii] = 0; this.scrap[ii] = 0; }
-        const foot = [[dx - 1, dy - 1], [dx, dy - 1], [dx - 1, dy], [dx, dy]].map((c) => M2(c as P, o));
-        for (const [x, y] of foot) { const ii = this.idx(x, y); this.type[ii] = T.DIRT; this.elev[ii] = 0; this.occupied[ii] = 1; this.forest[ii] = 0; }
-        const cells: number[] = [];
-        for (const c of scells) { const [x, y] = M2(c, o), ii = this.idx(x, y), w = this.type[ii]; if (w !== T.FORD && w !== T.BRIDGE) { this.streamUnder.set(ii, w); this.type[ii] = T.FORD; this.forest[ii] = 0; this.scrap[ii] = 0; cells.push(ii); } }
-        this.streams.push({ lake: lakeNo, pts: pts.map((p) => M2(p, o)), cells });
-        const fx = Math.min(...foot.map((c) => c[0])), fy = Math.min(...foot.map((c) => c[1]));
-        damAt.push({ lakeNo, dx: fx + 1, dy: fy + 1, ux: vx, uy: vy });
-      }
-    }
-    flowTables = null; // (tens of MB, no longer needed)
     this.layoutSettlements(R, bridges, fords, C, riverD, RING);
-    { // no stray specks of water: a pool of fewer than nine squares (a leftover of the shapes above) becomes grass
+    { // where a road meets water it wades: between islands the sea under it is shallows (a causeway), and a road that clips the edge of a ford's water widens the ford a little to take it
+      const byFord = (x: number, y: number) => { for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (this.inside(x + dx, y + dy) && this.type[this.idx(x + dx, y + dy)] === T.FORD) return true; return false; };
+      const wade: number[] = [];
+      for (const l of this.roadLines) for (let k = 1; k < l.length; k++) {
+        const [ax, ay] = l[k - 1], [bx, by] = l[k], n = Math.ceil(dm.hypot(bx - ax, by - ay) * 4);
+        for (let j = 0; j <= n; j++) { const px = ax + ((bx - ax) * j) / n, py = ay + ((by - ay) * j) / n; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const x = Math.round(px) + dx, y = Math.round(py) + dy; if (!this.inside(x, y) || dm.hypot(x - px, y - py) > (K.isles ? 1.8 : 1)) continue; const i = this.idx(x, y); if (this.type[i] === T.WATER && ((K.isles && isleAt[i]) || byFord(x, y))) wade.push(i); } }
+      }
+      for (const i of wade) this.type[i] = T.FORD; // (worked out first, then laid, so one widening doesn't lead to the next)
+    }
+    const specks = () => { // no stray specks of water: a pool of fewer than nine squares (a leftover of the shapes above) becomes grass
       const seen = new Uint8Array(N * N);
       for (let i = 0; i < N * N; i++) {
         if (seen[i] || this.type[i] !== T.WATER) continue;
@@ -678,48 +672,92 @@ export class Terrain {
         while (q.length) { const c = q.pop()!; comp.push(c); const x = c % N, y = (c / N) | 0; for (const [ddx, ddy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + ddx, ny = y + ddy; if (!this.inside(nx, ny)) continue; const jj = this.idx(nx, ny); if (!seen[jj] && this.type[jj] === T.WATER) { seen[jj] = 1; q.push(jj); } } }
         if (comp.length < 9) for (const c of comp) this.type[c] = T.GRASS;
       }
-    }
-    // a dam on each lake, on the side facing the middle, holding back a valley that floods if it goes
-    this.dams = [];
-    for (const { lakeNo, dx, dy, ux, uy } of damAt) {
-      const lk = this.lakes[lakeNo], fx = dx - 1, fy = dy - 1;
-      const zone: number[] = [], seen = new Set<number>();
-      const course: P[] = [...(this.streams.find((st) => st.lake === lakeNo)?.pts ?? [])]; // the flood runs down the stream's own course, then on straight past its end
-      if (!course.length) course.push([dx - 0.5 + ux * 1.5, dy - 0.5 + uy * 1.5]);
-      while (course.length < 54) { const [lx, ly] = course[course.length - 1]; course.push([lx + ux * 0.5, ly + uy * 0.5]); }
-      for (let k = 0; k < course.length; k++) {
-        const s = 1.5 + k * 0.5, w = 2.4 + s * 0.13 + dm.sin(s * 0.7 + lk[4]) * 0.8, [cx, cy] = course[k];
-        for (let o = -w; o <= w; o += 0.5) {
-          const x = Math.round(cx - uy * o), y = Math.round(cy + ux * o); if (!this.inside(x, y)) continue;
-          const i = this.idx(x, y); if (seen.has(i)) continue; seen.add(i);
-          const t = this.type[i];
-          if (this.occupied[i] || t === T.WATER || t === T.ROCK || t === T.BRIDGE || (t === T.FORD && !this.streamUnder.has(i)) || dBase(x, y) < 22 || this.nearVillage(x, y, 8)) continue; // (the dam's own stream floods with the rest of its valley)
-          if (this.sites.some((st) => x >= st.cx - 2 && x < st.cx + st.w + 2 && y >= st.cy - 2 && y < st.cy + st.h + 2)) continue;
-          zone.push(i);
-        }
-      }
-      { const inZone = new Set(zone); for (const i of this.streams.find((st) => st.lake === lakeNo)?.cells ?? []) if (!inZone.has(i) && !this.occupied[i]) zone.push(i); } // the stream swells along its own channel even where the flood spares the land (by a village)
-      const along = (i: number) => ((i % N) - dx) * ux + (((i / N) | 0) - dy) * uy; // how far down the valley
-      zone.sort((p, q) => along(p) - along(q));
-      if (zone.length > 20) this.dams.push({ lake: lakeNo, x: fx, y: fy, zone, face: Math.abs(ux) > Math.abs(uy) ? (ux > 0 ? 0 : 2) : uy > 0 ? 1 : 3, ux, uy });
-    }
+    };
+    specks();
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!this.inside(x, y)) { const i = this.idx(x, y); this.type[i] = T.GRASS; this.elev[i] = 0; this.scrap[i] = 0; } // off the map: bare (shapes above ran on past the edge)
+    this.openWays();
+    { // and every prize has room at its door: at least two open squares beside it (a crag cut back, the water beside it made shallows), on every twin alike
+      const CAP = new Set(['townHall', 'fuelDepot', 'motorPool', 'recruitOffice', 'bunker', 'powerPlant', 'commTower', 'repairYard', 'uplink']);
+      const ring = (cx: number, cy: number, w: number, h: number) => { const out: number[] = []; for (let y = cy - 1; y <= cy + h; y++) for (let x = cx - 1; x <= cx + w; x++) if (this.inside(x, y) && (x < cx || y < cy || x >= cx + w || y >= cy + h)) out.push(this.idx(x, y)); return out; };
+      const doors = this.sites.filter((st) => CAP.has(st.kind)).map((st) => ring(st.cx, st.cy, st.w, st.h));
+      for (const r of doors) {
+        const open = (i: number) => !this.occupied[i] && !this.forest[i] && this.type[i] !== T.WATER && this.type[i] !== T.ROCK;
+        if (r.filter(open).length >= 2) continue;
+        for (const i of r.filter((i) => !this.occupied[i] && !open(i)).slice(0, 3)) for (const [a, b] of this.orbit([i % N, (i / N) | 0])) { const j = this.idx(a, b); if (this.occupied[j]) continue; if (this.type[j] === T.ROCK) { this.type[j] = T.GRASS; this.elev[j] = Math.min(this.elev[j], 1); } else if (this.type[j] === T.WATER) { this.type[j] = T.FORD; this.elev[j] = 0; } this.forest[j] = 0; }
+      }
+    }
+    specks(); // (and again, now passes, shallows and wading roads may have split a pool)
     // forests
+    // (the ground kept clear round every building: marked first, then a square is clear if it's clear on any twin, since a building
+    // isn't turned with its copies, its footprint differs by a square from twin to twin, and the woods round it would too)
+    const byBuilt = new Uint8Array(N * N);
+    for (const st of this.sites) for (let y = st.cy - 2; y < st.cy + st.h + 2; y++) for (let x = st.cx - 2; x < st.cx + st.w + 2; x++) if (this.inside(x, y)) byBuilt[this.idx(x, y)] = 1;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (this.nearVillage(x, y, 9)) byBuilt[this.idx(x, y)] = 1;
     for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
       if (this.edge(x, y) < 0.5) continue; // none off the map
       const i = this.idx(x, y);
-      if (this.type[i] !== T.GRASS || this.elev[i] === 1 || dBase(x, y) < 16 || this.nearVillage(x, y, 9) || this.sites.some((s) => x >= s.cx - 2 && x < s.cx + s.w + 2 && y >= s.cy - 2 && y < s.cy + s.h + 2) || this.dams.some((d) => x >= d.x - 2 && x < d.x + 4 && y >= d.y - 2 && y < d.y + 4)) continue; // (a clearing round each dam: it has a way in)
+      if (this.type[i] !== T.GRASS || this.elev[i] === 1 || dBase(x, y) < 16 || orbit([x, y]).some(([a, b]) => this.inside(a, b) && byBuilt[this.idx(a, b)] === 1)) continue;
       const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const t = this.type[this.idx(x + dx, y + dy)]; return t === T.WATER || t === T.BRIDGE || t === T.FORD; });
       if (near) continue;
-      const Hh = this.height, hx = (Hh[i + 1] - Hh[i - 1]) / 2, hy = (Hh[i + N] - Hh[i - N]) / 2;
-      const sun = Math.max(-1, Math.min(1, -(hx * YS + hy * YC) * 6)); // +1 on a slope facing south (down the screen, into the sun), -1 facing north
-      const dense = sn(x, y, 12, 9) + sun * 0.09; // so woods grow thicker on sunny slopes and thin out on shaded ones
-      if (dense > 0.67 || ch(x, y, 4) < 0.01 * (1 + sun)) {
-        const count = dense > 0.76 ? 3 : dense > 0.67 ? 2 : 1;
+      // (woods once grew thicker on sunny south-facing slopes, but a mirrored map turns those to face north on the far side, so one side
+      // got different cover: where woods grow, and how thick, now come from the mirrored noise alone, the same on every side)
+      const dense = sn(x, y, 12, 9);
+      if (dense > K.woods || ch(x, y, 4) < 0.01) {
+        const count = dense > K.woods + 0.09 ? 3 : dense > K.woods ? 2 : 1;
         this.forest[i] = count;
         for (let k = 0; k < count; k++)
           this.trees.push([x * CELL + 4 + hash3(x, 10 + k, y) * 16, y * CELL + 5 + ((k + hash3(x, 20 + k, y)) / count) * 15]);
       }
+    }
+  }
+
+  // Every map must be playable whatever its type: an army from the first base can reach every other base and every
+  // prize. Where mountains or water seal one off, a pass is cut through the rock (or shallows laid across the water)
+  // along the cheapest way in, on every twin alike, and it checks again until nothing is sealed off.
+  openWays() {
+    const n = N * N, CAP = new Set(['townHall', 'fuelDepot', 'powerPlant', 'commTower', 'repairYard', 'uplink', 'bunker']);
+    const box = (cx: number, cy: number, w: number, h: number) => { const out: number[] = []; for (let y = cy - 1; y <= cy + h; y++) for (let x = cx - 1; x <= cx + w; x++) if (this.inside(x, y) && (x < cx || y < cy || x >= cx + w || y >= cy + h)) out.push(this.idx(x, y)); return out; }; // the squares round it
+    const goals = [...this.bases.slice(1).map(([x, y]) => box(x - 2, y - 2, 4, 4)), ...this.sites.filter((s) => CAP.has(s.kind)).map((s) => box(s.cx, s.cy, s.w, s.h))];
+    const inLake = (i: number) => { const x = i % N, y = (i / N) | 0; return this.lakes.some((lk) => dm.hypot(x - lk[0], y - lk[1]) < lk[2] * 1.3); };
+    const carvable = (i: number) => (this.type[i] === T.ROCK || (this.type[i] === T.WATER && !inLake(i))) && !this.occupied[i]; // (never across a lake: a lake is crossed by going round it)
+    for (let round = 0; round < 12; round++) {
+      const seen = new Uint8Array(n), st: number[] = [];
+      const [bx, by] = this.bases[0];
+      for (let r = 0; r < 6 && !st.length; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (!st.length && this.open(bx + dx, by + dy, true)) { const i = this.idx(bx + dx, by + dy); seen[i] = 1; st.push(i); }
+      while (st.length) { const c = st.pop()!, x = c % N, y = (c / N) | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const j = (y + dy) * N + x + dx; if (!seen[j] && this.step(x, y, x + dx, y + dy, true)) { seen[j] = 1; st.push(j); } } }
+      const lost = goals.find((g) => !g.some((i) => seen[i]));
+      if (!lost) return;
+      // the cheapest way in from what's reached: walking 1 a square, rock 6 to cut, water 8 to lay shallows (never through a building)
+      const dist = new Int32Array(n).fill(1 << 30), prev = new Int32Array(n).fill(-1), buckets: number[][] = [[]];
+      for (let i = 0; i < n; i++) if (seen[i]) { dist[i] = 0; buckets[0].push(i); }
+      const goal = new Set(lost); let end = -1;
+      for (let d = 0; d < buckets.length && end < 0; d++) for (const c of buckets[d] ?? []) {
+        if (dist[c] !== d) continue;
+        if (goal.has(c)) { end = c; break; }
+        const x = c % N, y = (c / N) | 0, cutC = carvable(c);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy; if (!this.inside(nx, ny)) continue;
+          const j = this.idx(nx, ny), cutJ = carvable(j);
+          if (this.occupied[j]) continue;
+          const cliff = !cutJ && !cutC && !this.step(x, y, nx, ny, true);
+          if (cliff && !(this.open(x, y, true) && this.open(nx, ny, true))) continue; // (ground to ground: as a tank drives; up a cliff only by cutting a ramp)
+          if (!cutJ && cutC && this.type[c] === T.WATER && this.elev[j] > 1) continue; // (shallows lie low)
+          if (!cutJ && this.type[j] === T.WATER) continue;
+          const nd = d + (cutJ ? (this.type[j] === T.ROCK ? 6 : 8) : cliff ? 6 : 1);
+          if (nd < dist[j]) { dist[j] = nd; prev[j] = c; (buckets[nd] ??= []).push(j); }
+        }
+      }
+      if (end < 0) return; // (nothing could reach it: leave it, and the map checker will say so)
+      const cut: number[] = [];
+      for (let c = end; c >= 0 && dist[c] > 0; c = prev[c]) { // a cliff on the way: a ramp cut into its top, three squares wide (on every twin)
+        const q = prev[c]; if (q < 0 || carvable(c) || carvable(q) || Math.abs(this.elev[c] - this.elev[q]) < 2) continue;
+        const hi = this.elev[c] > this.elev[q] ? c : q, hx = hi % N, hy = (hi / N) | 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) for (const [a, b] of this.orbit([hx + dx, hy + dy])) { if (!this.inside(a, b)) continue; const i = this.idx(a, b); if (this.elev[i] === 2 && this.type[i] !== T.ROCK && !this.occupied[i]) this.elev[i] = 1; }
+      }
+      for (let c = end; c >= 0 && dist[c] > 0; c = prev[c]) { const x = c % N, y = (c / N) | 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) for (const [a, b] of this.orbit([x + dx, y + dy])) if (this.inside(a, b) && carvable(this.idx(a, b))) cut.push(this.idx(a, b)); } // three squares wide
+      const rock = cut.filter((i) => this.type[i] === T.ROCK);
+      for (const i of cut) { if (this.type[i] === T.WATER) { this.type[i] = T.FORD; this.elev[i] = 0; } else { this.type[i] = T.GRASS; this.scrap[i] = 0; } }
+      for (const i of rock) { const x = i % N, y = (i / N) | 0; this.elev[i] = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.inside(x + dx, y + dy) && this.type[this.idx(x + dx, y + dy)] !== T.ROCK && this.elev[this.idx(x + dx, y + dy)] === 2) ? 1 : 0; } // the pass's floor: a ramp up onto high ground beside it, else low
     }
   }
 
@@ -773,11 +811,11 @@ export class Terrain {
     // place a site and its symmetric twins together, on the nearest spot where all of them fit
     // (each copy keeps its own footprint the same way round, so the art matches)
     const copies = (x: number, y: number, w: number, h: number): P[] => orbit([x, y]).map((_, o) => { const c = [[x, y], [x + w - 1, y], [x, y + h - 1], [x + w - 1, y + h - 1]].map((p) => orbit(p as P)[o]); return [Math.min(...c.map((q) => q[0])), Math.min(...c.map((q) => q[1]))] as P; });
-    const pair = (kind: string, cx: number, cy: number, w: number, h: number) => {
+    const pair = (kind: string, cx: number, cy: number, w: number, h: number, fit = (_x: number, _y: number) => true) => { // fit: where it may go
       for (let rr = 0; rr < 9; rr++) for (let a = 0; a < 16; a++) {
         const x = Math.round(cx + dm.cos((a / 16) * Math.PI * 2) * rr), y = Math.round(cy + dm.sin((a / 16) * Math.PI * 2) * rr), set = copies(x, y, w, h);
         if (set.some(([a1, b1], i) => set.some(([a2, b2], j) => i < j && Math.abs(a1 - a2) < w + 2 && Math.abs(b1 - b2) < h + 2))) continue;
-        if (!set.every(([sx, sy]) => free(sx, sy, w, h))) continue;
+        if (!set.every(([sx, sy]) => free(sx, sy, w, h) && fit(sx, sy))) continue;
         for (const [sx, sy] of set) claim(kind, sx, sy, w, h);
         return true;
       }
@@ -796,7 +834,7 @@ export class Terrain {
       for (const f of [0.28, 0.3, 0.26, 0.32, 0.24, 0.34, 0.22, 0.36]) for (const l of [0, 0.5, -0.5, 1, -1]) {
         if (best && off(best) < 1.2) break;
         const plan = lay(PLAY * f, l);
-        if (plan.every((b) => copies(b.x, b.y, b.w, b.h).every(([sx, sy]) => free(sx, sy, b.w, b.h))) && (!best || off(plan) < off(best))) best = plan;
+        if (plan.every((b) => copies(b.x, b.y, b.w, b.h).every(([sx, sy]) => free(sx, sy, b.w, b.h)) && fords.every(([fx, fy]) => dm.hypot(b.x + b.w / 2 - fx, b.y + b.h / 2 - fy) > 10)) && (!best || off(plan) < off(best))) best = plan;
       }
       if (best) for (const b of best) for (const [sx, sy] of copies(b.x, b.y, b.w, b.h)) claim(b.kind, sx, sy, b.w, b.h);
       else for (const b of lay(PLAY * 0.28, 0)) pair(b.kind, b.x, b.y, b.w, b.h); // (nowhere it all fits: each finds its own spot nearby)
@@ -806,10 +844,11 @@ export class Terrain {
     const nearKeep = (x: number, y: number, m: number) => keep.some(([x0, y0, x1, y1]) => x > x0 - 1 - m && x < x1 + m && y > y0 - 1 - m && y < y1 + m);
     // villages in symmetric sets, on dry open ground, in a loose ring round the middle
     const vs: P[] = [];
-    for (let k = 0; k < 600 && vs.length < 4; k++) {
+    for (let k = 0; k < 600 && vs.length < (this.kind?.towns ?? 4); k++) {
       const [x0, y0] = pick(12), x = Math.round(x0), y = Math.round(y0), t = this.type[this.idx(x, y)];
       const set = orbit([x, y]);
       if (Math.abs(dm.hypot(x - C[0], y - C[1]) - RING) > PLAY * 0.08 || dBase(x, y) < 28 || this.flanks.some(([fx, fy]) => dm.hypot(x - fx, y - fy) < 24) || t === T.WATER || t === T.ROCK || t === T.SCRAP || riverD(x, y) < 8 || set.some(([a, b], i) => i > 0 && dm.hypot(a - x, b - y) < 30)) continue;
+      if (this.kind?.isles) { let wet = 0, n = 0; for (let dy = -9; dy <= 9; dy += 3) for (let dx = -9; dx <= 9; dx += 3) { if (dx * dx + dy * dy > 81) continue; n++; const q = this.inside(x + dx, y + dy) ? this.type[this.idx(x + dx, y + dy)] : T.WATER; if (q === T.WATER || q === T.ROCK || q === T.FORD) wet++; } if (wet > n * 0.12) continue; } // an archipelago's town needs dry, open ground round it for its streets (elsewhere the shores leave room)
       if (vs.flatMap((v) => orbit(v)).some(([vx, vy]) => set.some(([a, b]) => dm.hypot(vx - a, vy - b) < 26))) continue;
       vs.push([x, y]);
     }
@@ -845,7 +884,7 @@ export class Terrain {
       sets.push({ p: A, need: false }, { p: B, need: false }); decks.push(f, f);
       forced.push([ka, ka + 1]);
     }
-    for (const g of this.gates.slice(0, this.gates.length / s)) lines.push([at(g, isl - 2), at(g, 3.6)]); // the citadel's own drives: in from each gate to a ring round the uplink (the first side's gates; the copies follow)
+    for (const g of this.gates.slice(0, this.gates.length / s)) { const cw = this.causeways.find(([a]) => Math.abs(a - g) < 1e-9); lines.push([at(g, cw ? cw[1] : isl - 2), at(g, 3.6)]); } // the citadel's own drives: in from each gate to a ring round the uplink (the first side's gates; the copies follow)
     lines.push(Array.from({ length: 17 }, (_, k) => at((k / 16) * Math.PI * 2, 3.6))); // the ring
     const n = sets.length * s;
     const adj = Array.from({ length: n }, () => new Set<number>());
@@ -856,7 +895,7 @@ export class Terrain {
     const clear = (A: P, B: P) => !this.rivers.some((rv) => rv.some((p, q) => q > 0 && cut(A, B, rv[q - 1], p))) && segD(C[0], C[1], A, B) >= isl + 5;
     const add = (a: number, b: number) => { for (let g = 0; g < s; g++) link(turn(a, g), turn(b, g)); };
     // the rivers cut the land into parts (two halves, or four quarters): label each square with its part
-    const part = new Int32Array(N * N).fill(-1), dryLand = (i: number) => { const q = this.type[i]; return q !== T.WATER && q !== T.BRIDGE && (q !== T.FORD || this.streamUnder.has(i)); };
+    const part = new Int32Array(N * N).fill(-1), dryLand = (i: number) => { const q = this.type[i]; return q !== T.WATER && q !== T.BRIDGE && q !== T.FORD; };
     for (let i0 = 0, lab = 0; i0 < N * N; i0++) {
       if (part[i0] >= 0 || !dryLand(i0)) continue;
       const q = [i0]; part[i0] = lab;
@@ -889,10 +928,16 @@ export class Terrain {
     // the roads as chains of points (towns, crossing banks): the loop through this part, and spurs off it
     const chains: { ids: number[]; spur: boolean }[] = [];
     if (way) { const { path, spurs } = way as { path: number[]; spurs: [number, number][] }; for (let i = 1; i < path.length; i++) add(path[i - 1], path[i]); chains.push({ ids: path, spur: false }); for (const [t, u] of spurs) { add(t, u); chains.push({ ids: [t, u], spur: true }); } }
+    if (!way && !forced.length && vs.length) { // no river, so no crossings to run between: the main road simply loops round the middle through every town in turn
+      const all = vs.flatMap((_, k) => Array.from({ length: s }, (_, o) => id(k, o))), start = dm.atan2(b0[1] - C[1], b0[0] - C[0]), TAU = Math.PI * 2;
+      const rel = (i: number) => { const p = pt(i); return (((dm.atan2(p[1] - C[1], p[0] - C[0]) - start) % TAU) + TAU) % TAU; }; // how far round from the first base
+      const round = all.slice().sort((p, q) => rel(p) - rel(q)), mine = round.filter((i) => rel(i) < TAU / s), next = round.find((i) => rel(i) >= TAU / s);
+      if (mine.length && next !== undefined) { const path = [...mine, next]; for (let i = 1; i < path.length; i++) add(path[i - 1], path[i]); chains.push({ ids: path, spur: false }); } // (this side's stretch, on to the next side's first town: its twins close the loop)
+    }
     // a bridge the loop doesn't use still gets a road: on to the nearest town on its bank
     for (const [ka, kb] of forced) for (const k of [ka, kb]) {
       const i = id(k, 0); if (!sets[k].need || adj[i].size > 1) continue;
-      const X = pt(i), t = vs.flatMap((_, k) => Array.from({ length: s }, (_, o) => id(k, o))).filter((j) => clear(X, pt(j))).sort((p, q) => dm.hypot(pt(p)[0] - X[0], pt(p)[1] - X[1]) - dm.hypot(pt(q)[0] - X[0], pt(q)[1] - X[1]))[0];
+      const X = pt(i), far = (j: number) => dm.hypot(pt(j)[0] - X[0], pt(j)[1] - X[1]) + (clear(X, pt(j)) ? 0 : 1e4), t = vs.flatMap((_, k) => Array.from({ length: s }, (_, o) => id(k, o))).filter((j) => clear(X, pt(j)) || partOf(pt(j)) === partOf(X)).sort((p, q) => far(p) - far(q))[0]; // (a town in a clear line first; else the nearest on its bank, the road finding its way round)
       if (t !== undefined) { add(i, t); chains.push({ ids: [i, t], spur: true }); }
     }
     // where each town meets the road: a junction a little way out, on the side its roads come from
@@ -927,15 +972,11 @@ export class Terrain {
     // tracks never run through water (nor through a base): a stretch that would is re-laid on the ground round it (hugging
     // the shore), crossing rivers only where there's a ford, a bridge or a citadel gate
     const wetAt = (x: number, y: number) => { const cx = Math.round(x), cy = Math.round(y); if (!this.inside(cx, cy)) return true; const q = this.type[this.idx(cx, cy)]; return q === T.WATER; };
-    const near = (x: number, y: number) => wetAt(x, y) || wetAt(x + 1, y) || wetAt(x - 1, y) || wetAt(x, y + 1) || wetAt(x, y - 1) || stream(x, y) || dBase(x, y) < 20 || nearKeep(x, y, 5); // a track is about a square wide (and only fords a stream on purpose), and keeps out of the bases
-    const crossing = (x: number, y: number) => { const cx = Math.round(x), cy = Math.round(y); if (!this.inside(cx, cy)) return false; const i = this.idx(cx, cy), q = this.type[i]; return (q === T.FORD && !this.streamUnder.has(i)) || q === T.BRIDGE; };
-    // the stream a point touches (any stream square within three quarters of a square), or -1: by distance, not rounding, so twins agree
-    const streamAt = (x: number, y: number) => { for (let cy = Math.floor(y); cy <= Math.floor(y) + 1; cy++) for (let cx = Math.floor(x); cx <= Math.floor(x) + 1; cx++) if (this.inside(cx, cy) && dm.hypot(cx - x, cy - y) <= 0.75 && this.streamUnder.has(this.idx(cx, cy))) { const i = this.idx(cx, cy); return this.streams.findIndex((q) => q.cells.includes(i)); } return -1; };
-    const stream = (x: number, y: number) => streamAt(x, y) >= 0;
-    const bank = (x: number, y: number) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.inside(x + dx, y + dy) && this.streamUnder.has(this.idx(x + dx, y + dy))) return true; return false; };
-    const clearSeg = (a: P, b: P, overStreams = false) => { const n = Math.ceil(dm.hypot(b[0] - a[0], b[1] - a[1]) * 2); for (let k = 0; k <= n; k++) { const x = a[0] + ((b[0] - a[0]) * k) / n, y = a[1] + ((b[1] - a[1]) * k) / n; if (!crossing(x, y) && near(x, y) && !(overStreams && stream(x, y))) return false; } return true; };
+    const near = (x: number, y: number) => wetAt(x, y) || wetAt(x + 1, y) || wetAt(x - 1, y) || wetAt(x, y + 1) || wetAt(x, y - 1) || dBase(x, y) < 20 || nearKeep(x, y, 5); // a track is about a square wide, and keeps out of the bases
+    const crossing = (x: number, y: number) => { const cx = Math.round(x), cy = Math.round(y); if (!this.inside(cx, cy)) return false; const i = this.idx(cx, cy), q = this.type[i]; return q === T.FORD || q === T.BRIDGE; };
+    const clearSeg = (a: P, b: P) => { const n = Math.ceil(dm.hypot(b[0] - a[0], b[1] - a[1]) * 2); for (let k = 0; k <= n; k++) { const x = a[0] + ((b[0] - a[0]) * k) / n, y = a[1] + ((b[1] - a[1]) * k) / n; if (!crossing(x, y) && near(x, y)) return false; } return true; };
     const dryNear = (p: P): P => { for (let r = 0; r < 30; r++) for (let a = 0; a < 16; a++) { const x = Math.round(p[0] + dm.cos((a / 16) * Math.PI * 2) * r), y = Math.round(p[1] + dm.sin((a / 16) * Math.PI * 2) * r); if (this.inside(x, y) && (crossing(x, y) || !near(x, y))) return [x, y]; } return p; };
-    const around = (a: P, b: P): P[] | null => { // A* on the squares, water (with a square of bank) off limits except at crossings
+    const around = (a: P, b: P, ford = 40): P[] | null => { // A* on the squares, water (with a square of bank) off limits except at crossings (ford: what wading a stream costs)
       const s = this.idx(Math.round(a[0]), Math.round(a[1])), goal = this.idx(Math.round(b[0]), Math.round(b[1]));
       const g = new Map<number, number>([[s, 0]]), from = new Map<number, number>(), done = new Set<number>(), heap: number[] = [s], hf: number[] = [0];
       const push = (i: number, f: number) => { heap.push(i); hf.push(f); for (let k = heap.length - 1; k > 0;) { const q = (k - 1) >> 1; if (hf[q] <= hf[k]) break; [heap[q], heap[k]] = [heap[k], heap[q]]; [hf[q], hf[k]] = [hf[k], hf[q]]; k = q; } };
@@ -947,8 +988,8 @@ export class Terrain {
         if (done.has(cur)) continue; done.add(cur);
         const cx = cur % N, cy = (cur / N) | 0;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const x = cx + dx, y = cy + dy; if ((!dx && !dy) || !this.inside(x, y) || (!crossing(x, y) && !stream(x, y) && near(x, y))) continue;
-          const ni = this.idx(x, y), ng = g.get(cur)! + (dx && dy ? 1.414 : 1) + (stream(x, y) ? 40 : bank(x, y) ? 6 : 0); // fording a stream costs: once, where it must (round its end if that is not far); its banks cost a little, so a road crosses rather than runs along it
+          const x = cx + dx, y = cy + dy; if ((!dx && !dy) || !this.inside(x, y) || (!crossing(x, y) && near(x, y))) continue;
+          const ni = this.idx(x, y), ng = g.get(cur)! + (dx && dy ? 1.414 : 1) + (dBase(x, y) < 22 ? 30 : 0); // (a base's own ground is no place for a town road: 18 squares, and the road's own width)
           if (ng < (g.get(ni) ?? 1e9)) { g.set(ni, ng); from.set(ni, cur); push(ni, ng + dm.hypot(x - b[0], y - b[1])); }
         }
       }
@@ -961,11 +1002,7 @@ export class Terrain {
     };
     for (let li = 0; li < lines.length; li++) {
       const wetPt = (p: P) => !crossing(p[0], p[1]) && near(p[0], p[1]), line = lines[li].filter((p, k, l) => k === 0 || k === l.length - 1 || !wetPt(p)).map((p) => (wetPt(p) ? dryNear(p) : p)), out: P[] = [line[0]]; // no point of a track sits in the water (a bend that would is dropped; an end is moved to dry ground)
-      for (let k = 1; k < line.length; k++) { const a = out[out.length - 1], b = line[k]; if (clearSeg(a, b)) { out.push(b); continue; } const r = around(a, b); if (r) out.push(...r); else out.push(b); }
-      // a road fords a stream once: if its pieces would weave back and forth across one, it's laid again as a single route
-      const fords = new Map<number, number>(); let inside = -1;
-      for (let k = 1; k < out.length; k++) { const [ax, ay] = out[k - 1], [bx, by] = out[k], n = Math.ceil(dm.hypot(bx - ax, by - ay) * 3); for (let j = 0; j <= n; j++) { const st = streamAt(ax + ((bx - ax) * j) / n, ay + ((by - ay) * j) / n); if (st >= 0 && st !== inside) fords.set(st, (fords.get(st) ?? 0) + 1); inside = st; } }
-      if ([...fords.values()].some((c) => c > 1)) { const r = around(out[0], out[out.length - 1]); if (r) { lines[li] = [out[0], ...r]; continue; } }
+      for (let k = 1; k < line.length; k++) { const a = out[out.length - 1], b = line[k]; if (clearSeg(a, b) && this.bases.every(([bx, by]) => segD(bx, by, a, b) >= 22)) { out.push(b); continue; } const r = around(a, b); if (r) out.push(...r); else out.push(b); } // (round water, and round a base's ground)
       lines[li] = out;
     }
     // main roads curve: every corner is rounded off, as wide as it can be without running into water or a
@@ -973,7 +1010,7 @@ export class Terrain {
     // curve meets it head on.
     const round = (l0: P[]): P[] => {
       const l = l0.filter((p, k) => k === 0 || k === l0.length - 1 || dm.hypot(p[0] - l0[k - 1][0], p[1] - l0[k - 1][1]) > 0.5), out: P[] = [l[0]]; let fixes = 0; // (crumbs from the detours dropped)
-      for (let k = 1; k < l.length - 1; k++) { const [p, v, q] = [l[k - 1], l[k], l[k + 1]], c = ((v[0] - p[0]) * (q[0] - v[0]) + (v[1] - p[1]) * (q[1] - v[1])) / (dm.hypot(v[0] - p[0], v[1] - p[1]) * dm.hypot(q[0] - v[0], q[1] - v[1]) || 1); if (c < -0.5 && fixes++ < 40) { const r = clearSeg(p, q, true) ? [] : around(p, q)?.slice(0, -1); if (r) { l.splice(k, 1, ...r); k = Math.max(0, k - 2); } } } // and any doubling back (straight over a stream it was crossing anyway, or the short way round)
+      for (let k = 1; k < l.length - 1; k++) { const [p, v, q] = [l[k - 1], l[k], l[k + 1]], c = ((v[0] - p[0]) * (q[0] - v[0]) + (v[1] - p[1]) * (q[1] - v[1])) / (dm.hypot(v[0] - p[0], v[1] - p[1]) * dm.hypot(q[0] - v[0], q[1] - v[1]) || 1); if (c < -0.5 && fixes++ < 40) { const r = clearSeg(p, q) ? [] : around(p, q)?.slice(0, -1); if (r) { l.splice(k, 1, ...r); k = Math.max(0, k - 2); } } } // and any doubling back (straight across, or the short way round)
       for (let k = 1; k < l.length - 1; k++) {
         const v = l[k], p = l[k - 1], q = l[k + 1], la = dm.hypot(v[0] - p[0], v[1] - p[1]), lb = dm.hypot(q[0] - v[0], q[1] - v[1]);
         if (la < 1e-6 || lb < 1e-6) continue;
@@ -1011,7 +1048,35 @@ export class Terrain {
       }
       return l;
     };
-    this.roadLines = lines.map(tidy).map(soften).flatMap((l) => orbit(l[0]).map((_, o) => l.map((p) => orbit(p)[o])));
+    const clearOfBases = (l: P[]): P[] => { // (and no road through a base's ground: a point that strays inside, the road's width and all, is nudged out onto dry land, the line first cut fine so a long straight can bend round)
+      const fine: P[] = [l[0]]; for (let k = 1; k < l.length; k++) { const [ax, ay] = fine[fine.length - 1], [bx, by] = l[k], n = Math.ceil(dm.hypot(bx - ax, by - ay) / 2); for (let j = 1; j <= n; j++) fine.push([ax + ((bx - ax) * j) / n, ay + ((by - ay) * j) / n]); }
+      let moved = false;
+      const out = fine.map((p, k) => { if (k === 0 || k === fine.length - 1) return p; for (const [bx, by] of this.bases) { const d = dm.hypot(p[0] - bx, p[1] - by); if (d < 21.5 && d > 0) { const q: P = [bx + ((p[0] - bx) / d) * 21.5, by + ((p[1] - by) / d) * 21.5]; if (!near(q[0], q[1]) && this.inside(Math.round(q[0]), Math.round(q[1])) && this.type[this.idx(Math.round(q[0]), Math.round(q[1]))] !== T.ROCK) { moved = true; return q; } } } return p; });
+      return moved ? soften(out) : l;
+    };
+    const wetRun = (l: P[]) => l.some((p, k) => { if (!k) return false; const [ax, ay] = l[k - 1], n = Math.ceil(dm.hypot(p[0] - ax, p[1] - ay) * 3); for (let j = 0; j <= n; j++) { const x = Math.round(ax + ((p[0] - ax) * j) / n), y = Math.round(ay + ((p[1] - ay) * j) / n); if (this.inside(x, y) && this.type[this.idx(x, y)] === T.WATER) return true; } return false; });
+    const deckEnds = bridges.map((bx) => { const rows: number[] = []; for (let y = 0; y < N; y++) if (this.type[this.idx(bx, y)] === T.BRIDGE) rows.push(y); return rows.length ? [[bx + 0.5, rows[0] - 0.5], [bx + 0.5, rows[rows.length - 1] + 0.5]] as P[] : null; }).filter((d): d is P[] => !!d);
+    const dry = (l: P[]): P[] => { // (and a road that still runs into deep water, after all the bending, is laid again end to end: round it or over a crossing, and if it set off from the wrong end of a bridge, from the other)
+      if (!wetRun(l)) return l;
+      const other = (p: P) => { for (const [a, b] of deckEnds) { if (dm.hypot(p[0] - a[0], p[1] - a[1]) < 2) return b; if (dm.hypot(p[0] - b[0], p[1] - b[1]) < 2) return a; } return null; };
+      const starts = [l[0], other(l[0])].filter((p): p is P => !!p), ends = [l[l.length - 1], other(l[l.length - 1])].filter((p): p is P => !!p);
+      for (const a of starts) for (const b of ends) { const r = around(a, b); if (!r) continue; const l2 = soften(tidy([a, ...r])); if (!wetRun(l2)) return l2; }
+      return l;
+    };
+    if (bridges.length) { // (last of all, a guarantee: each end of a bridge's deck meets a road. An end with none gets a short straight run off the deck, over dry ground only, then on to the nearest road ahead of it, so it never doubles back)
+      const bx = bridges[0], rows: number[] = []; for (let y = 0; y < N; y++) if (this.type[this.idx(bx, y)] === T.BRIDGE) rows.push(y);
+      const laid = lines.map(tidy).map(soften).map(clearOfBases).map(dry), x = bx + 0.5;
+      if (rows.length) for (const [yEnd, dir] of [[rows[0], -1], [rows[rows.length - 1], 1]] as [number, number][]) {
+        const tip: P = [x, yEnd + dir * 0.5], off: P = [x, yEnd + dir * 6];
+        const beyond = (l: P[]) => l.some((p, k) => { if (!k) return false; const [ax, ay] = l[k - 1], n = Math.ceil(dm.hypot(p[0] - ax, p[1] - ay) * 2); for (let j = 0; j <= n; j++) { const qx = ax + ((p[0] - ax) * j) / n, qy = ay + ((p[1] - ay) * j) / n, out = (qy - yEnd) * dir; if (out >= 1 && out <= 3.5 && Math.abs(qx - x) <= 2) return true; } return false; });
+        if (twins(laid).some(beyond)) continue; // (it has one, past the end of the deck)
+        let dry = true; for (let d = 1; d <= 7; d++) { const q = this.type[this.idx(Math.floor(x), yEnd + dir * d)]; if (q === T.WATER || q === T.ROCK) dry = false; } if (!dry) continue;
+        let best: P | null = null, bd = 1e9; for (const l of laid) for (const p of l) { const d = dm.hypot(p[0] - off[0], p[1] - off[1]); if (d > 3 && d < bd && (p[1] - off[1]) * dir > Math.abs(p[0] - off[0]) * 0.6) { bd = d; best = p; } }
+        const r = best ? around(off, best) : null;
+        lines.push(r ? [tip, off, ...r] : [tip, off]);
+      }
+    }
+    this.roadLines = lines.map(tidy).map(soften).map(clearOfBases).map(dry).flatMap((l) => orbit(l[0]).map((_, o) => l.map((p) => orbit(p)[o])));
     const roadDist = segIndex(this.roadLines, 4, 4); // (only nearer than 3 matters)
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const i = this.idx(x, y);
@@ -1051,14 +1116,14 @@ export class Terrain {
     };
     const plan: [string, number, number, number, number][] = [['fuelDepot', 2, 2, 0.3, 0.45], ['motorPool', 3, 2, 0.3, 0.5], ['recruitOffice', 2, 2, 0.2, 0.35], ['commTower', 1, 1, 0.25, 0.45], ['commTower', 1, 1, 0.35, 0.48], ['bunker', 1, 1, 0.2, 0.4], ['bunker', 1, 1, 0.3, 0.48], ['bunker', 1, 1, 0.4, 0.48],
       ['commTower', 1, 1, 0.15, 0.48], ['commTower', 1, 1, 0.3, 0.5], ['repairYard', 2, 2, 0.22, 0.45], ['repairYard', 2, 2, 0.35, 0.5]];
-    for (const [kind, w, h, lo, hi] of plan) for (let k = 0; k < 6; k++) { const [x, y] = spot(lo, hi); if (pair(kind, x, y, w, h)) break; } // (no power plants: they're all out on the flanks)
+    for (const [kind, w, h, lo, hi] of plan) for (let k = 0; k < 6; k++) { const [x, y] = spot(lo, hi); if (pair(kind, x, y, w, h, (sx, sy) => this.edge(sx + w / 2, sy + h / 2) >= 5 && this.flanks.every(([fx, fy]) => dm.hypot(sx - fx, sy - fy) > 12))) break; } // (no power plants: they're all out on the flanks; none pushed to the map's very edge, or crowding a flank compound)
     // the citadel: the orbital uplink dead centre, a comm tower (radar) for each side, and a bunker beside
     // each gate, each taken on its own. The money and repairs are out on the flanks, so armies split three ways.
     for (let y = N / 2 - 1; y <= N / 2; y++) for (let x = N / 2 - 1; x <= N / 2; x++) { const i = this.idx(x, y); this.type[i] = T.DIRT; this.scrap[i] = 0; this.elev[i] = 0; }
     claim('uplink', N / 2 - 1, N / 2 - 1, 2, 2);
     { const at = (a: number, d: number): P => [Math.round(C[0] + dm.cos(a) * d), Math.round(C[1] + dm.sin(a) * d)];
       pair('commTower', ...at(dm.atan2(b0[1] - C[1], b0[0] - C[0]), 5.5), 1, 1);
-      for (const g of this.gates.slice(0, this.gates.length / s)) pair('bunker', ...at(g + 0.3, 9.5), 1, 1); } // (just off the gate's drive; at 10, some gate angles rounded a corner onto the moat's edge)
+      for (const g of this.gates.slice(0, this.gates.length / s)) pair('bunker', ...at(g + 0.3, 9.5), 1, 1, (x, y) => dm.hypot(x - C[0], y - C[1]) < isl - 1.5); } // (just off the gate's drive; at 10, some gate angles rounded a corner onto the moat's edge)
   }
 
   // ------------------------------------------------------------ painting
@@ -1095,8 +1160,8 @@ export class Terrain {
     const riverAt = segIndex(this.rivers, 8); // (the painter only asks within a few squares of a river)
     const B = 32, nbx = Math.ceil(qw / B), nby = Math.ceil(qh / B), ready = new Uint8Array(nbx * nby), readyW = new Uint8Array(nbx * nby);
     const clampQ = (v: number, hi: number) => (v < 0 ? 0 : v > hi ? hi : v);
-    // Where feet and wheels wade through water: every ford and river mouth's shallows, each citadel gate,
-    // and wherever a road fords a dam's stream (x, y, radius of the shallows, in squares). Their banks
+    // Where feet and wheels wade through water: every ford and river mouth's shallows and each citadel gate
+    // (x, y, radius of the shallows, in squares). Their banks
     // are churned to mud; wadeSq marks the squares near enough to ask. Where a road runs down into the
     // shallows (landings), the mud runs further up it.
     const wades: [number, number, number][] = this.fordPts.map(([x, y]): [number, number, number] => [x, y, 3.3]), wadeSq = new Uint8Array(N * N), landings: P[] = [];
@@ -1106,8 +1171,7 @@ export class Terrain {
       for (let j = 1; j <= n; j++) {
         const p = (f: number): P => [ax + (bx - ax) * f, ay + (by - ay) * f], [x0, y0] = p((j - 1) / n), [x1, y1] = p(j / n), i0 = this.idx(Math.round(x0), Math.round(y0)), i1 = this.idx(Math.round(x1), Math.round(y1));
         if ((this.type[i0] === T.FORD) === (this.type[i1] === T.FORD)) continue;
-        const wetI = this.type[i0] === T.FORD ? i0 : i1; landings.push([(x0 + x1) / 2, (y0 + y1) / 2]);
-        if (this.streamUnder.has(wetI)) wades.push([(x0 + x1) / 2, (y0 + y1) / 2, 0.8]);
+        landings.push([(x0 + x1) / 2, (y0 + y1) / 2]);
       }
     }
     for (const [wx, wy, r] of wades) for (let y = Math.floor(wy - r - 3); y <= wy + r + 3; y++) for (let x = Math.floor(wx - r - 3); x <= wx + r + 3; x++) if (this.inside(x, y)) wadeSq[this.idx(x, y)] = 1;
@@ -1177,32 +1241,26 @@ export class Terrain {
       if (tc === T.BRIDGE) return tc;
       const t = natural(tc) ? blendType((px + w0 * f) / CELL - 0.5, (py + w1 * f) / CELL - 0.5) : tc; // natural ground edges curve (built ground keeps its square edges)
       let moatBank = false;
-      { // the citadel's moat and gates, drawn from their true shapes: a wavy ring of water with round shallows at each gate
+      const inland = this.kind?.ring === 'water', inSea = inland && (tc === T.WATER || tc === T.FORD) && dm.hypot(cx - (N / 2 - 0.5), cy - (N / 2 - 0.5)) < PLAY * 0.2 + 2; // an inland sea round the citadel: its water is its own, not the river's or the moat's
+      if (this.moat) { // the citadel's moat and gates, drawn from their true shapes: a wavy ring of water with round shallows at each gate (a dry map's citadel has none)
         const gx = px / CELL - 0.5 - (N / 2 - 0.5), gy = py / CELL - 0.5 - (N / 2 - 0.5), dc = dm.hypot(gx, gy), isl = this.island;
         if (dc < isl - 1.2) return t === T.WATER || t === T.FORD ? T.GRASS : t; // well inside the moat's least reach (its wobble moves the edges under 0.8): the island itself
         if (dc < isl + 3.8) { // (and past its greatest reach, only its bank is left, below)
           const wob = (vnoise(px, py, 40, 78) - 0.5) * 1.2 + (vnoise(px, py, 14, 79) - 0.5) * 0.4, inner = isl - 0.3 + wob * 0.7, outer = isl + 2.9 + (vnoise(px, py, 50, 80) - 0.5) * 1.1;
+          if (dc >= inner && dc <= outer && inland) return tc === T.WATER ? T.WATER : tc === T.FORD ? T.FORD : t; // (an inland sea's moat is only its inner shore: its causeways cross it as land)
           if (dc >= inner && dc <= outer) {
             const mid = isl + 1.5, gate = this.gates.some((g) => { const ox = gx - dm.cos(g) * mid, oy = gy - dm.sin(g) * mid, rad = ox * dm.cos(g) + oy * dm.sin(g), tan = -ox * dm.sin(g) + oy * dm.cos(g); return dm.hypot(rad / 1.3, tan) < this.gateW + 0.3 + wob; });
             return gate ? T.FORD : T.WATER;
           }
           if (dc < inner) return t === T.WATER || t === T.FORD ? T.GRASS : t; // the island itself
         }
-        if (dc < isl + 4.5) {
+        if (dc < isl + 4.5 && !inland) {
           if ((t === T.WATER || t === T.FORD) && dm.hypot(cx - (N / 2 - 0.5), cy - (N / 2 - 0.5)) < isl + 3.2) moatBank = true; // the moat's squares past its true edge are bank (unless the river runs on into it, below)
         }
       }
       { // lakes and rivers from their true shapes: smooth shores, not squares
         const gx = px / CELL - 0.5, gy = py / CELL - 0.5;
-        for (const ch of this.channels) if (this.inChannel(ch, gx, gy, 0.5) > 0 && !this.drained.has(ch.lake) && this.inChannel(ch, gx, gy, (vnoise(px, py, 30, 75) - 0.5) * 0.6) > 0) return T.WATER; // a lake's outlet, narrowing to its dam (the wobble is under 0.43, so a point too far for the most of it is skipped without working it out)
-        const near = this.streamNear().get(cy * N + cx);
-        if (near) { // a stream, drawn along its true line, widening as it goes (tested near it, not just on its squares, so it never breaks)
-          let best = 9, dry = false;
-          for (let k = 0; k < near.length; k += 4) { const dd = dm.hypot(near[k] - gx, near[k + 1] - gy) - near[k + 2]; if (dd < best) { best = dd; dry = this.drained.has(near[k + 3]); } }
-          if (best < (vnoise(px, py, 20, 79) - 0.5) * 0.25) return dry ? T.DIRT : T.FORD; // (once its lake has gone, a dry bed of bare earth)
-          if (this.streamUnder.has(cy * N + cx)) return this.streamUnder.get(cy * N + cx)!;
-        }
-        for (let lkNo = 0; lkNo < this.lakes.length; lkNo++) { const lk = this.lakes[lkNo], ox = gx - lk[0], oy = gy - lk[1], far = lk[2] * 1.21; if (ox * ox + oy * oy > far * far || this.drained.has(lkNo)) continue; const d = dm.hypot(ox, oy); if (d < lk[2] * 0.55 - 1.6) return T.WATER; if (d < lk[2] * 1.2) { const sr = shoreR(lk, dm.atan2(gy - lk[1], gx - lk[0])); if (d < sr - 1.6) return T.WATER; if (d < sr + 1.6 && d < sr + (vnoise(px, py, 70, 75) - 0.5) * 1.6 + (vnoise(px, py, 20, 76) - 0.5) * 0.5) return T.WATER; return t === T.WATER ? T.GRASS : t; } } // the shore wobbles naturally (by under 1.5 squares: further from it than that, it's not worked out)
+        for (let lkNo = 0; lkNo < this.lakes.length; lkNo++) { const lk = this.lakes[lkNo], ox = gx - lk[0], oy = gy - lk[1], far = lk[2] * 1.21; if (ox * ox + oy * oy > far * far) continue; const d = dm.hypot(ox, oy); if (d < lk[2] * 0.55 - 1.6) return T.WATER; if (d < lk[2] * 1.2) { const sr = shoreR(lk, dm.atan2(gy - lk[1], gx - lk[0])); if (d < sr - 1.6) return T.WATER; if (d < sr + 1.6 && d < sr + (vnoise(px, py, 70, 75) - 0.5) * 1.6 + (vnoise(px, py, 20, 76) - 0.5) * 0.5) return T.WATER; return t === T.WATER ? T.GRASS : t; } } // the shore wobbles naturally (by under 1.5 squares: further from it than that, it's not worked out)
         if (this.rivers.length && (moatBank || t === T.WATER || t === T.FORD || this.type[Math.max(0, Math.min(N - 1, cy + 1)) * N + cx] === T.WATER || this.type[Math.max(0, Math.min(N - 1, cy - 1)) * N + cx] === T.WATER || this.type[cy * N + Math.max(0, Math.min(N - 1, cx + 1))] === T.WATER || this.type[cy * N + Math.max(0, Math.min(N - 1, cx - 1))] === T.WATER)) {
           { // (runs right on into the citadel's moat, so no strip of bank is left between them)
             const d = riverAt(gx, gy);
@@ -1210,11 +1268,19 @@ export class Terrain {
             const hw = (at(ix, iy) * (1 - tx) + at(ix + 1, iy) * tx) * (1 - ty) + (at(ix, iy + 1) * (1 - tx) + at(ix + 1, iy + 1) * tx) * ty;
             const bank = (vnoise(px, py, 60, 73) - 0.5) * 1.6 + (vnoise(px, py, 17, 74) - 0.5) * 0.4; // banks that wander (into the odd little curl and pocket, on purpose)
             if (d < hw + bank) return this.fordPts.some(([fx, fy]) => dm.hypot(gx - fx, gy - fy) < 3.3 + (vnoise(px, py, 40, 77) - 0.5) * 1.2) ? T.FORD : T.WATER; // round shallows, inside the river's own banks
-            if (moatBank || d < hw + 2.5) return t === T.WATER || t === T.FORD ? T.GRASS : t; // near a river its true banks alone decide: no second, square-shaped shore beside them (which left thin strips of land between the two)
+            if (moatBank || (d < hw + 2.5 && !inSea)) return t === T.WATER || t === T.FORD ? T.GRASS : t; // near a river its true banks alone decide: no second, square-shaped shore beside them (which left thin strips of land between the two)
           }
         }
       }
       if (moatBank) return T.GRASS;
+      if (inSea) { // an inland sea's causeways: shallows and deep water blended like a shore, so their edges curve instead of stepping square to square
+        const fx = (px + w0 * 1.6) / CELL - 0.5, fy = (py + w1 * 1.6) / CELL - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
+        const q = (a: number, b: number) => this.type[Math.max(0, Math.min(N - 1, b)) * N + Math.max(0, Math.min(N - 1, a))], deep = (a: number, b: number) => (q(a, b) === T.WATER ? 1 : 0), wet = (a: number, b: number) => q(a, b) === T.WATER || q(a, b) === T.FORD;
+        if (wet(ix, iy) && wet(ix + 1, iy) && wet(ix, iy + 1) && wet(ix + 1, iy + 1)) { // (by the land, the shore below decides)
+          const w = (deep(ix, iy) * (1 - tx) + deep(ix + 1, iy) * tx) * (1 - ty) + (deep(ix, iy + 1) * (1 - tx) + deep(ix + 1, iy + 1) * tx) * ty;
+          return w > 0.5 + (vnoise(px, py, 7, 76) - 0.5) * 0.3 ? T.WATER : T.FORD;
+        }
+      }
       // shorelines: blend the four nearest squares' water so lakes, ponds and rivers get smooth, rounded edges
       const fx = (px + w0 * 0.6) / CELL - 0.5, fy = (py + w1 * 0.6) / CELL - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy;
       const wet = (a: number, b: number) => { const q = this.type[Math.max(0, Math.min(N - 1, b)) * N + Math.max(0, Math.min(N - 1, a))]; return q === T.WATER ? 1 : 0; };
@@ -1352,19 +1418,6 @@ export class Terrain {
         return gy % 3 === 0 ? 0x3a2a1c : gy % 3 === 1 ? PLANK_HI : PLANK[(Math.floor(gy / 3) + (hash3(Math.floor(gy / 3), 3, gx >> 4) < 0.5 ? 1 : 0)) % 2];
       }
       if (isWet(hard) && ccy > 0 && this.type[this.idx(ccx, ccy - 1)] === T.BRIDGE && gy - ccy * CELL < 4 && exact !== T.BRIDGE) return DEEP; // shadow under the deck
-      if (this.paintMode === 'drain') { // a drained lake: wet mud, cracking as it dries, puddles in the hollows
-        let depth = -1, R = 1; // how far inside the old shore (in squares), and the lake's size
-        for (const k of this.drained) { const lk = this.lakes[k], dx = gx / CELL - 0.5 - lk[0], dy = gy / CELL - 0.5 - lk[1], d = shoreR(lk, dm.atan2(dy, dx)) + 0.8 - dm.hypot(dx, dy); if (d > depth) { depth = d; R = lk[2]; } }
-        for (const ch of this.channels) if (this.drained.has(ch.lake)) { const d = this.inChannel(ch, gx / CELL - 0.5, gy / CELL - 0.5, 0.3) * 1.6; if (d > depth) { depth = d; R = this.lakes[ch.lake][2]; } } // and its outlet channel
-        if (depth < 0) return -1;
-        const n = vnoise(gx, gy, 34, 94), wob = (vnoise(gx, gy, 12, 98) - 0.5) * 1.6, dry = Math.min(1, Math.max(0, (depth + wob) / 4.5)); // 0 at the old shore, 1 well inside
-        if (dith(X, Y) + 0.5 + (hash3(X >> 2, 41, Y >> 2) - 0.5) * 0.5 > dry * 1.3) { const pal = field(gx, gy, 0) + (h - 0.5) * 0.25 > 0.5 ? DRY : LUSH; return pal[(h * 2.99) | 0]; } // the old shore greening over with the same grass as round it, breaking raggedly into the bed
-        if (this.type[this.idx(Math.floor(gx / CELL), Math.floor(gy / CELL))] === T.SCRAP) { const s = hash3(X >> 1, 99, Y >> 1); if (WEST) return s < 0.03 ? 0xf0c850 : s < 0.5 ? 0x5e4c38 : 0x6e5a42; return s < 0.55 ? SCRAP[(s * 10.9) % 6 | 0] : SCRAPBED[(s * 4) & 1]; } // (WILD WEST: gold in the silt) // a sunken wreck, rusting in the mud (scrap, as salvagers know it)
-        const wet = depth / (R * 0.9); // wetter toward the middle
-        if (wet > 0.55 && n < 0.3) return h < 0.4 ? 0x52625a : 0x4a5a54; // the last of the water, in the deepest hollows
-        if (Math.abs(vnoise(gx, gy, 7, 95) - 0.5) < 0.02 && wet < 0.6) return 0x4a3c2e; // drying cracks
-        return wet > 0.5 ? (h < 0.5 ? 0x56442f : 0x4e3e2a) : h < 0.12 ? 0x7a6a4c : h < 0.6 ? 0x6e5c42 : 0x66543a; // dark wet mud in the middle, paler as it dries
-      }
       if (isWet(hard)) {
         let shore = 12;
         for (const r of [2, 4, 7, 11]) {
@@ -1539,12 +1592,10 @@ export class Terrain {
     // under it; raised ground is drawn LIFT pixels higher per step.
     const pixel = (px: number, py: number): number => {
       if (this.paintMode === 'patch') { const [gx, gy] = toGround(px, py), cx = Math.floor(gx / CELL), cy = Math.floor(gy / CELL); if (!this.inside(cx, cy) || !this.patchMask.has(this.idx(cx, cy))) return -1; }
-      const layer = this.paintMode === 'drain';
       for (const e of [2, 1]) {
         const [gx, gy] = toGround(px, py + e * LIFT);
         if (gx < 0 || gy < 0 || gx >= MAP || gy >= MAP) continue;
         if (elevS(px, py + e * LIFT) === e) {
-          if (layer) return -1;
           if (e === 2 && elevS(px, py + e * LIFT + 1) < 2) return hash3(px, 5, py) < 0.3 ? MOSS : 0x9aa070; // bright cliff lip
           return surface(Math.round(gx), Math.round(gy), e, px, py);
         }
@@ -1552,7 +1603,6 @@ export class Terrain {
       const [gx, gy] = toGround(px, py);
       if (gx < 0 || gy < 0 || gx >= MAP || gy >= MAP || this.edge(gx / CELL - 0.5, gy / CELL - 0.5) < -0.3) return 0x0d0c0b; // off the map
       const here = elevS(px, py);
-      if (here > 0 && layer) return -1;
       if (here > 0) {
         // cliff face (or the earth bank of a ramp)
         let k = 1;
@@ -1572,7 +1622,8 @@ export class Terrain {
       return sc < 0 ? sc : shadeAt(px, py, 0, sc);
     };
 
-    this.pixel = pixel; this.ground = (px, py) => typeW(px, py, true);
+    const mesa = !!this.kind?.mesa, red = (px: number, py: number) => { const c = pixel(px, py); if (c < 0) return c; const [gx, gy] = toGround(px, py), cx2 = Math.floor(gx / CELL), cy2 = Math.floor(gy / CELL); return cx2 >= 0 && cy2 >= 0 && cx2 < N && cy2 < N && this.type[cy2 * N + cx2] === T.ROCK ? desert(c) : c; }; // badlands: the rock (a mesa's foot, and its ground) is red sandstone
+    this.pixel = mesa ? red : pixel; this.ground = (px, py) => (this.edge(px / CELL - 0.5, py / CELL - 0.5) < -0.3 ? T.GRASS : typeW(px, py, true)); // (past the map's edge, as the painter draws it, is no water: a river running off the map ends there)
   }
 
   // The pixels of one chunk (runs in a background worker; see paint.worker.ts).
@@ -1628,7 +1679,7 @@ export class Terrain {
           const i = this.idx(cx, cy), t = this.type[i];
           c = t === T.ROAD ? 0x84704e : t === T.FIELD ? 0x6a7a3a : t === T.WATER ? 0x2e5266 : t === T.FORD ? 0x46706e : t === T.BRIDGE ? 0x7a6040 : t === T.SCRAP ? 0x7a5634 : t === T.DIRT ? 0x6e5a40 : t === T.ROCK ? 0x7c786c : this.forest[i] ? 0x2a4028 : 0x4c6a33;
           if (this.elev[i] === 2 && t === T.GRASS && !this.forest[i]) c = 0x63743e;
-          if (WEST) c = frontier(c, gx, gy);
+          if (WEST) c = frontier(c, gx, gy); else if (t === T.ROCK && this.kind?.mesa) c = desert(c); // (badlands: red rock on the radar too)
         }
         r += c >> 16; g += (c >> 8) & 255; b += c & 255;
       }
@@ -1667,15 +1718,23 @@ export class Terrain {
     }
   }
 
-  // A mountain's height at a ground point (0 at its foot, about 1.2 at the summit; -9 off any mountain):
-  // a cone that steepens toward the top, with ridgelines running out from the summit and crags.
+  // A mountain's height at a ground point (0 at its foot; -9 off any mountain): a cone that steepens toward the top,
+  // with ridgelines running out from the summit and crags. A range is its peaks' cones together, the highest wins, so
+  // saddles fall between summits. Height goes with size: a big main summit stands tall into the snow (about 1.2 and up),
+  // a small or side peak stays bare rock below it. peakOf: which peak won (each is drawn as its own picture).
+  peakOf = -1;
   mountainH(x: number, y: number) {
     const cx = x / CELL - 0.5, cy = y / CELL - 0.5;
-    let best = -1, ang = 0;
-    for (const [px, py, pr] of this.peaks) { const R = pr * 1.26; if (Math.abs(cx - px) > R || Math.abs(cy - py) > R) continue; const d = dm.hypot(cx - px, cy - py) / (pr * 1.05); if (d < 1.2 && 1 - d > best) { best = 1 - d; ang = dm.atan2(cy - py, cx - px); } } // (a peak beyond reach can't count: skipped before any sums, as FRONT LINE's walls are dozens of peaks)
+    let best = -1, score = -9, ang = 0, size = 1; this.peakOf = -1;
+    for (let k = 0; k < this.peaks.length; k++) {
+      const [px, py, pr, tall] = this.peaks[k], R = pr * 1.26; if (Math.abs(cx - px) > R || Math.abs(cy - py) > R) continue; // (a peak beyond reach can't count: skipped before any sums)
+      const d = dm.hypot(cx - px, cy - py) / (pr * 1.05); if (d >= 1.2) continue;
+      const sz = WEST || this.kind?.mesa ? 1 : Math.min(1.5, (pr * (tall ?? 1)) / 11.5), up = 1 - d, sc = up > 0 ? up * sz : up - 1; // (the tallest cone here wins; off every cone, the nearest)
+      if (sc > score) { score = sc; best = up; ang = dm.atan2(cy - py, cx - px); size = sz; this.peakOf = k; }
+    }
     if (best < -0.5) return -9;
     const up = Math.max(0, best), ridge = dm.pow(1 - Math.abs(dm.sin(ang * 3 + vnoise(x, y, 30, 64) * 7)), 2);
-    return dm.pow(up, 1.3) * 1.15 + up * ridge * 0.28 + (1 - Math.abs(vnoise(x, y, 18, 61) * 2 - 1)) * 0.12 + vnoise(x, y, 6, 62) * 0.04;
+    return (dm.pow(up, 1.3) * 1.15 + up * ridge * 0.28) * size + (1 - Math.abs(vnoise(x, y, 18, 61) * 2 - 1)) * 0.12 + vnoise(x, y, 6, 62) * 0.04;
   }
   clearScrap(cx: number, cy: number) {
     const was = this.type[this.idx(cx, cy)];

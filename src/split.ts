@@ -8,7 +8,7 @@
 //   at (targets, rides, building sites) as ids in another, and their lists and spots (routes, waypoints, riders) only
 //   when they change. Units are known by id, buildings by a number of their own (bid).
 // - buildings: each one's fields when any changed.
-// - everything else the Game holds (money, divisions, the radio, banners, floods...): each field when it changed, with
+// - everything else the Game holds (money, divisions, the radio, banners...): each field when it changed, with
 //   units and buildings in it as ids. A short list of fields is the page's own (the camera, what's selected, the menus,
 //   the pictures) and never crosses; a few have their own way across (below).
 // - what only the screen uses: new smoke, blasts, tracers, fires, flares and fallen soldiers (the page ages them itself),
@@ -41,7 +41,7 @@ const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook li
 const RULES = new Set(('grid gridUsed bgridUsed gx gy gid gair grad gveh gridAt slot gridTeams teamsOk gridR eyes eyesStale bgrid pathBudget lit litOf fogT ' +
   'fogAt fogWide fogMark treeCells fallingRows claimed claimMark wellNear wellsOf asked nextAuto sampleAt mapArea').split(' '));
 // With a way of their own across (below)
-const OWN = new Set('all culled units trees blds puffs blasts tracers fires flares bodies shells vis floodMask territory terrain ais ai time'.split(' '));
+const OWN = new Set('all culled units trees blds puffs blasts tracers fires flares bodies shells vis territory terrain ais ai time'.split(' '));
 const STREAMS = ['puffs', 'blasts', 'tracers', 'fires', 'flares', 'bodies'] as const; // only ever drawn: the worker keeps none
 const GROUND = ['type', 'elev', 'forest', 'occupied', 'scrap'] as const; // the map's tables play changes
 // Units: who they point at (a unit, a building or nobody); numbers that may be missing; lists and spots, sent when they change
@@ -51,7 +51,7 @@ const RARE = ['goal', 'path', 'queue', 'riders'];
 const UNSENT = new Set(['def', 'type', 'id', 'selected', 'px', 'py', 'qx', 'qy', // made on the page, or the page's own
   'post', 'home', 'spot', 'mopUp', 'chaseTo', 'cant', 'wave', 'gather']); // (and the rules' private plans: nothing drawn reads them)
 // The drawing a step asks for: the worker passes the call on, and the page makes it
-const DRAWN = ['scorch', 'quake', 'wreck', 'rubble', 'repaintSquares', 'paintFlood', 'paintLayer', 'handOver'];
+const DRAWN = ['scorch', 'quake', 'wreck', 'rubble', 'repaintSquares', 'handOver'];
 const DRAWN_T = ['track', 'oilPool', 'scrapGone'];
 const SOUNDS = ['shot', 'explosion', 'thud', 'fx', 'collapse', 'crunch', 'voice', 'click', 'blip', 'bloop', 'fanfare', 'alarm', 'setLevel'];
 // The player's actions: the page sends each to the worker (local: it also runs on the page, for the screen's answer)
@@ -150,7 +150,7 @@ export class WorkerSide {
   private bids = new WeakMap<Bld, number>(); private nextBid = 1;
   private L; private code; private enc;
   private sentG = new Map<string, Any>(); private sentB = new Map<number, Any>(); private sentU = new WeakMap<Unit, Any[]>(); private known = new Set<number>();
-  private sentShells = new WeakSet<object>(); private fell = new WeakSet<object>(); private ground: (Uint8Array | Uint16Array)[] = []; private floods: Uint16Array;
+  private sentShells = new WeakSet<object>(); private fell = new WeakSet<object>(); private ground: (Uint8Array | Uint16Array)[] = [];
   private warned = new Set<string>(); private fogged = false; private landed = false; private full = true; private sentAis: Any = null;
   private byConst: Map<string, object>;
   constructor(private g: Game, private I: Internals, audio: Any) {
@@ -169,15 +169,10 @@ export class WorkerSide {
     for (const k of DRAWN_T) pass(G.terrain, k, 't.' + k);
     for (const k of SOUNDS) pass(audio, k, 'a.' + k);
     // the fog and the borders, when the rules work them out again
-    const fog = G.updateFog, land = G.updateLand, flood = G.floodCell;
-    G.floodCell = (i: number) => { // (the trees it washes away: the page's own list knows nothing of it)
-      const N = Math.round(Math.sqrt(G.terrain.type.length)), y = (i / N) | 0, gone: number[] = [];
-      for (const r of [y - 1, y, y + 1]) for (const tr of G.trees[r] ?? []) if (G.terrain.idx(G.terrain.cellOf(tr.x), G.terrain.cellOf(tr.y)) === i) gone.push(tr.i);
-      flood.call(G, i); if (gone.length) this.out.ev.push(['dropTrees', gone]);
-    };
+    const fog = G.updateFog, land = G.updateLand;
     G.updateFog = (...a: Any[]) => { fog.apply(G, a); this.fogged = true; };
     G.updateLand = (...a: Any[]) => { land.apply(G, a); this.landed = true; };
-    this.ground = GROUND.map((k) => G.terrain[k].slice()); this.floods = G.floodMask.slice();
+    this.ground = GROUND.map((k) => G.terrain[k].slice());
   }
   calls = 0; // the player's actions applied so far (the page knows which of its own it has seen the answer to)
   forget() { for (const k of Object.keys(this.out)) this.out[k] = []; }
@@ -231,14 +226,14 @@ export class WorkerSide {
     const gs: Any[] = [];
     const field = (k: string, v: Any) => { dropped = false; const e = enc(v) ?? null; if (dropped && k !== 'radio' && !this.warned.has(k)) { this.warned.add(k); console.warn(`split: Game.${k} holds functions, which stay behind`); } if (!full && same(this.sentG.get(k), e)) return; this.sentG.set(k, e); gs.push(k, e); };
     for (const k of Object.keys(G)) if (!PAGE.has(k) && !RULES.has(k) && !OWN.has(k) && typeof G[k] !== 'function') field(k, G[k]); // (functions: the worker's own stand-ins for drawing, above)
-    field('terrain.oil', G.terrain.oil); field('terrain.drained', G.terrain.drained);
+    field('terrain.oil', G.terrain.oil);
     const ais = G.ais.map((x: Any) => ({ me: x.me, role: x.role, stance: x.stance, plan: x.plan, planName: x.planName }));
     const aisNew = full || !same(this.sentAis, ais) ? (this.sentAis = ais) : null;
     lap('fields');
     // new shells in flight; trees starting to fall; changed squares
     const shells: Any[] = []; for (const s of G.shells) if (!this.sentShells.has(s)) { this.sentShells.add(s); shells.push(enc(s)); }
     const falls: number[] = []; for (const r of G.fallingRows) for (const tr of G.trees[r] ?? []) if (tr.fall >= 0 && !this.fell.has(tr)) { this.fell.add(tr); falls.push(tr.i, tr.dir); }
-    const ground: Any[] = [], tables = [...GROUND.map((k) => G.terrain[k]), G.floodMask], was = [...this.ground, this.floods];
+    const ground: Any[] = [], tables = GROUND.map((k) => G.terrain[k]), was = this.ground;
     tables.forEach((t: Uint8Array | Uint16Array, j: number) => { // (compared four bytes at a time: almost every step nothing changed)
       const w = was[j], a = new Uint32Array(t.buffer, t.byteOffset, t.byteLength >> 2), b = new Uint32Array(w.buffer, w.byteOffset, w.byteLength >> 2), per = 4 / t.BYTES_PER_ELEMENT, idx: number[] = [];
       for (let q = 0; q < a.length; q++) if (a[q] !== b[q]) { b[q] = a[q]; for (let i = q * per; i < (q + 1) * per; i++) idx.push(i); }
@@ -374,15 +369,15 @@ export class MainSide {
     // the map's changed squares
     let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
     for (let j = 0; j < m.ground.length; j += 3) {
-      const tab = m.ground[j] < GROUND.length ? t[GROUND[m.ground[j]]] : G.floodMask, idx: Int32Array = m.ground[j + 1], val: Int32Array = m.ground[j + 2], N = t.n ?? Math.round(Math.sqrt(t.type.length));
-      for (let k = 0; k < idx.length; k++) { const i = idx[k]; tab[i] = val[k]; if (m.ground[j] < GROUND.length) { const x = i % N, y = (i / N) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+      const tab = t[GROUND[m.ground[j]]], idx: Int32Array = m.ground[j + 1], val: Int32Array = m.ground[j + 2], N = t.n ?? Math.round(Math.sqrt(t.type.length));
+      for (let k = 0; k < idx.length; k++) { const i = idx[k]; tab[i] = val[k]; const x = i % N, y = (i / N) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     }
     if (x1 >= 0) t.changed(x0, y0, x1, y1);
     lap('ground');
     // the Game's other fields
     for (let i = 0; i < m.gs.length; i += 2) {
       const k = m.gs[i], v = dec(m.gs[i + 1]), d = v === GONE ? null : v;
-      if (k === 'terrain.oil') t.oil = d; else if (k === 'terrain.drained') t.drained = d; else G[k] = d;
+      if (k === 'terrain.oil') t.oil = d; else G[k] = d;
     }
     if (m.ais) G.ais = m.ais.map((a: Any) => ({ ...a, release() {}, setStance(s: string) { this.stance = s; }, nextPlan() {} }));
     if (m.ais) G.ai = G.ais.find((a: Any) => a.me === 1) ?? G.ais[0] ?? null;

@@ -1,12 +1,11 @@
 // Film a computer-vs-computer match as a sped-up demo reel. It plays the match, points the camera at whatever is
-// happening (a dam bursting, the biggest fight, bases going up), lights it as the game does (nights included), writes
+// happening (the biggest fight, bases going up), lights it as the game does (nights included), writes
 // a caption on each frame, and posts each frame as a JPEG to a local helper that saves it (a tiny server on port 5298).
 //   const F = await import('/tools/film.js'); await F.start(); await F.run(25)   (call run again if the tool call times out)
 // Then stitch the frames with ffmpeg.
 import { text, textWidth } from '/src/font.ts';
 const g = window.game, CELL = 24, SINK = 'http://127.0.0.1:5298/';
 let n = 0, t0 = 0, aim = null, label = '', holdUntil = 0, cut = false;
-const burst = new Set();
 
 export async function start(level = 'hard', plan1 = 'armour', plan0 = 'siege') {
   g.level = level; g.plan = plan1; g.menu('deploy');
@@ -21,9 +20,8 @@ export async function start(level = 'hard', plan1 = 'armour', plan0 = 'siege') {
 const mid = (bs) => [bs.reduce((s, b) => s + (b.cx + b.w / 2) * CELL, 0) / bs.length, bs.reduce((s, b) => s + (b.cy + b.h / 2) * CELL, 0) / bs.length];
 const look = (at, words, hold) => { if (!at) return; if (!aim || Math.hypot(at[0] - aim[0], at[1] - aim[1]) > 40 * CELL) cut = true; aim = at; label = words; holdUntil = g.time + hold; };
 
-// what to look at: a dam that just burst; else the biggest fight; else bases going up (early) or the newest building work
+// what to look at: the biggest fight; else bases going up (early) or the newest building work
 function pick() {
-  for (const d of g.dams) if (d.burst && !burst.has(d)) { burst.add(d); look([(d.b.cx + d.b.w / 2) * CELL, (d.b.cy + d.b.h / 2) * CELL], 'A DAM BURSTS: THE VALLEY FLOODS', 20); return; }
   if (g.time < holdUntil) { if (label === 'BATTLE') follow(); return; }
   if (follow()) return;
   const m = (g.time - t0) / 60, side = Math.floor((g.time - t0) / 40) % 2;
@@ -63,5 +61,5 @@ export async function run(min, budget = 100000) {
     n++;
     await new Promise((r) => setTimeout(r, 0));
   }
-  return { frames: n, minute: Math.round(((g.time - t0) / 60) * 10) / 10, state: g.state, dams: burst.size };
+  return { frames: n, minute: Math.round(((g.time - t0) / 60) * 10) / 10, state: g.state };
 }

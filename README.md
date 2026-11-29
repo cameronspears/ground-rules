@@ -1,6 +1,6 @@
 # Ground Rules
 
-An original real-time strategy game that runs in the browser. You build a base, grow an economy and fight a computer general across a randomly made map of rivers, dams, roads and villages. The art is pixel sprites baked from block models when the game loads.
+An original real-time strategy game that runs in the browser. You build a base, grow an economy and fight a computer general across a randomly made map of rivers, lakes, roads and villages. The art is pixel sprites baked from block models when the game loads.
 
 Play it at **https://ground-rules-xi.vercel.app**.
 

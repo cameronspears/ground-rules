@@ -11,9 +11,9 @@
 //
 // Every sound has a layer (MIX). Each layer gets its own few places at once, so rifles never crowd
 // out the big guns and the world's own noises (a tree going down, an engine, a door) still get
-// through a battle. The top layer is the big moments (a dam bursting, a superweapon, a building
+// through a battle. The top layer is the big moments (a bridge falling, a superweapon, a building
 // coming down): they always play, on screen everything else dips under them for a moment so they land, and
-// the ones that matter to you (a dam, a strike, your own building) come through from anywhere as a
+// the ones that matter to you (a bridge, a strike, your own building) come through from anywhere as a
 // short blast from their side. A sound heard over and over in a short while gets quieter, and every
 // one varies a little in pitch and level, so thirty tanks firing sound like a few shots, not a drone.
 import { toScreen, WEST } from './terrain';
@@ -101,9 +101,9 @@ const LEVEL = 2; // every recording is packed at the same loudness as heard (too
 // The mix, in one place: each sound's layer, level and echo. Layers: 0 the big moments, 1 the big guns
 // and blasts, 2 small arms, 3 the world's texture. Sounds with no position (the player's own cues,
 // the radio) only use the level.
-const MIX: Record<string, [layer: number, level: number, wet: number]> = { // (wide on purpose: a rifle is a tick, a tank shell a boom, a dam the loudest thing you'll hear)
-  dam: [0, 1.4, 0.4], bridge: [0, 1.3, 0.4], orbital: [0, 1.3, 0.4], collapse: [0, 1.1, 0.4],
-  twister: [1, 1.1, 0.3], piano: [3, 0.3, 0.15], // (WILD WEST)
+const MIX: Record<string, [layer: number, level: number, wet: number]> = { // (wide on purpose: a rifle is a tick, a tank shell a boom, a bridge the loudest thing you'll hear)
+  bridge: [0, 1.3, 0.4], orbital: [0, 1.3, 0.4], collapse: [0, 1.1, 0.4],
+  piano: [3, 0.3, 0.15], // (WILD WEST)
   cannon: [1, 0.85, 0.2], howitzer: [1, 0.9, 0.4], bombs: [1, 0.6, 0], boom_m: [1, 1, 0.35], boom_l: [1, 1.3, 0.45], footfall: [1, 0.8, 0.1], intercept: [1, 0.8, 0],
   rifle: [2, 0.2, 0.08], mg: [2, 0.22, 0.05], flak: [2, 0.35, 0.1], rocket: [2, 0.4, 0.1], grenade: [2, 0.3, 0], boom_s: [2, 0.7, 0.25],
   incoming: [3, 0.3, 0], crush: [3, 0.2, 0], tree: [3, 0.2, 0.15], engine: [3, 0.3, 0], rotor: [3, 0.4, 0], jet: [3, 0.4, 0], fire: [3, 0.2, 0],
@@ -267,7 +267,7 @@ export class Audio {
     }
   }
 
-  // A blast with weight, by size: about 0.5 (a rocket) to 3 (a dam going up).
+  // A blast with weight, by size: about 0.5 (a rocket) to 3 (the biggest blast).
   explosion(x: number, z: number, size: number) {
     const k = Math.min(3, Math.max(0.4, size));
     this.play(k < 0.9 ? 'boom_s' : k < 1.8 ? 'boom_m' : 'boom_l', x, z, { vol: Math.min(1.3, 0.45 + k * 0.3), rate: k > 2.4 ? 0.85 : 1, ...(k >= 3 && { layer: 0, far: true }) }); // (3: a superweapon or a reactor going up)

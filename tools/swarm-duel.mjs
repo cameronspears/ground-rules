@@ -11,7 +11,7 @@ for (const c of g.camps ?? []) c.done = true;
 const S = 1, A = 0, CELL = 24, t = g.terrain;
 const fight = (sk, ak) => {
   for (const u of [...g.units]) g.drop(u);
-  g.blds = g.blds.filter((b) => b.team === 2 && !b.type.startsWith('dam'));
+  g.blds = g.blds.filter((b) => b.team === 2);
   // an open field halfway between the bases
   const cx = Math.round((t.bases[0][0] + t.bases[1][0]) / 2), cy = Math.round((t.bases[0][1] + t.bases[1][1]) / 2);
   for (let y = cy - 30; y <= cy + 30; y++) for (let x = cx - 40; x <= cx + 40; x++) { const i = t.idx(x, y); t.type[i] = 0; t.elev[i] = 0; t.forest[i] = 0; t.occupied[i] = 0; }

@@ -25,12 +25,12 @@ When a change adds, removes or retunes a unit or building, update the lanes tabl
 
 The rules and the map use `src/dmath.ts` (`dm.sin`, `dm.hypot` and so on), never the browser's own `Math.sin`, `cos`, `atan2`, `hypot`, `exp`, `pow` or `**`: every browser rounds those its own way, so one stray call makes the same match play differently on two devices. `node tools/check-maths.mjs` catches strays; files that only make pictures or sound are listed in it and may use anything. (`Math.sqrt`, `floor`, `round`, `min`, `max` and `abs` are exact everywhere and fine.)
 
-For anything that touches map generation (terrain, water, roads, villages, dams, bridges, the citadel):
+For anything that touches map generation (terrain, water, roads, villages, bridges, the citadel):
 
-- `node tools/check-maps.mjs 50` builds 50 random maps and tests the "does this make sense?" rules (nothing on water or roads, roads never through water, dams facing along their streams, no stray water, lakes in low ground, bridges meeting roads, and so on). It must print `0 problems`. When you find a new kind of mistake, add a rule for it there so it can't come back.
+- `node tools/check-maps.mjs 50` builds 50 random maps and tests the "does this make sense?" rules (nothing on water or roads, roads never through water, no stray water, lakes in low ground, bridges meeting roads, and so on). It must print `0 problems`. When you find a new kind of mistake, add a rule for it there so it can't come back.
 - `node tools/check-roads.mjs` walks every road on four maps and checks it's painted the whole way. It must print `0 gaps` for each. Run it after any change to map painting or roads.
-- `node tools/paint-hash.mjs std --save before.json` (and `west`) before a change to the painter, then `--check before.json` after: it hashes every pixel of a spread of chunks (drained-lake and bridge layers too) and times them. A change meant only to speed painting up must print `all N identical`.
-- `node tools/feature-sheet.mjs 6` paints close-ups of every dam, bridge, ford, citadel gate and village into `tools/out/*.png`. Look at them for what rules can't catch.
+- `node tools/paint-hash.mjs std --save before.json` (and `west`) before a change to the painter, then `--check before.json` after: it hashes every pixel of a spread of chunks (the bridge layer too) and times them. A change meant only to speed painting up must print `all N identical`.
+- `node tools/feature-sheet.mjs 6` paints close-ups of every lake, bridge, ford, citadel gate and village into `tools/out/*.png`. Look at them for what rules can't catch.
 - Mirrored features are built once and copied exactly to their twins (computing each twin separately drifts by a square through rounding).
 - When a change alters what the generator makes from a seed, raise `SAVE_VERSION` in `src/save.ts`: saves keep only the seed and what play changed, so an old save over a new map lays its roads and changes in the wrong places.
 

@@ -1,13 +1,13 @@
 // Saving and loading a battle. The map itself is never saved: it is made again from its seed, and
-// only what play changed is kept (squares that flooded, drained or lost a bridge, trees knocked
+// only what play changed is kept (squares that lost a bridge, trees knocked
 // down, scrap taken, ground explored). Everything alive (units, buildings, money, the computer
 // players' plans) is written out as one object graph: units and buildings by id, anything shared
 // (a wave's member list, a marauder camp a computer player has spotted) once, then by reference.
 // Stored gzipped in IndexedDB; a small note of each slot sits in localStorage for the menus.
 
-export const SAVE_VERSION = 3; // raise it whenever the map generator changes: a save is the seed plus what play changed, so an old save over a new map lays its roads and changes in the wrong places (2: the playable diamond; 3: the Wild West, bunkers clear of the moat, no wrecks or watchtowers)
+export const SAVE_VERSION = 5; // raise it whenever the map generator changes: a save is the seed plus what play changed, so an old save over a new map lays its roads and changes in the wrong places (2: the playable diamond; 3: the Wild West, bunkers clear of the moat, no wrecks or watchtowers; 4: no dams, lake outlets or streams; 5: map types, mountain ranges, cut passes, 64-bit seeds)
 export type Slot = 'save' | 'auto';
-export interface SaveMeta { v: number; seed: number; players: number; size: number; rules?: string; front?: boolean; west?: boolean; time: number; at: number } // rules: its game mode (named on CONTINUE); front: from FRONT LINE, a mode since cut (such a save can't be loaded); west: a WILD WEST desert
+export interface SaveMeta { v: number; seed: string; players: number; size: number; rules?: string; front?: boolean; west?: boolean; time: number; at: number } // rules: its game mode (named on CONTINUE); front: from FRONT LINE, a mode since cut (such a save can't be loaded); west: a WILD WEST desert
 
 // ---- the object graph ----
 const GONE = Symbol('gone'); // a reference to something no longer in the battle: left out of lists, null in a field
@@ -74,7 +74,7 @@ export function decoder(c: Codec) {
   return { dec, fill };
 }
 
-// run-length code for the big per-square tables (fog, flood map): mostly long runs of one value
+// run-length code for the big per-square tables (fog, trees): mostly long runs of one value
 function rle(a: ArrayLike<number>) { const out: number[] = []; for (let i = 0; i < a.length;) { const v = a[i]; let n = 1; while (i + n < a.length && a[i + n] === v) n++; out.push(v, n); i += n; } return out; }
 function unrle(kind: string, r: number[]) {
   let n = 0; for (let i = 1; i < r.length; i += 2) n += r[i];
