@@ -1,7 +1,7 @@
 // The game: a big painted map, pre-rendered pixel sprites, and the pixel-art interface,
 // all drawn into one small frame that is blown up with hard square pixels.
 import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
-import { Terrain, seedFrom, seedKey, randomSeed, desert, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask, WATER_A } from './terrain';
+import { Terrain, KINDS, desert, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask, WATER_A } from './terrain';
 import { hash3 } from './hash';
 import { bake, facing, Sprite, LIT_FALL, SUNS, bakeFrames, turned } from './bake';
 import { ART, CIVIC, LIFE, BASE, SWARM, pine, broadleaf, stump } from './art';
@@ -14,6 +14,7 @@ import { BUILDS, DEF, POWER, Production, BuildDef, Job, UPLINK_TIME, EMP_R, EMP_
 import { AI, Level, Plan, LEVELS } from './ai';
 import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta, makeBackup, readBackup, restoreBackup } from './save';
 import { teamColors, TEAMS, ModelDef, VB } from './models';
+import { type Pick, pickOf, randomName, kindOfPick, shines, rollMap, shareLink, recentMaps, noteRecent, savedMaps, isSaved, toggleSaved, foundKinds, noteFound, Previews, type Preview } from './maps';
 import { findPath, sharedPath, roadRoute, pathStats, clear as clearLine } from './path';
 import { Territory } from './territory';
 import { audio, pick, useSide, type Pri } from './audio';
@@ -643,7 +644,11 @@ export class Game {
   hud = document.createElement('canvas');
   hctx = this.hud.getContext('2d')!;
   kH = 3; HW = 640; HH = 360;
-  seed: string = (() => { let s = ''; try { s = sessionStorage.getItem('conquer-seed') ?? ''; sessionStorage.removeItem('conquer-seed'); } catch {} const q = new URLSearchParams(location.search).get('seed'); return s ? seedKey(s) : q ? seedFrom(q) : randomSeed(); })(); // a new map every game, from a 64-bit seed (?seed= in the address picks one, a number or a word; a save being loaded, a restart or a typed seed hands its own over)
+  // The map: its name (three words, as maps.ts makes them, or whatever words or number it came from) and its 64-bit seed.
+  // A new map every game; ?seed= in the address picks one (a number or words); a save being loaded, a restart or the map
+  // picker hands its own over
+  seedName: string = (() => { let s = ''; try { s = sessionStorage.getItem('conquer-seed') ?? ''; sessionStorage.removeItem('conquer-seed'); } catch {} return pickOf(s || new URLSearchParams(location.search).get('seed') || randomName()).name; })();
+  seed: string = pickOf(this.seedName).seed;
   players = storedPlayers();
   terrain = ((t0) => { const t = new Terrain(this.seed, this.players); genMs = Math.round(performance.now() - t0); return t; })(performance.now());
   ground0 = GROUND.map((k) => this.terrain[k].slice()); // the map's tables as made: a save keeps only what play changed
@@ -747,10 +752,18 @@ export class Game {
   // The title is one screen: the modes, the new game's choices (each explained as you point at it), START, and beside it
   // the likeliest other step (carry on, or learn to play); the rest as links. In a game the menu only holds what makes
   // sense there: no changing the money mid-war.
-  titlePage: 'home' | 'setup' = (() => { try { const p = sessionStorage.getItem('conquer-page'); sessionStorage.removeItem('conquer-page'); return p === 'setup' ? 'setup' : 'home'; } catch { return 'home'; } })(); // the title's two pages: the front page, or the new game's settings (where a new map, or a typed seed, comes back to)
-  seedEdit: string | null = null; // a seed being typed on the settings page (null: not typing)
-  // load the page again on the same map (a new size or number of sides, or a restart), or on another seed
-  reload(seed: string, skip: boolean, page?: 'setup') { try { sessionStorage.setItem('conquer-seed', String(seed)); sessionStorage.setItem('conquer-skip', skip ? '1' : ''); if (page) sessionStorage.setItem('conquer-page', page); } catch {} location.reload(); }
+  titlePage: 'home' | 'setup' | 'map' = (() => { try { const p = sessionStorage.getItem('conquer-page'); sessionStorage.removeItem('conquer-page'); return p === 'setup' || p === 'map' ? p : 'home'; } catch { return 'home'; } })(); // the title's pages: the front page, the new game's settings, and the map picker (opened from the settings)
+  // The map picker (maps.ts): the maps you've flicked through (trail, oldest first: the ones you last played, then this
+  // one, then each new one), which one is showing (at: the map START will play), the next new one already rolled (ahead,
+  // so its picture is made before you ask), the type you asked for ('' any, 'saved' your saved maps, or a type's id),
+  // a name being typed (null: not typing), the last cheer for a rare find (name, when, and whether it's a new type), the
+  // map whose picture was last shown (shown, last: kept up while the next one is made), a passing word (note), and a
+  // press on the picture that may yet be a swipe (swipe)
+  picker = ((now: Pick) => { const trail = [...recentMaps().filter((p) => p.seed !== now.seed), now]; return { trail, at: trail.length - 1, ahead: rollMap(), filter: '', typing: null as string | null, cheer: { name: '', t: -9, first: false }, shown: '', last: null as Preview | null, note: { text: '', t: -9 }, swipe: null as { x: number; id: string } | null }; })(pickOf(this.seedName));
+  previews: Previews | null = null; // the pictures of the maps (made off the page while the picker is open)
+  get chosen(): Pick { return this.picker.trail[this.picker.at]; }
+  // load the page again on the same map (a new size or number of sides, or a restart), or on another seed (a name or number)
+  reload(seed: string, skip: boolean, page?: 'setup' | 'map') { try { sessionStorage.setItem('conquer-seed', String(seed)); sessionStorage.setItem('conquer-skip', skip ? '1' : ''); if (page) sessionStorage.setItem('conquer-page', page); } catch {} location.reload(); }
   sizeName() { return ({ [SIZES[0]]: 'MEDIUM', [SIZES[1]]: 'LARGE', [SIZES[2]]: 'HUGE' } as Record<number, string>)[this.size] ?? 'LARGE'; }
   learned() { try { return localStorage.getItem('conquer-learned') === '1'; } catch { return false; } }
   get menuItems(): { id: string; label: string; note?: string }[] {
@@ -762,6 +775,7 @@ export class Game {
       const PLAN_NOTE: Record<string, string> = { random: 'THE ENEMY PICKS ITS OWN WAY TO WIN: YOU FIND OUT WHEN IT ARRIVES.', armour: 'THE ENEMY BUILDS TANKS.', air: 'THE ENEMY BUILDS GUNSHIPS AND BOMBERS: HAVE ANTI-AIRCRAFT READY.', siege: 'THE ENEMY BUILDS FIELD GUNS TO BREAK DEFENCES: A RADAR LETS YOUR CANNONS ANSWER.', colossus: 'THE ENEMY SAVES UP FOR A GIANT SUPER-UNIT.' };
       const learn = { id: 'learn', label: 'LEARN TO PLAY', note: `A GUIDED FIRST GAME AGAINST AN ENEMY THAT WAITS: BUILD, TRAIN, TAKE GROUND, FIGHT. ABOUT TEN MINUTES.${this.learned() ? '' : ' SUGGESTED: START HERE.'}` };
       const deploy = { id: 'deploy', label: this.rules === 'standard' ? 'START' : `START ${this.R.name}`, note: '' }, newHere = !this.learned() && !this.loadItems().length;
+      if (this.titlePage === 'map') return [{ id: 'map:back', label: 'BACK', note: 'BACK TO THE SETTINGS, WITH THIS MAP CHOSEN.' }, { ...deploy, label: 'PLAY THIS MAP' }]; // (the picker's own buttons and keys: see drawMapPage)
       if (this.titlePage === 'setup') return [ // the settings page: what matters most first
         { id: 'level', label: `ENEMY: ${this.level.toUpperCase()}`, note: LEVEL_NOTE[this.level] },
         { id: 'players', label: `OPPONENTS: ${storedPlayers() - 1}`, note: 'HOW MANY COMPUTER ENEMIES. MORE MEANS A BIGGER, LONGER WAR. ONE IS SUGGESTED TO START.' },
@@ -772,8 +786,7 @@ export class Game {
         { id: 'size', label: `MAP: ${this.sizeName()}`, note: 'A BIGGER MAP MEANS MORE ROOM AND MORE TIME BEFORE THE FIRST FIGHT. LARGE IS SUGGESTED.' },
         ...(this.R.endless ? [] : [{ id: 'money', label: `MONEY: $${this.money}`, note: 'WHAT EVERY SIDE STARTS WITH. MORE MONEY MEANS A FASTER, BIGGER START FOR EVERYONE.' }]), // (SANDBOX never runs out)
         { id: 'hints', label: `HINTS: ${this.hints ? 'ON' : 'OFF'}`, note: 'THE NEXT-STEPS LIST AND TIPS WHILE YOU PLAY. SUGGESTED ON UNTIL YOU KNOW YOUR WAY ROUND.' },
-        { id: 'newmap', label: `THIS MAP: ${this.terrain.kind.name}`, note: `${this.terrain.kind.rare === 'COMMON' ? '' : `${this.terrain.kind.rare}: `}${this.terrain.kind.note} CLICK FOR A NEW MAP: MOST ARE CLASSIC, A FEW ARE RARE, AND NOW AND THEN ONE IS LEGENDARY.` },
-        { id: 'seed', label: `MAP SEED: ${this.seedEdit ?? this.seed}`, note: this.seedEdit !== null ? 'TYPE A NUMBER (UP TO 19 DIGITS) OR ANY WORDS, THEN PRESS ENTER. ESC TO CANCEL. LEAVE IT EMPTY FOR A RANDOM MAP.' : 'ONE OF 18 QUINTILLION WORLDS. THE SAME SEED ALWAYS MAKES THE SAME MAP: SHARE ONE, OR PLAY A GOOD ONE AGAIN. CLICK TO TYPE ONE: A NUMBER, OR ANY WORDS.' },
+        { id: 'map:open', label: `THE MAP: ${kindOfPick(this.chosen).name}`, note: `${this.chosen.name}: ${shines(kindOfPick(this.chosen)) ? kindOfPick(this.chosen).rare + '. ' : ''}${kindOfPick(this.chosen).note} CLICK TO SEE IT AND CHOOSE ANOTHER.` },
         sound, bright,
         { id: 'home', label: 'BACK', note: 'BACK TO THE FRONT PAGE. YOUR SETTINGS ARE KEPT.' }, deploy,
       ];
@@ -787,7 +800,8 @@ export class Game {
       ];
     }
     if (this.state === 'paused') return [{ id: 'resume', label: 'RESUME', note: 'BACK TO THE BATTLE.' }, { id: 'save', label: this.saveNote(), note: 'SAVE THIS BATTLE TO CARRY ON LATER (IT ALSO SAVES ITSELF NOW AND THEN).' }, { id: 'restart', label: 'RESTART', note: 'START THIS BATTLE AGAIN FROM THE BEGINNING.' }, sound, bright, { id: 'quit', label: 'QUIT TO TITLE', note: 'LEAVE THE BATTLE FOR THE FRONT DOOR.' }];
-    return [{ id: 'restart', label: 'PLAY AGAIN' }, { id: 'records', label: 'SERVICE RECORD' }, { id: 'quit', label: 'TITLE SCREEN' }];
+    const here = pickOf(this.seedName); // (the end: this map again, a new one, or keep this one for later)
+    return [{ id: 'restart', label: 'PLAY AGAIN' }, { id: 'newmap', label: 'NEW MAP' }, ...(this.phone ? [] : [{ id: 'map:save', label: isSaved(here) ? 'MAP SAVED *' : 'SAVE THIS MAP' }]), { id: 'records', label: 'SERVICE RECORD' }, { id: 'quit', label: 'TITLE SCREEN' }];
   }
   inMenu() { return this.state === 'title' || this.state === 'paused' || this.state === 'won' || this.state === 'lost' || !!this.service.view; }
   // How your money gets spent: by hand, each factory repeating its last unit, or SMART SPEND (a computer general spends
@@ -1238,7 +1252,7 @@ export class Game {
     this.saving = true;
     try {
       const t0 = performance.now(), json = JSON.stringify(this.snapshot()), t1 = performance.now();
-      const bytes = await writeSave(slot, { v: SAVE_VERSION, seed: this.seed, players: this.players, size: N, rules: this.rules, west: WEST, time: this.stats.time, at: Date.now() }, json);
+      const bytes = await writeSave(slot, { v: SAVE_VERSION, seed: this.seed, name: this.seedName, players: this.players, size: N, rules: this.rules, west: WEST, time: this.stats.time, at: Date.now() }, json);
       this.saveReport = { snapshotMs: Math.round(t1 - t0), totalMs: Math.round(performance.now() - t0), jsonKB: Math.round(json.length / 1024), savedKB: Math.round(bytes / 1024) };
       if (slot === 'save') this.savedAt = this.time;
     } catch (e) { console.error(e); if (slot === 'save') this.bark = { who: 'Quartermaster', line: 'Could not save the game.', t: 3 }; }
@@ -1299,12 +1313,19 @@ export class Game {
     addEventListener('keydown', (e) => {
       this.keys.add(e.code);
       if (this.sound) audio.start(); // (browsers allow sound only after a click or a key: either one switches it on)
-      if (this.seedEdit !== null && this.state === 'title') { // typing a seed: letters, numbers and spaces; Enter makes that map, Esc leaves it be
+      const P = this.picker;
+      if (P.typing !== null && this.state === 'title') { // typing a map's name: letters, numbers and spaces; Enter shows that map, Esc leaves it be
         e.preventDefault();
-        if (e.code === 'Enter' || e.code === 'NumpadEnter') { const s = this.seedEdit.trim(); this.seedEdit = null; audio.fanfare(); this.reload(s ? seedFrom(s) : randomSeed(), false, 'setup'); }
-        else if (e.code === 'Escape') { this.seedEdit = null; audio.bloop(); }
-        else if (e.code === 'Backspace') this.seedEdit = this.seedEdit.slice(0, -1);
-        else if (e.key.length === 1 && /[a-z0-9 -]/i.test(e.key) && this.seedEdit.length < 24) { this.seedEdit += e.key.toUpperCase(); audio.blip(); }
+        if (e.code === 'Enter' || e.code === 'NumpadEnter') { const t = P.typing.trim(); P.typing = null; this.showMap(t ? pickOf(t) : rollMap()); }
+        else if (e.code === 'Escape') { P.typing = null; audio.bloop(); }
+        else if (e.code === 'Backspace') P.typing = P.typing.slice(0, -1);
+        else if (e.key.length === 1 && /[a-z0-9 -]/i.test(e.key) && P.typing.length < 24) { P.typing += e.key.toUpperCase(); audio.blip(); }
+        return;
+      }
+      if (this.state === 'title' && this.titlePage === 'map' && !this.service.view) { // the map picker: left and right flick through maps
+        const k = ({ ArrowLeft: 'map:prev', ArrowRight: 'map:next', KeyA: 'map:prev', KeyD: 'map:next', KeyS: 'map:save', KeyT: 'map:type', Escape: 'map:back', Backspace: 'map:back', Enter: 'deploy', NumpadEnter: 'deploy', Space: 'map:next' } as Record<string, string>)[e.code];
+        if (k) { e.preventDefault(); this.menu(k); }
+        else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') this.menu('map:filter' + (e.code === 'ArrowUp' ? '<' : ''));
         return;
       }
       if (this.inMenu()) {
@@ -1355,7 +1376,7 @@ export class Game {
       [M.x, M.y] = this.framePos(e);
       M.in = true;
       if (this.sound) audio.start();
-      if (this.inMenu()) { const hit = this.menuHit(); if (hit) { this.menuOver = hit.replace(/<$/, ''); if (finger) { const r = this.menuRects.find((q) => q.id === hit)!; this.flash = { ...r, t: performance.now() }; this.buzz(8); } this.menu(hit); } return; } // (menuOver: a finger has no hover, so what it last touched is what's explained)
+      if (this.inMenu()) { const hit = this.menuHit(); if (hit === 'map:prev' || hit === 'map:next') { this.picker.swipe = { x: e.clientX, id: hit }; return; } if (hit) { this.menuOver = hit.replace(/<$/, ''); if (finger) { const r = this.menuRects.find((q) => q.id === hit)!; this.flash = { ...r, t: performance.now() }; this.buzz(8); } this.menu(hit); } return; } // (menuOver: a finger has no hover, so what it last touched is what's explained)
       if (this.state !== 'play') return;
       if (e.button === 1) { M.mid = true; e.preventDefault(); return; }
       const slot = finger && this.slots.find((sl) => M.hx > sl.x && M.hx < sl.x + sl.w && M.hy > sl.y && M.hy < sl.y + sl.h);
@@ -1410,7 +1431,8 @@ export class Game {
       T.mode = 'none'; M.in = false; M.down = false; M.drag = false; M.onMap = false; this.planFrom = null; this.guardFrom = null;
     });
     addEventListener('pointerup', (e) => {
-      const T = this.tch;
+      const T = this.tch, sw = this.picker.swipe;
+      if (sw) { this.picker.swipe = null; const dx = e.clientX - sw.x; this.menu(Math.abs(dx) > 24 ? (dx < 0 ? 'map:next' : 'map:prev') : sw.id); } // (the map picker's picture: a tap on either half, or a swipe, flicks)
       if (e.pointerType === 'touch') {
         if (!T.at.delete(e.pointerId) || T.at.size) return; // (a pinch ends when the last finger lifts)
         const mode = T.mode; T.mode = 'none'; M.in = false; queueMicrotask(() => { M.hx = M.hy = -1e4; }); // (no hover with no finger: the edge of the screen mustn't scroll the map, nor a tip stay up)
@@ -1577,9 +1599,9 @@ export class Game {
     const back = id.endsWith('<'); if (back) id = id.slice(0, -1); // a setting turned back a step ('level<'), not on (a phone's tiles: their left end)
     const turn = <T,>(order: T[], now: T) => order[(order.indexOf(now) + (back ? order.length - 1 : 1)) % order.length];
     if (id === 'records' || id.startsWith('rec:')) { audio.start(); audio.bloop(); this.serviceMenu(id); return; }
+    if (id.startsWith('map:')) { audio.start(); this.mapMenu(id); return; }
     audio.start(); if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
-    if (id === 'seed') { this.seedEdit = this.seedEdit === null ? '' : this.seedEdit; return; }
-    this.seedEdit = null;
+    this.picker.typing = null;
     if (id === 'learn') { this.level = 'easy'; this.rules = 'standard'; this.lesson = { step: 0, t: this.time }; this.menu('deploy'); return; } // a guided first game against an easy enemy that waits
     if (id === 'skipLesson') { this.lesson = null; return; }
     if (id.startsWith('challenge:')) { // a challenge battle: a Standard one-on-one with its own enemy and rules, at the usual $6,000
@@ -1593,8 +1615,10 @@ export class Game {
     }
     if (id === 'setup' || id === 'home') { this.titlePage = id; this.menuHot = id === 'home' ? Math.max(0, this.menuItems.findIndex((m) => m.id === 'setup')) : 0; return; }
     if (id === 'deploy') {
-      if (this.size !== N || (this.rules === 'west') !== WEST || (WEST && (this.factions[0] !== sideFor(this.side, true) || this.factions[1] !== sideFor(this.foe, true)))) { this.reload(this.seed, true); return; } // a new map size, or the Wild West in or out (or its sides changed), needs a fresh load
-      if (storedPlayers() !== this.players) { this.reload(this.seed, true); return; } // a different number of sides needs a new map
+      if (this.chosen.seed !== this.seed) { noteRecent(this.chosen); this.reload(this.chosen.name, true); return; } // another map from the picker: made fresh
+      noteRecent(this.chosen); if (!WEST) noteFound(this.terrain.kind); // (a map played is a type found, picked or not)
+      if (this.size !== N || (this.rules === 'west') !== WEST || (WEST && (this.factions[0] !== sideFor(this.side, true) || this.factions[1] !== sideFor(this.foe, true)))) { this.reload(this.seedName, true); return; } // a new map size, or the Wild West in or out (or its sides changed), needs a fresh load
+      if (storedPlayers() !== this.players) { this.reload(this.seedName, true); return; } // a different number of sides needs a new map
       this.state = 'play';
       if (this.players === 4 && this.mode === 'teams') this.ally = [0, 1, 2, 1, 0, 5]; // you and gold against red and green
       this.setFactions();
@@ -1611,7 +1635,7 @@ export class Game {
     if (id === 'plan') { this.plan = turn(['random', 'armour', 'air', 'siege', 'colossus'], this.plan); this.store('plan', this.plan); }
     if (id === 'size') { this.size = turn(SIZES, this.size); this.store('size', String(this.size)); }
     if (id === 'money') { this.money = turn([4000, 6000, 12000, 25000], this.money); this.store('money', String(this.money)); }
-    if (id === 'newmap') { this.reload(randomSeed(), false, 'setup'); return; }
+    if (id === 'newmap') { this.reload(rollMap().name, true); return; } // (the end screen: straight into a battle on a new map)
     if (id === 'players') { this.store('players', String(turn([2, 3, 4], storedPlayers()))); }
     if (id === 'mode') { this.mode = this.mode === 'teams' ? 'ffa' : 'teams'; this.store('mode', this.mode); }
     if (id.startsWith('mode:')) { this.rules = id.slice(5) in MODES ? id.slice(5) : 'standard'; this.store('rules', this.rules); }
@@ -1629,14 +1653,14 @@ export class Game {
       const slot: Slot = id === 'loadsave' ? 'save' : this.newestSave()!, m = saveMetas()[slot]!;
       if (m.front) { this.loadNote = 'THAT SAVE IS FROM FRONT LINE, A MODE SINCE CUT: IT CAN\'T BE LOADED'; return; } // (its valley map is gone)
       this.store('size', String(m.size)); this.store('players', String(m.players)); if (m.west || m.rules === 'west') this.store('rules', 'west'); else if (this.rules === 'west') this.store('rules', 'standard'); // (the Wild West's map is its own: the save's decides)
-      try { sessionStorage.setItem('conquer-load', slot); sessionStorage.setItem('conquer-seed', String(m.seed)); } catch {}
+      try { sessionStorage.setItem('conquer-load', slot); sessionStorage.setItem('conquer-seed', m.name ?? String(m.seed)); } catch {}
       location.reload(); return;
     }
     if (id === 'restart' || id === 'quit') {
       if ((this.state === 'play' || this.state === 'paused') && this.stats.time > 180 && this.rules !== 'sandbox') { this.service.career.streak = 0; saveCareer(this.service.career); } // (walking away from a battle ends a winning streak, as losing it would)
       try {
         sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : '');
-        if (id === 'restart') sessionStorage.setItem('conquer-seed', this.seed); // (the same battle again: the same map)
+        if (id === 'restart') sessionStorage.setItem('conquer-seed', this.seedName); // (the same battle again: the same map)
         if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); // (a challenge restarts as itself)
         const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge: your own settings again)
         if (back) { const r = JSON.parse(back); this.store('rules', r.rules); this.store('players', r.players); sessionStorage.removeItem('conquer-restore'); }
@@ -1644,6 +1668,35 @@ export class Game {
       location.reload();
     }
   }
+
+  // The map picker's buttons and keys (see drawMapPage)
+  mapMenu(id: string) {
+    const P = this.picker, back = id.endsWith('<'); if (back) id = id.slice(0, -1);
+    const typing = P.typing !== null; P.typing = null;
+    if (id === 'map:open') { this.titlePage = 'map'; this.menuHot = 1; audio.bloop(); return; } // (PLAY THIS MAP lit: Enter plays)
+    if (id === 'map:back') { this.titlePage = 'setup'; this.menuHot = Math.max(0, this.menuItems.findIndex((m) => m.id === 'map:open')); this.previews?.close(); this.previews = null; audio.bloop(); return; }
+    if (id === 'map:prev') { if (P.at > 0) { P.at--; audio.blip(); } else audio.bloop(); return; }
+    if (id === 'map:next') { this.nextMap(); return; }
+    if (id === 'map:save') { if (toggleSaved(this.state === 'title' ? this.chosen : pickOf(this.seedName))) audio.medal(); else audio.bloop(); return; } // (the end screen: the map just played)
+    if (id === 'map:type') { P.typing = typing ? null : ''; audio.bloop(); return; }
+    if (id === 'map:link') { const url = shareLink(this.chosen); void (this.phone && navigator.share ? navigator.share({ title: 'Ground Rules', text: `A map for Ground Rules: ${this.chosen.name}`, url }) : navigator.clipboard?.writeText(url))?.catch(() => {}); P.note = { text: this.phone && navigator.share ? '' : 'LINK COPIED: ANYONE WHO OPENS IT GETS THIS MAP', t: this.time }; audio.blip(); return; }
+    if (id.startsWith('map:filter')) { // the type you ask for: a click on one (map:filter=caldera), or the next or last one you've found
+      const found = foundKinds(), order = ['', ...KINDS.filter((k) => found.has(k.id)).map((k) => k.id), ...(savedMaps().length ? ['saved'] : [])];
+      const f = id.includes('=') ? id.slice(id.indexOf('=') + 1) : order[(order.indexOf(P.filter) + (back ? order.length - 1 : 1)) % order.length];
+      if (f && f !== 'saved' && !found.has(f)) { P.note = { text: 'NOT FOUND YET: KEEP LOOKING, AND ONE DAY ONE WILL TURN UP', t: this.time }; audio.bloop(); return; }
+      if (f === 'saved' && !savedMaps().length) { P.note = { text: 'NO SAVED MAPS YET: PRESS SAVE ON ONE YOU LIKE', t: this.time }; audio.bloop(); return; }
+      P.filter = f; P.ahead = rollMap(f === 'saved' ? '' : f);
+      if (f && (f === 'saved' || kindOfPick(this.chosen).id !== f)) this.nextMap(); else audio.blip(); // (a map of that type at once, unless this one is)
+    }
+  }
+  // On to the next map: forward again through ones you've seen, or a new one (of the type asked for, or your next saved one)
+  nextMap() {
+    const P = this.picker;
+    if (!P.filter && P.at < P.trail.length - 1) { P.at++; audio.blip(); return; }
+    if (P.filter === 'saved') { const l = savedMaps(), i = l.findIndex((p) => p.seed === this.chosen.seed); if (l.length) this.showMap(l[(i + 1) % l.length]); return; }
+    this.showMap(P.ahead); P.ahead = rollMap(P.filter);
+  }
+  showMap(p: Pick) { const P = this.picker; P.trail = [...P.trail.slice(0, P.at + 1).filter((q) => q.seed !== p.seed), p].slice(-100); P.at = P.trail.length - 1; audio.blip(); }
 
   // ------------------------------------------------------------------ orders
   selected() { return this.frame ? [...this.frame.selected] : this.units.filter((u) => u.selected); }
@@ -5377,6 +5430,7 @@ export class Game {
   // up, which opens the settings. The settings page: every choice in one list (sound and brightness too), explained as you
   // point at it. (It was all on one page: twenty-odd things at once.)
   drawTitle() {
+    if (this.titlePage === 'map') { this.drawMapPage(); return; }
     if (this.phone) { if (this.titlePage === 'setup') this.phoneSettings(); else this.phoneTitle(); return; }
     const ctx = this.ctx, items = this.menuItems, L = this.cardLayout(), noteH = 38, bh = 26;
     ctx.fillStyle = 'rgba(8,8,10,0.5)'; ctx.fillRect(0, 0, this.FW, this.FH);
@@ -5469,24 +5523,122 @@ export class Game {
     const plan = this.plan === 'random' ? [] : [`${this.plan.toUpperCase()} PLAN`], teams = storedPlayers() === 4 ? (this.mode === 'teams' ? ', 2 V 2' : ', FREE FOR ALL') : '';
     return [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, this.terrain.kind.id === 'classic' ? `${this.sizeName()} MAP` : `${this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY' ? `${this.terrain.kind.rare}: ` : ''}${this.sizeName()} ${this.terrain.kind.name}`, ...(this.R.endless ? [] : [`$${this.money}`]), ...(this.hints ? [] : ['NO HINTS'])];
   }
+  // The map picker: the map START will play, as a picture made from its seed (off the page, so flicking stays smooth), its
+  // type and how rare, and its name. < and > flick back through maps you've seen and on to new ones (the next is made
+  // before you ask). Down the side, every map type: ask for one you've found (the rest stay ??? until you find one: a rare
+  // map is a find, and finding one is cheered). Save the ones you like; a name or a link brings any map back, anywhere.
+  // A phone: the same, with tiles for fingers; a tap on either half of the picture flicks.
+  drawMapPage() {
+    const ctx = this.ctx, P = this.picker, cur = this.chosen, kind = kindOfPick(cur), phone = this.phone, t = this.time, FW = this.FW, FH = this.FH;
+    ctx.fillStyle = 'rgba(8,8,10,0.66)'; ctx.fillRect(0, 0, FW, FH);
+    this.menuRects = [];
+    const bh = phone ? 34 : 26, rw = phone ? Math.max(150, Math.min(260, FW - 12 - 8 - Math.min(200, FH - 2 * 6 - 14 - bh - 8))) : 214;
+    const s = 2 * Math.floor(Math.max(80, Math.min(phone ? 200 : 300, phone ? Math.min(FH - 12 - 14 - bh - 8, FW - 12 - 8 - rw) : FH - 120)) / 2), W = s + (phone ? 8 : 12) + rw;
+    const ph = Math.max(236, s + 2), top = phone ? 2 : 14, H = top + (phone ? s : Math.max(s + 30, ph)) + 10 + bh, x0 = Math.round((FW - W) / 2), y0 = Math.max(4, Math.round((FH - H) / 2)), x1 = x0 + s + (phone ? 8 : 12), y = y0 + top;
+    if (this.previews?.size !== s) { this.previews?.close(); this.previews = new Previews(this.players, s); }
+    const pv = this.previews.get(cur.seed, [P.at < P.trail.length - 1 && !P.filter ? P.trail[P.at + 1].seed : P.ahead.seed, P.trail[P.at - 1]?.seed ?? '']) ?? null;
+    if (pv && P.shown !== cur.name) { // a map seen for the first time this visit: a rare one, or the first of its type, is cheered
+      P.shown = cur.name; P.last = pv;
+      const first = !WEST && noteFound(kind);
+      if (shines(kind) || (first && kind.id !== 'classic')) { P.cheer = { name: cur.name, t, first }; if (kind.rare === 'LEGENDARY') audio.fanfare(); else audio.medal(); }
+    }
+    const cheer = P.cheer.name === cur.name ? t - P.cheer.t : 99, rareC = ({ COMMON: C.muted, UNCOMMON: C.ok, RARE: '#7aa6e8', LEGENDARY: C.gold } as Record<string, string>);
+    if (!phone) plate(ctx, 'CHOOSE A MAP', x0 + 8, y - 5); // (a phone: no room over the picture)
+    // the picture
+    if (cheer < 4 || shines(kind)) this.sunburst(x0 + s / 2, y + s / 2, Math.round(s * (cheer < 4 ? 0.62 + 0.04 * dm.sin(t * 6) : 0.58)));
+    ctx.fillStyle = shines(kind) ? (Math.floor(t * 2) % 2 && cheer < 4 ? C.gold : C.goldD) : C.ink; ctx.fillRect(x0 - 2, y - 2, s + 4, s + 4);
+    const img = pv ?? P.last;
+    if (img) {
+      ctx.drawImage(img.img, x0, y);
+      if (!pv) { ctx.fillStyle = 'rgba(8,8,10,0.55)'; ctx.fillRect(x0, y, s, s); }
+      else { // where everyone starts (you in blue) and the citadel in the middle
+        const mx = x0 + Math.round(pv.mid[0]), my = y + Math.round(pv.mid[1]); ctx.fillStyle = C.ink; ctx.fillRect(mx - 2, my - 2, 5, 5); ctx.fillStyle = C.gold; ctx.fillRect(mx - 1, my - 1, 3, 3);
+        pv.bases.forEach(([bx, by], i) => { const x = x0 + Math.round(bx), yy = y + Math.round(by); ctx.fillStyle = C.ink; ctx.fillRect(x - 3, yy - 3, 7, 7); ctx.fillStyle = i === 0 ? '#6a9ce0' : '#e05a48'; ctx.fillRect(x - 2, yy - 2, 5, 5); if (i === 0) text(ctx, 'YOU', x - 8, yy - 13, '#9ac0f0', 1, C.ink); });
+      }
+    } else { ctx.fillStyle = C.screen; ctx.fillRect(x0, y, s, s); }
+    if (!pv) { const m = 'MAKING THE MAP' + '...'.slice(0, Math.floor(t * 4) % 4); text(ctx, m, x0 + Math.round((s - textWidth('MAKING THE MAP...')) / 2), y + s / 2 - 3, C.cream, 1, C.ink); }
+    // < and > on the picture (a click or tap on either half flicks)
+    const half = Math.round(s / 2);
+    for (const [id, label, ax] of [['map:prev', '<', x0 + 4], ['map:next', '>', x0 + s - 14]] as [string, string, number][]) {
+      const hot = this.under(id === 'map:prev' ? x0 : x0 + half, y, half, s), off = id === 'map:prev' && P.at === 0, bob = hot ? Math.floor(t * 4) % 2 : 0;
+      this.menuRects.push({ id, x: id === 'map:prev' ? x0 : x0 + half, y, w: half, h: s });
+      if (!off) text(ctx, label, ax + (id === 'map:prev' ? -bob : bob), y + s - 19, hot ? C.gold : C.cream, 2, C.ink); // (low in the corners: the middle of the sides is where the armies start)
+    }
+    if (cheer < 4) { // the cheer: a ribbon across the picture
+      const word = P.cheer.first && !shines(kind) ? 'NEW MAP TYPE FOUND!' : `${kind.rare} MAP!`, sc = textWidth(word, 2) + 16 <= s ? 2 : 1, bw = textWidth(word, sc) + 16, bx = x0 + Math.round((s - bw) / 2), by = y + 10 + Math.round(2 * dm.sin(t * 8));
+      ctx.fillStyle = C.ink; ctx.fillRect(bx + 2, by + 2, bw, 7 * sc + 8); ctx.fillStyle = kind.rare === 'LEGENDARY' ? C.redD : C.metalD; ctx.fillRect(bx, by, bw, 7 * sc + 8);
+      ctx.fillStyle = kind.rare === 'LEGENDARY' ? C.red : C.metalL; ctx.fillRect(bx, by, bw, 2);
+      text(ctx, word, bx + 8, by + 4, Math.floor(t * 6) % 2 ? C.gold : C.cream, sc, C.ink);
+      if (P.cheer.first && shines(kind)) { const f = 'A NEW MAP TYPE FOUND'; text(ctx, f, x0 + Math.round((s - textWidth(f)) / 2), by + 7 * sc + 12, C.gold, 1, C.ink); }
+    }
+    // the words: the type, how rare, what it's like, its name
+    let ry = y;
+    const nameSc = !phone && textWidth(kind.name, 2) <= rw ? 2 : 1;
+    if (phone) { // (beside the picture: the type, how rare, its name and two lines of what it's like)
+      text(ctx, kind.name, x1, ry, shines(kind) ? C.gold : C.cream, nameSc, C.ink); ry += 11;
+      if (!WEST) { text(ctx, `${kind.rare}: ${kind.weight}% OF MAPS`, x1, ry, rareC[kind.rare], 1, C.ink); ry += 12; }
+      const nm = P.typing !== null ? P.typing + (Math.floor(t * 2) % 2 ? '_' : ' ') : cur.name; text(ctx, nm, x1, ry, C.cream, 1, C.ink); if (isSaved(cur)) text(ctx, '*', x1 + textWidth(nm) + 4, ry, C.gold, 1, C.ink); ry += 12;
+      wrapTo(kind.note, rw).slice(0, Math.max(1, Math.floor((y + s - 2 * 38 - 8 - ry) / 10))).forEach((l) => { text(ctx, l, x1, ry, C.muted, 1, C.ink); ry += 10; });
+      // tiles: the type asked for (turns both ways), save, share
+      const tw = Math.floor((rw - 4) / 2), th = 38, ty = y + s - 2 * th - 4, F = P.filter === 'saved' ? 'SAVED MAPS' : P.filter ? KINDS.find((k) => k.id === P.filter)!.name : 'ANY TYPE';
+      if (!WEST) { this.menuRects.push({ id: 'map:filter<', x: x1, y: ty, w: Math.round(rw * 0.35), h: th }, { id: 'map:filter', x: x1 + Math.round(rw * 0.35), y: ty, w: rw - Math.round(rw * 0.35), h: th }); this.tile('MAP TYPE', F, x1, ty, rw, th, this.menuOver === 'map:filter'); }
+      this.menuRects.push({ id: 'map:save', x: x1, y: ty + th + 4, w: tw, h: th }, { id: 'map:link', x: x1 + rw - tw, y: ty + th + 4, w: tw, h: th });
+      this.tile('THIS MAP', isSaved(cur) ? 'SAVED *' : 'SAVE IT', x1, ty + th + 4, tw, th, this.menuOver === 'map:save', false, isSaved(cur));
+      this.tile('SEND A LINK', navigator.share ? 'SHARE' : 'COPY', x1 + rw - tw, ty + th + 4, tw, th, this.menuOver === 'map:link', false);
+    } else {
+      panel(ctx, x1, y - 2, rw, ph); rivets(ctx, x1, y - 2, rw, ph);
+      ry += 6; text(ctx, kind.name, x1 + 8, ry, shines(kind) ? C.gold : C.cream, nameSc, C.ink); ry += nameSc * 7 + 5;
+      if (!WEST) { text(ctx, kind.rare, x1 + 8, ry, rareC[kind.rare], 1, C.ink); const odds = `${kind.weight}% OF MAPS`; text(ctx, odds, x1 + rw - 8 - textWidth(odds), ry, C.muted, 1, C.ink); ry += 13; }
+      const lines = wrapTo(kind.note, rw - 16).slice(0, 4); lines.forEach((l, i) => text(ctx, l, x1 + 8, ry + i * 10, C.cream, 1, C.ink)); ry += 42;
+      if (!WEST) { // every type: the one asked for lit, this map's marked; ones not yet found are ???
+        const found = foundKinds(), saved = savedMaps().length, head = `MAP TYPES: ${found.size} OF ${KINDS.length} FOUND`;
+        ctx.fillStyle = C.metalD; ctx.fillRect(x1 + 6, ry - 4, rw - 12, 1);
+        text(ctx, head, x1 + 8, ry, C.muted, 1, C.ink); ry += 12;
+        const rows: [string, string, string, string][] = [['', 'ANY TYPE', '', C.cream], ...KINDS.map((k) => [k.id, found.has(k.id) ? k.name : '???', `${k.weight}%`, rareC[k.rare]] as [string, string, string, string]), ['saved', `SAVED MAPS (${saved})`, '', C.gold]];
+        const rh = Math.max(8, Math.min(12, Math.floor((y + ph - 4 - ry) / rows.length)));
+        for (const [id, label, odds, col] of rows) {
+          const on = P.filter === id, hot = this.under(x1 + 4, ry - 2, rw - 8, rh), mine = id && id === kind.id, dim = label === '???' || (id === 'saved' && !saved);
+          this.menuRects.push({ id: 'map:filter=' + id, x: x1 + 4, y: ry - 2, w: rw - 8, h: rh });
+          if (on || hot) { ctx.fillStyle = on ? C.red : C.metalL; ctx.fillRect(x1 + 5, ry - 2, rw - 10, rh); }
+          ctx.fillStyle = col; ctx.fillRect(x1 + 10, ry + 2, 3, 3);
+          text(ctx, label, x1 + 17, ry, dim ? C.muted : on || hot ? C.gold : C.cream, 1, C.ink);
+          if (odds) text(ctx, odds, x1 + rw - 10 - textWidth(odds), ry, on ? C.cream : C.muted, 1, C.ink);
+          if (mine) text(ctx, '<', x1 + rw - 42, ry, C.gold, 1, C.ink);
+          ry += rh;
+        }
+      }
+      // under the picture: its name (click to type one), and save and share
+      const ny = y + s + 6, typing = P.typing !== null, nm = typing ? P.typing + (Math.floor(t * 2) % 2 ? '_' : ' ') : cur.name, hot = typing || this.under(x0, ny - 3, s, 13);
+      this.menuRects.push({ id: 'map:type', x: x0, y: ny - 3, w: s, h: 13 });
+      ctx.fillStyle = typing ? C.screenL : hot ? C.metalL : C.metal; ctx.fillRect(x0, ny - 3, s, 13);
+      text(ctx, nm, x0 + Math.round((s - textWidth(nm)) / 2), ny, typing || hot ? C.gold : C.cream, 1, C.ink);
+      this.links([{ id: 'map:save', label: isSaved(cur) ? 'SAVED *' : 'SAVE' }, { id: 'map:type', label: typing ? 'ENTER: SHOW IT' : 'TYPE A NAME' }, { id: 'map:link', label: 'COPY LINK' }], x0 + s / 2, ny + 15);
+    }
+    // a passing word (a link copied, a type not found yet), just over the buttons
+    const note = t - P.note.t < 3 ? P.note.text : '';
+    if (note) { const nx = Math.round((FW - textWidth(note)) / 2), ny = y0 + H - bh - 13; ctx.fillStyle = C.ink; ctx.fillRect(nx - 4, ny - 3, textWidth(note) + 8, 12); text(ctx, note, nx, ny, C.gold, 1, C.ink); }
+    const by = y0 + H - bh, items = this.menuItems;
+    this.bigButton(items.find((m) => m.id === 'map:back')!, x0, by, phone ? Math.floor((W - 4) / 3) : s, bh, false);
+    this.bigButton(items.find((m) => m.id === 'deploy')!, phone ? x0 + Math.floor((W - 4) / 3) + 4 : x1, by, phone ? W - Math.floor((W - 4) / 3) - 4 : rw, bh, true);
+  }
   // A phone's settings: a tile for each choice, its name small above its value, four across. A tap on the right of a tile
   // turns it on a step, on the left back a step (its arrows say so); what the last one touched means sits under them.
-  // (No seed to type: a phone shows no keyboard for it. THIS MAP still rolls a new one.)
+  // (THE MAP opens the map picker.)
   phoneSettings() {
     const ctx = this.ctx, W = this.FW, H = this.FH, items = this.menuItems, gap = 4, bh = 34;
     ctx.fillStyle = 'rgba(8,8,10,0.62)'; ctx.fillRect(0, 0, W, H);
     this.menuRects = [];
-    const HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'MONEY', hints: 'HINTS', newmap: 'THIS MAP', sound: 'SOUND', brightness: 'BRIGHTNESS' };
+    const HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'MONEY', hints: 'HINTS', 'map:open': 'THE MAP', sound: 'SOUND', brightness: 'BRIGHTNESS' };
     const tiles = items.filter((m) => HEAD[m.id]), cols = 4, rows = Math.ceil(tiles.length / cols), rw = Math.min(W - 12, 560), x0 = Math.round((W - rw) / 2), tw = Math.floor((rw - (cols - 1) * gap) / cols);
     const touched = items.find((m) => m.id === this.menuOver) ?? items[this.menuHot], note = touched && HEAD[touched.id] ? touched.note ?? '' : 'TAP A SETTING TO CHANGE IT. THE LEFT OF A TILE GOES BACK A STEP.';
     const noteH = 8 + 3 * 10, th = Math.max(32, Math.min(44, Math.floor((H - 8 - 16 - noteH - bh - 3 * 6 - (rows - 1) * gap) / rows))), tall = 16 + rows * th + (rows - 1) * gap + 6 + noteH + 6 + bh;
     let y = Math.max(4, Math.round((H - tall) / 2));
     text(ctx, `SETTINGS: ${this.R.name}`, x0, y + 2, C.gold, 1, C.ink); y += 16;
     tiles.forEach((m, i) => {
-      const x = x0 + (i % cols) * (tw + gap), ty = y + Math.floor(i / cols) * (th + gap), on = touched === m, value = m.label.slice(m.label.indexOf(': ') + 2), turns = m.id !== 'newmap';
+      const x = x0 + (i % cols) * (tw + gap), ty = y + Math.floor(i / cols) * (th + gap), on = touched === m, value = m.label.slice(m.label.indexOf(': ') + 2), turns = m.id !== 'map:open';
       if (turns) this.menuRects.push({ id: m.id + '<', x, y: ty, w: Math.round(tw * 0.35), h: th });
       this.menuRects.push({ id: m.id, x: turns ? x + Math.round(tw * 0.35) : x, y: ty, w: turns ? tw - Math.round(tw * 0.35) : tw, h: th });
-      this.tile(HEAD[m.id], value, x, ty, tw, th, on, turns, m.id === 'newmap' && (this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY'));
+      this.tile(HEAD[m.id], value, x, ty, tw, th, on, turns, m.id === 'map:open' && shines(kindOfPick(this.chosen)));
     });
     let yy = y + rows * th + (rows - 1) * gap + 6;
     this.cardRow = [x0, rw]; this.cardNote(note, C.gold, yy, noteH); yy += noteH + 6;
@@ -5531,19 +5683,20 @@ export class Game {
   // The settings page's list: what each is on the left, its value between arrows on the right (a click turns it to the
   // next), grouped by a little space: the enemy, the sides, the world, the screen and sound.
   drawSettings(rows: { id: string; label: string }[], px: number, py: number, pw: number) {
-    const ctx = this.ctx, t = this.time, HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'STARTING MONEY', hints: 'HINTS', newmap: 'THIS MAP', seed: 'MAP SEED', sound: 'SOUND', brightness: 'BRIGHTNESS' };
+    const ctx = this.ctx, t = this.time, HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'STARTING MONEY', hints: 'HINTS', 'map:open': 'THE MAP', sound: 'SOUND', brightness: 'BRIGHTNESS' };
     const ph = 17 + rows.length * 16 + 3 * 5;
     panel(ctx, px, py, pw, ph); rivets(ctx, px, py, pw, ph);
     let ty = py + 14; // (under its name plate)
     for (const m of rows) {
       if (m.id === 'side' || m.id === 'size' || m.id === 'sound') ty += 5; // (a gap before the sides, the world, and the screen and sound)
-      const hot = this.menuItems[this.menuHot]?.id === m.id || this.under(px, ty - 3, pw, 14), value = m.id === 'seed' && this.seedEdit !== null ? this.seedEdit + (Math.floor(t * 2) % 2 ? '_' : ' ') : m.label.slice(m.label.indexOf(': ') + 2);
+      const hot = this.menuItems[this.menuHot]?.id === m.id || this.under(px, ty - 3, pw, 14), value = m.label.slice(m.label.indexOf(': ') + 2);
       this.menuRects.push({ id: m.id, x: px, y: ty - 3, w: pw, h: 14 });
       if (hot) { ctx.fillStyle = C.red; ctx.fillRect(px + 6, ty - 3, pw - 12, 13); ctx.fillStyle = C.redL; ctx.fillRect(px + 6, ty - 3, pw - 12, 1); ctx.fillStyle = C.redD; ctx.fillRect(px + 6, ty + 9, pw - 12, 1); }
       text(ctx, HEAD[m.id], px + 12, ty, hot ? C.cream : C.muted, 1, C.ink);
       const vw = textWidth(value), vx = px + pw - 22 - vw, bob = hot ? Math.floor(t * 4) % 2 : 0;
-      text(ctx, value, vx, ty, hot || (m.id === 'newmap' && (this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY')) || (m.id === 'seed' && this.seedEdit !== null) ? C.gold : C.cream, 1, C.ink); // (a rare map's name shines)
-      if (m.id !== 'seed') { text(ctx, '<', vx - 10 - bob, ty, hot ? C.gold : C.goldD, 1, C.ink); text(ctx, '>', px + pw - 16 + bob, ty, hot ? C.gold : C.goldD, 1, C.ink); }
+      text(ctx, value, vx, ty, hot || (m.id === 'map:open' && shines(kindOfPick(this.chosen))) ? C.gold : C.cream, 1, C.ink); // (a rare map's name shines)
+      if (m.id !== 'map:open') text(ctx, '<', vx - 10 - bob, ty, hot ? C.gold : C.goldD, 1, C.ink);
+      text(ctx, '>', px + pw - 16 + bob, ty, hot ? C.gold : C.goldD, 1, C.ink); // (THE MAP opens the picker: only forward)
       ty += 16;
     }
   }
@@ -5758,7 +5911,7 @@ export class Game {
       ...(this.R.endless ? [] : [['MONEY EARNED', '$' + num(st.earned)]] as [string, string][]), ['BIGGEST ARMY', num(st.peakArmy)],
       ...this.ais.filter((a) => this.hostile(0, a.me)).map((a) => [`${['', 'RED', '', 'GREEN', 'GOLD'][a.me]} STRATEGY`, a.planName.toUpperCase()] as [string, string]),
       ...(CHALLENGE[this.challenge] ? [[CHALLENGE[this.challenge].rival ? 'RIVAL' : 'CHALLENGE', this.challengeResult()]] as [string, string][] : []),
-      ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : []), ['MAP', this.terrain.kind.name], ['SEED', this.seed]]; // (the map and its seed: to play a good one again, or share it)
+      ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : []), ['MAP', this.terrain.kind.name], ['MAP NAME', this.seedName]]; // (the map and its name: to play a good one again, or share it)
     const phone = this.phone, FW = this.FW - SB, W = Math.min(FW - 12, 580), x0 = Math.round((FW - W) / 2), wide = !phone && W >= 440, half = Math.ceil(rows.length / 2), ph = phone ? half * 11 + 10 : Math.max(rows.length * 11 + 10, 104), top = phone ? 38 : 50, tall = top + ph + 6 + 62 + 8 + (phone ? 34 : this.menuItems.length * 16 + 16); // (centred over the battlefield, clear of the side panel) (a phone: the numbers in two columns, no chart, big buttons)
     const y = Math.max(phone ? 4 : 6, Math.round((this.FH - tall) / 2) - (phone ? 0 : 6)), title = won ? 'VICTORY' : 'DEFEAT', s = phone ? 3 : 4, x = Math.round((FW - textWidth(title, s)) / 2);
     if (won) this.sunburst(Math.round(FW / 2), y + 14, Math.round(Math.min(FW, this.FH) * 0.24));
@@ -5791,9 +5944,9 @@ export class Game {
       }
     }
     if (!phone) { this.drawMenu(Math.round(FW / 2), sy + 70); return; }
-    this.menuRects = []; // (a phone: the three ways on as big buttons, PLAY AGAIN red)
-    const items = this.menuItems, gap = 4, bw = Math.floor((W - 2 * gap) / 3), yy = sy + 62 + 6;
-    items.forEach((m, i) => this.bigButton(m, x0 + i * (bw + gap), yy, i === 2 ? W - 2 * (bw + gap) : bw, 34, i === 0));
+    this.menuRects = []; // (a phone: the ways on as big buttons, PLAY AGAIN red)
+    const items = this.menuItems, n = items.length, gap = 4, bw = Math.floor((W - (n - 1) * gap) / n), yy = sy + 62 + 6;
+    items.forEach((m, i) => this.bigButton(m, x0 + i * (bw + gap), yy, i === n - 1 ? W - (n - 1) * (bw + gap) : bw, 34, i === 0));
   }
   endNote(title: string, body: string, x: number, y: number) { const ctx = this.ctx, w = Math.max(textWidth(title), textWidth(body)) + 12; const nx = Math.round(Math.max(4, Math.min(this.FW - w - 4, x - w / 2))); panel(ctx, nx, y - 30, w, 26); text(ctx, title, nx + 6, y - 26, C.gold, 1, C.ink); text(ctx, body, nx + 6, y - 16, C.cream, 1, C.ink); }
 

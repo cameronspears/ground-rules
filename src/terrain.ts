@@ -85,7 +85,6 @@ export function seedFrom(text: string): string {
   let h = 0xcbf29ce484222325n; for (const c of t.toUpperCase()) { h ^= BigInt(c.codePointAt(0)!); h = (h * 0x100000001b3n) & U64; }
   return BigInt.asIntN(64, h).toString();
 }
-export function randomSeed(): string { const hi = BigInt((Math.random() * 4294967296) >>> 0), lo = BigInt((Math.random() * 4294967296) >>> 0); return BigInt.asIntN(64, (hi << 32n) | lo).toString(); } // (a new map: all 64 bits at random)
 function halves(seed: string): [number, number] { const b = BigInt.asUintN(64, BigInt(seed)); return [Number(b & 0xffffffffn) | 0, Number(b >> 32n) | 0]; } // the seed's low and high 32 bits
 const fmix = (h: number) => { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); return h ^ (h >>> 16); }; // scrambles 32 bits thoroughly
 const mix = (lo: number, hi: number, k: number) => fmix(fmix(lo ^ Math.imul(k + 1, 0x9e3779b1)) ^ Math.imul(hi ^ 0x27d4eb2f, 0x165667b1) ^ k) >>> 0; // one steady 32-bit number from the whole seed (k: which one)
@@ -1667,8 +1666,14 @@ export class Terrain {
     const M = MINI.s;
     this.minimap = document.createElement('canvas');
     this.minimap.width = M; this.minimap.height = M;
-    const ctx = this.minimap.getContext('2d')!;
-    const img = ctx.createImageData(M, M), d = img.data;
+    const ctx = this.minimap.getContext('2d')!, img = ctx.createImageData(M, M);
+    img.data.set(this.miniPixels(M));
+    ctx.putImageData(img, 0, 0);
+  }
+  // Its picture as RGBA pixels, M across. relief: the lie of the land shaded as if lit from the top left, so hills,
+  // mountains and valleys read (the map picker's preview)
+  miniPixels(M: number, relief = false) {
+    const d = new Uint8ClampedArray(M * M * 4), H = this.height, at = (x: number, y: number) => H[this.idx(Math.max(0, Math.min(N - 1, x)), Math.max(0, Math.min(N - 1, y)))];
     for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) {
       let r = 0, g = 0, b = 0;
       for (let sI = 0; sI < 4; sI++) {
@@ -1680,14 +1685,20 @@ export class Terrain {
           c = t === T.ROAD ? 0x84704e : t === T.FIELD ? 0x6a7a3a : t === T.WATER ? 0x2e5266 : t === T.FORD ? 0x46706e : t === T.BRIDGE ? 0x7a6040 : t === T.SCRAP ? 0x7a5634 : t === T.DIRT ? 0x6e5a40 : t === T.ROCK ? 0x7c786c : this.forest[i] ? 0x2a4028 : 0x4c6a33;
           if (this.elev[i] === 2 && t === T.GRASS && !this.forest[i]) c = 0x63743e;
           if (WEST) c = frontier(c, gx, gy); else if (t === T.ROCK && this.kind?.mesa) c = desert(c); // (badlands: red rock on the radar too)
+          if (relief && t !== T.WATER && t !== T.FORD) { // (the view's top left is the ground's -x: light falls from there)
+            const k = Math.max(0.7, Math.min(1.35, 1 + 1.6 * (at(cx - 2, cy) - at(cx + 2, cy)) + 0.8 * (at(cx, cy - 2) - at(cx, cy + 2)) + (this.elev[i] === 2 ? 0.08 : 0)));
+            c = (Math.min(255, Math.round((c >> 16) * k)) << 16) | (Math.min(255, Math.round(((c >> 8) & 255) * k)) << 8) | Math.min(255, Math.round((c & 255) * k));
+          }
         }
         r += c >> 16; g += (c >> 8) & 255; b += c & 255;
       }
       const k = (y * M + x) * 4;
       d[k] = r / 4; d[k + 1] = g / 4; d[k + 2] = b / 4; d[k + 3] = 255;
     }
-    ctx.putImageData(img, 0, 0);
+    return d;
   }
+  // a ground point (in squares) on an M-pixel minimap
+  toMini(cx: number, cy: number, M: number): [number, number] { const [sx, sy] = toScreen(cx * CELL, cy * CELL); return [((sx - VIEW.x0) / VIEW.w) * M, ((sy - VIEW.y0) / VIEW.h) * M]; }
 
   // Draw the ground for the view (view origin vx, vy in map pixels).
   draw(ctx: CanvasRenderingContext2D, vx: number, vy: number, w: number, h: number) {

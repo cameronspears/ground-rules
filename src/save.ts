@@ -7,7 +7,7 @@
 
 export const SAVE_VERSION = 5; // raise it whenever the map generator changes: a save is the seed plus what play changed, so an old save over a new map lays its roads and changes in the wrong places (2: the playable diamond; 3: the Wild West, bunkers clear of the moat, no wrecks or watchtowers; 4: no dams, lake outlets or streams; 5: map types, mountain ranges, cut passes, 64-bit seeds)
 export type Slot = 'save' | 'auto';
-export interface SaveMeta { v: number; seed: string; players: number; size: number; rules?: string; front?: boolean; west?: boolean; time: number; at: number } // rules: its game mode (named on CONTINUE); front: from FRONT LINE, a mode since cut (such a save can't be loaded); west: a WILD WEST desert
+export interface SaveMeta { v: number; seed: string; name?: string; players: number; size: number; rules?: string; front?: boolean; west?: boolean; time: number; at: number } // name: the map's name (its seed came from it; older saves have only the number); rules: its game mode (named on CONTINUE); front: from FRONT LINE, a mode since cut (such a save can't be loaded); west: a WILD WEST desert
 
 // ---- the object graph ----
 const GONE = Symbol('gone'); // a reference to something no longer in the battle: left out of lists, null in a field
