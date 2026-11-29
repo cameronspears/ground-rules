@@ -1,13 +1,14 @@
 // Road gaps: walks every road on a few maps and checks it is painted along its whole length (not counting water,
 // bridges, fords, buildings or raised ground). Roads used to vanish for a stretch wherever a road's line repeated a point.
+// Each map runs on its own worker thread.
 //   node tools/check-roads.mjs [seeds=7919,15838,23757,31676]   -> must print 0 gaps for every map
-import { load } from './load.mjs';
-const { mods: [TER], close } = await load('/src/terrain.ts');
-const { toScreen, CELL } = TER;
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { pathToFileURL } from 'node:url';
+import { bundle, pool } from './load.mjs';
+
 const isRoad = (c) => { const r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255; return r >= 70 && r <= 150 && g >= 55 && g <= 125 && b >= 35 && b <= 95 && r >= g - 4; };
-const res = [];
-for (const seed of (process.argv[2] ?? '7919,15838,23757,31676').split(',').map(Number)) {
-  const t = new TER.Terrain(seed, 2); t.prepare(); const gaps = [];
+function gaps(TER, seed) {
+  const { toScreen, CELL } = TER, t = new TER.Terrain(seed, 2); t.prepare(); const gaps = [];
   for (const l of t.roadLines) {
     let run = 0, start = null;
     for (let k = 1; k < l.length; k++) {
@@ -22,6 +23,16 @@ for (const seed of (process.argv[2] ?? '7919,15838,23757,31676').split(',').map(
       }
     }
   }
-  res.push(`${seed}: ${gaps.length} gaps ${gaps.slice(0, 6).join(' ')}`);
+  return `${seed}: ${gaps.length} gaps ${gaps.slice(0, 6).join(' ')}`;
 }
-console.log(res.join('\n')); close?.();
+
+if (!isMainThread) { const TER = await import(workerData); parentPort.on('message', (seed) => parentPort.postMessage(gaps(TER, seed))); }
+else {
+  const seeds = (process.argv[2] ?? '7919,15838,23757,31676').split(',').map((s) => (Number.isSafeInteger(+s) ? +s : s));
+  const { file, rm } = await bundle('src/terrain.ts');
+  try {
+    const res = await pool(new URL(import.meta.url), pathToFileURL(file).href, seeds);
+    console.log(res.join('\n'));
+    process.exitCode = res.some((r) => !/: 0 gaps/.test(r)) ? 1 : 0;
+  } finally { rm(); }
+}

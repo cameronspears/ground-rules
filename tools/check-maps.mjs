@@ -3,7 +3,9 @@
 //   node tools/check-maps.mjs [maps=50] [firstSeed=1] [players=2]
 // A clean run prints "0 problems". Rules live in RULES below: add one whenever we find a new kind of
 // mistake, so it can never quietly come back.
-import { load } from './load.mjs';
+import { isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { pathToFileURL } from 'node:url';
+import { bundle, pool, workerCount } from './load.mjs';
 
 const T = { GRASS: 0, DIRT: 1, SCRAP: 2, WATER: 3, BRIDGE: 4, FORD: 5, ROCK: 6, ROAD: 7, FIELD: 8, PAVED: 9 }; // mirrors terrain.ts
 
@@ -183,18 +185,95 @@ const RULES = {
   },
 };
 
-const n = +(process.argv[2] ?? 50), first = +(process.argv[3] ?? 1), players = +(process.argv[4] ?? 2);
-const { mods: [TER], close } = await load('/src/terrain.ts');
-const totals = {}, examples = {};
-for (let s = first; s < first + n; s++) {
-  const t = new TER.Terrain(s * 7919, players); t.N = TER.N;
-  for (const [name, rule] of Object.entries(RULES)) {
-    const out = []; rule(t, out);
-    totals[name] = (totals[name] ?? 0) + out.length;
-    if (out.length) (examples[name] ??= []).push(`map ${s * 7919}: ` + out.slice(0, 3).map(([x, y, m]) => `(${x},${y}) ${m}`).join('; ') + (out.length > 3 ? ` (+${out.length - 3} more)` : ''));
-  }
+// The runner. Each map is built and checked on a worker thread (every core but two), so a sweep of hundreds of maps
+// takes a minute or two, not most of an hour. Rules above need know nothing about it.
+//   node tools/check-maps.mjs [maps=50] [firstSeed=1] [players=2] [big]   maps firstSeed.. (each seed is 7919 times its
+//                                                            number; with big, spread over the whole 64-bit range)
+//   node tools/check-maps.mjs sweep [maps=10] [firstSeed]   that many maps of every map type, two- and four-player,
+//                                                            from a fresh seed each run unless firstSeed is given
+//   node tools/check-maps.mjs seed=123456 [players=4]       one map, every problem on it (each report names this line)
+// Add kind=<id> for maps of one type only, players=4, rule=<part of a rule's name> to run only matching rules,
+// all to list every problem, times for how long each rule takes. Exits 1 when it finds problems.
+
+// The thin-strip rule asks the painter about the same pixels many times over (each answer is a full blend of the
+// squares round it, and nothing keeps it). The answer at a pixel never changes, so each map remembers them here:
+// the same answers, several times sooner.
+function keepGround(t) {
+  const prep = t.prepare;
+  t.prepare = function () {
+    prep.call(this); const g = this.ground; if (!g) return;
+    const tiles = new Map();
+    this.ground = (px, py) => {
+      px = Math.round(px); py = Math.round(py); if (px < 0 || py < -64 || px >= 65536) return g(px, py);
+      const key = ((py + 64) >> 6) * 1024 + (px >> 6); let tile = tiles.get(key); if (!tile) tiles.set(key, (tile = new Int8Array(4096).fill(-1)));
+      const k = ((py + 64) & 63) * 64 + (px & 63); let v = tile[k]; if (v < 0) tile[k] = v = g(px, py); return v;
+    };
+  };
 }
-const all = Object.values(totals).reduce((a, b) => a + b, 0);
-console.log(`${n} ${players > 2 ? 'four-player ' : ''}maps: ${all} problems`);
-for (const [name, k] of Object.entries(totals)) if (k) { console.log(`\n${name}: ${k}`); for (const e of examples[name].slice(0, 4)) console.log('  ' + e); }
-await close();
+// Roughly where a problem is, so a pattern shows (most land by the citadel? at the map's edge?)
+const place = (t, x, y) => { const C = t.N / 2 - 0.5; if (!x && !y) return 'whole map'; if (Math.hypot(x - C, y - C) < t.island + 8) return 'by the citadel'; if (t.bases.some(([bx, by]) => Math.hypot(x - bx, y - by) < 20)) return 'by a base'; if (t.edge(x, y) < 8) return 'at the edge'; return 'out in the field'; };
+
+if (!isMainThread) { // a worker: builds and checks one map per message
+  const TER = await import(workerData.mod);
+  parentPort.on('message', ({ seed, players }) => {
+    const r = { seed, players, kind: '', probs: {}, ms: {} }; let t, s0 = performance.now();
+    try { t = new TER.Terrain(seed, players); t.N = TER.N; } catch (e) { r.probs['map builds'] = [[0, 0, `the map failed to build: ${e.message}`, 'whole map']]; parentPort.postMessage(r); return; }
+    r.ms.build = performance.now() - s0; r.kind = t.kind?.id ?? ""; keepGround(t);
+    for (const name of workerData.rules) {
+      const out = []; s0 = performance.now();
+      try { RULES[name](t, out); } catch (e) { out.push([0, 0, `the rule crashed: ${e.message}`]); }
+      r.ms[name] = performance.now() - s0;
+      if (out.length) r.probs[name] = out.map(([x, y, m]) => [x, y, m, place(t, x, y)]);
+    }
+    parentPort.postMessage(r);
+  });
+} else {
+  const argv = process.argv.slice(2), opt = Object.fromEntries(argv.filter((a) => a.includes('=')).map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
+  const pos = argv.filter((a) => /^\d+$/.test(a)).map(Number), word = (w) => argv.includes(w), start = performance.now();
+  const { file, rm } = await bundle('src/terrain.ts');
+  try {
+    const mod = pathToFileURL(file).href, TER = await import(mod), kindOf = (seed) => TER.kindOf?.(seed).id ?? '';
+    const rules = Object.keys(RULES).filter((n) => !opt.rule || n.includes(opt.rule));
+    // seed number s -> the map's seed: 7919 s, or with big (and in a sweep, wherever the game has 64-bit seeds) spread over
+    // all 64 bits, since the game picks seeds from the whole range and bugs can hide in the high bits
+    const big = word('big') || (word('sweep') && !!TER.seedKey), seedOf = (s) => (big ? BigInt.asIntN(64, BigInt(s) * 0x9e3779b97f4a7c15n).toString() : s * 7919);
+    let jobs = [], note = '';
+    if (opt.seed) jobs = [{ seed: Number.isSafeInteger(+opt.seed) ? +opt.seed : opt.seed, players: +(opt.players ?? 2) }];
+    else if (word('sweep')) { // the first `per` seeds of each wanted type from the first number on, each as two- and four-player
+      const per = pos[0] ?? 10, first = pos[1] ?? 1 + Math.floor(Math.random() * 200000), want = opt.kind ? [opt.kind] : (TER.KINDS?.map((k) => k.id) ?? ['']), got = Object.fromEntries(want.map((k) => [k, 0]));
+      let s = first; for (; s < first + 200000 && want.some((k) => got[k] < per); s++) { const k = kindOf(seedOf(s)); if (got[k] < per) { got[k]++; for (const p of opt.players ? [+opt.players] : [2, 4]) jobs.push({ seed: seedOf(s), players: p }); } }
+      const short = want.filter((k) => got[k] < per); if (short.length) note += `\n(only found ${short.map((k) => `${got[k]} ${k}`).join(', ')} in 200000 seeds)`;
+      note += `\nthe same maps again: node tools/check-maps.mjs sweep ${per} ${first}${opt.kind ? ` kind=${opt.kind}` : ''}${opt.players ? ` players=${opt.players}` : ''}`;
+    } else {
+      const n = pos[0] ?? 50, first = pos[1] ?? 1, players = pos[2] ?? +(opt.players ?? 2);
+      for (let s = first; jobs.length < n && s < first + n * 1000; s++) if (!opt.kind || kindOf(seedOf(s)) === opt.kind) jobs.push({ seed: seedOf(s), players });
+    }
+    const tty = process.stderr.isTTY, workers = workerCount(jobs.length);
+    const res = await pool(new URL(import.meta.url), { mod, rules }, jobs, (r, done, all) => { if (tty) process.stderr.write(`\r  ${done}/${all} maps`); });
+    if (tty) process.stderr.write('\r\x1b[K');
+
+    // the summary: problems grouped by rule, how they spread over map types, players and places, then examples
+    const pl = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`, ps = new Set(jobs.map((j) => j.players)), who = (p) => (p > 2 ? 'four-player' : 'two-player'), kinds = {}, by = {};
+    let all = 0; const badMaps = res.filter((r) => Object.keys(r.probs).length);
+    for (const r of res) { if (r.kind) kinds[r.kind] = (kinds[r.kind] ?? 0) + 1; for (const [name, out] of Object.entries(r.probs)) { (by[name] ??= []).push([r, out]); all += out.length; } }
+    const kindTxt = Object.keys(kinds).length ? ` (${Object.entries(kinds).map(([k, v]) => `${v} ${k}`).join(', ')})` : '';
+    console.log(`${jobs.length} ${ps.size > 1 ? 'two- and four-player ' : ps.has(2) ? '' : 'four-player '}map${jobs.length === 1 ? '' : 's'}${kindTxt}: ${pl(all, 'problem')}${all ? ` on ${pl(badMaps.length, 'map')}` : ''}`);
+    const tally = (list, f) => { const c = {}; for (const [r, out] of list) for (const p of out) { const k = f(r, p); c[k] = (c[k] ?? 0) + 1; } return Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(', '); };
+    const show = opt.seed || word('all') ? 1e9 : 5, each = opt.seed || word('all') ? 1e9 : 3;
+    for (const name of ['map builds', ...Object.keys(RULES)]) {
+      const list = by[name]; if (!list) continue;
+      const k = list.reduce((a, [, o]) => a + o.length, 0), spread = [Object.keys(kinds).length > 1 && tally(list, (r) => r.kind), ps.size > 1 && tally(list, (r) => who(r.players)), tally(list, (r, p) => p[3])].filter(Boolean);
+      console.log(`\n${name}: ${k}${opt.seed ? '' : ` on ${list.length} of ${jobs.length} maps`}${opt.seed ? '' : `  [${spread.join(' | ')}]`}`);
+      for (const [r, out] of list.slice(0, show)) console.log(`  map ${r.seed}${ps.size > 1 || r.players > 2 ? ` ${who(r.players)}` : ''}${r.kind ? ` ${r.kind}` : ''}: ` + out.slice(0, each).map(([x, y, m]) => `(${x},${y}) ${m}`).join('; ') + (out.length > each ? ` (+${out.length - each} more)` : ''));
+      if (list.length > show) console.log(`  ... and ${list.length - show} more maps (add "all" to list them)`);
+    }
+    const ex = badMaps[0]; if (ex && !opt.seed) note += `\none map in full: node tools/check-maps.mjs seed=${ex.seed}${ex.players > 2 ? ' players=4' : ''}`;
+    if (word('times')) { // where the time goes, so a slow rule shows
+      const tot = {}; for (const r of res) for (const [k, v] of Object.entries(r.ms)) tot[k] = (tot[k] ?? 0) + v;
+      console.log(`\ntime a map: ${Object.entries(tot).sort((a, b) => b[1] - a[1]).filter(([, v]) => v / res.length >= 1).map(([k, v]) => `${k} ${(v / res.length).toFixed(0)} ms`).join(', ')}`);
+    }
+    const work = res.reduce((a, r) => a + Object.values(r.ms).reduce((x, y) => x + y, 0), 0) / 1000;
+    console.log(`${note.trim() ? note + '\n' : '\n'}took ${((performance.now() - start) / 1000).toFixed(1)} s on ${workers} worker${workers > 1 ? 's' : ''} (${(work / res.length).toFixed(2)} s of work a map)`);
+    process.exitCode = all ? 1 : 0;
+  } finally { rm(); }
+}
