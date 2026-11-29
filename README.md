@@ -23,6 +23,11 @@ This type-checks the code, builds 50 random maps and tests each one against the 
 
 Plays six computer-vs-computer matches of the real game with no screen, several at once, and prints how the armies, fights, towns and land went (its options are listed at the top of `tools/sim.mjs`, passed after `--`, as in `npm run sim -- --mode autopilot`). Use it for any balance, economy or computer-opponent change.
 
+    node tools/sim.mjs --vs HEAD
+    node tools/drills.mjs --vs HEAD
+
+For a change to the computer opponent: the first plays it against the last commit's from both sides of new maps until the answer is safe (BETTER, WORSE or LEVEL, in a few minutes); the second plays staged battles (a clash, a raid on its base, an attack into a bigger army) in seconds each, to show how it fights.
+
 ## Release it
 
     npm run build
