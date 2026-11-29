@@ -136,10 +136,10 @@ export function drawRecords(H: Host, c: Career, v: View) {
   text(ctx, 'SERVICE RECORD', x0, y, C.gold, 2, C.ink);
   let tx = x0 + W;
   const back = 'BACK', bw = textWidth(back) + 16; tx -= bw;
-  button(H, 'rec:back', back, tx, y - 1, bw, 15, false, true);
+  button(H, 'rec:back', back, tx, y - 1, bw, 15, false);
   for (const [k, label] of [...TABS].reverse()) {
     const newMedals = k === 'medals' ? Object.keys(c.medals).length - c.seen : 0, l = newMedals > 0 ? `${label} +${newMedals}` : label, w = textWidth(l) + 14;
-    tx -= w + 3; button(H, 'rec:tab:' + k, l, tx, y - 1, w, 15, v.tab === k, false, newMedals > 0);
+    tx -= w + 3; button(H, 'rec:tab:' + k, l, tx, y - 1, w, 15, v.tab === k, newMedals > 0);
   }
   y += 20;
   // the commander, and the medal count
@@ -159,14 +159,14 @@ export function drawRecords(H: Host, c: Career, v: View) {
   if (v.tab === 'challenges') challengesTab(H, c, ctxArea);
   if (v.tab === 'rivals') rivalsTab(H, c, ctxArea);
 }
-function button(H: Host, id: string, label: string, x: number, y: number, w: number, h: number, on: boolean, plain = false, glow = false) {
+function button(H: Host, id: string, label: string, x: number, y: number, w: number, h: number, on: boolean, glow = false) {
   const ctx = H.ctx, hot = over(H, x, y, w, h);
   H.rect(id, x, y, w, h);
   ctx.fillStyle = C.ink; ctx.fillRect(x, y, w, h);
   ctx.fillStyle = on ? C.red : hot ? '#3a3e48' : C.metal; ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
   ctx.fillStyle = on ? '#e04a34' : C.metalL; ctx.fillRect(x + 1, y + 1, w - 2, 1);
   if (glow && !on && Math.floor(H.time * 2) % 2) { ctx.fillStyle = 'rgba(240,192,48,0.18)'; ctx.fillRect(x + 1, y + 1, w - 2, h - 2); }
-  centre(ctx, label, x, y + Math.round((h - 7) / 2), w, on || hot ? C.gold : plain ? C.muted : C.cream);
+  centre(ctx, label, x, y + Math.round((h - 7) / 2), w, on || hot ? C.gold : C.cream);
 }
 
 type Area = { x: number; y: number; w: number; h: number };
@@ -189,7 +189,7 @@ function overview(H: Host, c: Career, a: Area) {
   y += th + 6;
   // against each enemy and in each mode (left); the records (right)
   const lw = Math.round(a.w * 0.5) - 4, rx = a.x + lw + 8, rw = a.w - lw - 8;
-  panel(ctx, a.x, y, lw, 132); panel(ctx, rx, y, rw, 132);
+  panel(ctx, a.x, y, lw, 136); panel(ctx, rx, y, rw, 136);
   head(ctx, 'AGAINST EACH ENEMY', a.x + 6, y + 5, lw - 12);
   const wl = (k: string, label: string, yy: number, col: string) => {
     const [w, l] = c.by[k] ?? [0, 0], bx = a.x + 70, bw = lw - 70 - 66;
@@ -198,9 +198,9 @@ function overview(H: Host, c: Career, a: Area) {
     if (w + l) { const ww = Math.round(((bw - 2) * w) / (w + l)); ctx.fillStyle = col; ctx.fillRect(bx + 1, yy + 1, ww, 5); ctx.fillStyle = '#7a2a20'; ctx.fillRect(bx + 1 + ww, yy + 1, bw - 2 - ww, 5); }
     right(ctx, w + l ? `${w}-${l}  ${pct(w, l)}` : '-', a.x + lw - 8, yy, w + l ? C.gold : C.muted);
   };
-  LEVELS.forEach((lv, i) => wl('level:' + lv, lv.toUpperCase(), y + 17 + i * 11, C.ok));
-  head(ctx, 'IN EACH MODE', a.x + 6, y + 64, lw - 12);
-  ['standard', 'blitz', 'autopilot', 'west', 'nightmare', 'sandbox'].forEach((m, i) => wl('mode:' + m, H.modeName(m), y + 76 + i * 9, C.gold));
+  LEVELS.forEach((lv, i) => wl('level:' + lv, lv.toUpperCase(), y + 17 + i * 10, C.ok));
+  head(ctx, 'IN EACH MODE', a.x + 6, y + 60, lw - 12);
+  ['standard', 'blitz', 'autopilot', 'west', 'nightmare'].forEach((m, i) => wl('mode:' + m, H.modeName(m), y + 72 + i * 10, C.gold)); // (Sandbox isn't counted)
   head(ctx, 'RECORDS', rx + 6, y + 5, rw - 12);
   const recs: [string, string][] = [
     ['FASTEST VICTORY', c.rec.fastestWin ? clock(c.rec.fastestWin) : '-'], ['LONGEST BATTLE', c.rec.longest ? clock(c.rec.longest) : '-'],
@@ -209,7 +209,7 @@ function overview(H: Host, c: Career, a: Area) {
     ['SITES CAPTURED', num(c.tot.caps ?? 0)], ['MONEY EARNED IN ALL', '$' + num(c.tot.earned ?? 0)],
   ];
   recs.forEach(([k, val], i) => { const yy = y + 17 + i * 11; text(ctx, k, rx + 8, yy, C.cream, 1, C.ink); right(ctx, val, rx + rw - 8, yy, C.gold); if (i & 1) { ctx.fillStyle = 'rgba(255,255,255,0.03)'; ctx.fillRect(rx + 4, yy - 2, rw - 8, 11); } });
-  y += 138;
+  y += 142;
   // recent form: the last battles, oldest first, a block each (a click opens its report)
   if (a.y + a.h - y >= 50 + 40 && c.history.length) {
     panel(ctx, a.x, y, a.w, 34);
@@ -228,10 +228,9 @@ function overview(H: Host, c: Career, a: Area) {
   }
   // your army: each kind's tally
   const left = a.y + a.h - y; if (left < 50) return;
-  const rh = Math.min(left, 140);
-  panel(ctx, a.x, y, a.w, rh); head(ctx, 'YOUR ARMY', a.x + 6, y + 5, a.w - 12);
+  const rh = Math.min(left, 140), cw = Math.floor((a.w - 12) / ROSTER.length);
+  panel(ctx, a.x, y, a.w, rh); head(ctx, 'YOUR ARMY', a.x + 6, y + 5, a.w - 12 - (cw > 40 ? textWidth('TRAINED  DESTROYED  LOST') + 6 : 0));
   const deadliest = ROSTER.reduce((b, k) => ((c.units[k]?.[1] ?? 0) > (c.units[b]?.[1] ?? 0) ? k : b), ROSTER[2]), favourite = ROSTER.reduce((b, k) => ((c.units[k]?.[0] ?? 0) > (c.units[b]?.[0] ?? 0) ? k : b), ROSTER[2]);
-  const cw = Math.floor((a.w - 12) / ROSTER.length);
   ROSTER.forEach((k, i) => {
     const [made, kills, fell] = c.units[k] ?? [0, 0, 0], ch = rh - 19, x = a.x + 6 + i * cw, yy = y + 15, hot = over(H, x, yy, cw - 2, ch), ih = ch - 36;
     ctx.fillStyle = hot ? 'rgba(240,192,48,0.08)' : 'rgba(0,0,0,0.18)'; ctx.fillRect(x, yy, cw - 2, ch);
@@ -415,8 +414,8 @@ function challengesTab(H: Host, c: Career, a: Area) {
   // this week's orders
   const wk = weekOrders(), done = c.orders.week === weekNo() ? c.orders.done : [], left = Math.max(0, weekEnds() - Date.now()) / 1000;
   panel(ctx, a.x, y, a.w, 50); rivets(ctx, a.x, y, a.w, 50);
-  head(ctx, `WEEKLY ORDERS  ${done.length}/3 DONE`, a.x + 6, y + 5, a.w - 12);
-  right(ctx, `NEW ORDERS IN ${left > 86400 ? `${Math.floor(left / 86400)} DAY${left >= 172800 ? 'S' : ''} ` : ''}${Math.floor((left % 86400) / 3600)} HR`, a.x + a.w - 8, y + 5, C.cream);
+  const renew = `NEW ORDERS IN ${left > 86400 ? `${Math.floor(left / 86400)} DAY${left >= 172800 ? 'S' : ''} ` : ''}${Math.floor((left % 86400) / 3600)} HR`;
+  head(ctx, `WEEKLY ORDERS  ${done.length}/3 DONE`, a.x + 6, y + 5, a.w - 20 - textWidth(renew)); right(ctx, renew, a.x + a.w - 8, y + 5, C.cream);
   const ow = Math.floor((a.w - 12) / 3);
   wk.forEach((o, i) => {
     const x = a.x + 6 + i * ow, ok = done.includes(o.id);
