@@ -75,7 +75,7 @@ export class AI {
   constructor(private g: Game, level: Level, public me = 1, plan?: Plan) {
     this.cfg = LEVELS[level];
     this.foe = this.pickFoe();
-    this.nextWave = this.cfg.first; this.think = (me % 6) * this.cfg.think / 18; // each side thinks at its own moment
+    this.nextWave = this.cfg.tactics ? Math.min(this.cfg.first, 90) : this.cfg.first; this.think = (me % 6) * this.cfg.think / 18; // each side thinks at its own moment
     if (g.nations(me)) this.nextHub *= this.landPace; // (WILD WEST: the Plains Nations' first new camp comes as much sooner as the Settlers dig with more prospectors)
     const options = g.nations(me) ? PLANS[level].filter((p) => p !== 'air') : PLANS[level]; // (WILD WEST: the Plains Nations have no airships to build a plan on)
     this.plan = plan && PLAN_WANTS[plan] && !(plan === 'air' && g.nations(me)) ? plan : options[(Math.random() * options.length) | 0]; // (a stored choice from an older version may no longer exist)
