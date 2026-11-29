@@ -170,7 +170,8 @@ export function newStats() {
 export type Stats = ReturnType<typeof newStats>;
 const SAVED = ['time', 'stats', 'challenge', 'level', 'mode', 'ally', 'out', 'vx', 'vy', 'goalX', 'goalY', 'divisions', 'divT', 'prods', 'powers', 'seen', 'idleCycle', 'jobSeq', 'waitNo', 'placing', 'selBld', 'buildTab',
   'endCheck', 'vis', 'town', 'fort', 'fallen', 'reshaped', 'strikes', 'shells', 'crates', 'claimT', 'crateT', 'prize', 'prizeT', 'prizeN', 'claims', 'factions', 'stampedes', 'hadHub', 'lastStand', 'raided', 'lastLinked', 'lastHubs', 'cutT',
-  'burning', 'fireT', 'camps', 'marauderT', 'cloakT', 'told', 'goalDone', 'idleCash', 'unlockT', 'okBefore', 'rules', 'endWhy', 'points'];
+  'burning', 'fireT', 'camps', 'marauderT', 'cloakT', 'told', 'goalDone', 'idleCash', 'unlockT', 'okBefore', 'rules', 'endWhy', 'points',
+  'patrols', 'lesson', 'helpT', 'fogT', 'landT', 'sampleAt', 'dangerT', 'danger', 'sighted', 'alertT', 'alertB', 'alertAt', 'chatT', 'radioNext', 'radioCheck', 'askedPrize', 'stampedeFx', 'pings']; // (guards and patrols, the lesson, and the clocks and short memories the rules keep: without them a loaded game plays on differently)
 const ROOMY = 80; // squares a unit must be able to reach for its spot to count as open ground, not a pocket
 // the squares a sight of r squares covers, as offsets (dx, dy, dx, dy ...), made once for each r
 const DISCS: number[][] = [];
@@ -291,7 +292,7 @@ function pic(ctx: CanvasRenderingContext2D, name: string, cx: number, cy: number
 function wrapTo(str: string, w: number) { const out: string[] = []; let line = ''; for (const word of str.split(' ')) { const t = line ? line + ' ' + word : word; if (line && textWidth(t) > w) { out.push(line); line = word; } else line = t; } if (line) out.push(line); return out; }
 const CALLS: Record<string, { name: string; cost: number; note: string }> = {
   reinforce: { name: 'REINFORCE', cost: 1200, note: '2 TANKS, 2 RIFLEMEN AND 2 ROCKET SOLDIERS ARRIVE AT ONCE AT YOUR MOST FORWARD SITE.' },
-  barrage: { name: 'BARRAGE', cost: 1500, note: 'CLICK IT, THEN CLICK THE MAP: SHELLS RAIN ON THE SPOT FOR A FEW SECONDS. DEADLY TO A CROWD, FRIEND OR FOE.' },
+  barrage: { name: 'BARRAGE', cost: 1500, note: 'CLICK IT, THEN CLICK THE MAP: SHELLS RAIN ON THE SPOT FOR A FEW SECONDS. DEADLY TO AN ENEMY CROWD.' },
   orbital: { name: 'ORBITAL STRIKE', cost: 4000, note: 'CLICK IT, THEN CLICK THE MAP: A HUGE BLAST FROM ORBIT A FEW SECONDS LATER. IT ONLY DENTS A FIELD COMMAND.' },
 };
 const MODES: Record<string, Rules> = {
@@ -299,7 +300,7 @@ const MODES: Record<string, Rules> = {
   sandbox: { name: 'SANDBOX', tag: 'BUILD ANYTHING', icon: 'builder', note: 'EASY FUN: ENDLESS MONEY, INSTANT BUILDING, EVERY BUILDING UNLOCKED AND THE WHOLE MAP IN VIEW. BUILD ANYTHING.', goal: 'ENDLESS MONEY. BUILD ANYTHING.', build: 20, endless: true, see: true, unlock: true },
   blitz: { name: 'BLITZ', tag: '10-MINUTE WAR', icon: 'scout', note: 'A 10-MINUTE WAR: EVERYTHING RUNS THREE TIMES AS FAST FOR EVERY SIDE, AND WHOEVER HOLDS THE MOST GROUND WHEN THE CLOCK RUNS OUT WINS.', goal: 'MOST GROUND IN 10 MINUTES WINS', pace: 3, clock: 600 },
   autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS AND STRIKES ONLY YOU CAN USE.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
-  west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: '' },
+  west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
   nightmare: { name: 'NIGHTMARE', tag: 'SURVIVE', icon: 'colossus', note: 'HOW LONG CAN YOU LAST? THE ENEMY EARNS TRIPLE, HITS HALF AGAIN AS HARD, AND YOU GET NO LAST STAND. YOUR BEST TIME IS KEPT.', goal: 'SURVIVE AS LONG AS YOU CAN', survive: true, earn: 3, start: 2, hit: 1.5, sudden: true },
 };
 // How each mode's card looks on the New Game page: its sky (top band first), its ground (fill, top edge) and its colour
@@ -479,7 +480,7 @@ class Unit {
   constructor(public type: string, public def: UnitDef, public team: number, public x: number, public y: number) { this.hp = def.hp; }
 }
 interface Tree { x: number; y: number; v: number; fall: number; dir: number; i: number } // i: its place in the map's own list (for saving)
-interface Bld { gone?: boolean; job?: number; failedBy?: Set<Unit>; blocked?: number; type: string; team: number; cx: number; cy: number; w: number; h: number; name: string; garrison: number; timer: number; rise: number; rally: [number, number] | null; pw?: number;
+interface Bld { inside?: { type: string; hp: number; xp: number; kills: number }[]; gone?: boolean; job?: number; failedBy?: Set<Unit>; blocked?: number; type: string; team: number; cx: number; cy: number; w: number; h: number; name: string; garrison: number; timer: number; rise: number; rally: [number, number] | null; pw?: number;
   hp: number; max: number; reload: number; tHead: number; target: Unit | Bld | null; dying: number; seen?: boolean;
   cleared?: boolean; drive?: boolean; holder?: number; ammo?: number; idle?: number; hitAt?: number; stun?: number; burn?: number; camp?: 'packing' | 'pitching' } // hitAt: when a blast last hit it (it shudders) // idle: seconds a marked site has waited for a builder // interceptors in stock
 // Civilians, cars and animals going about their day.
@@ -874,7 +875,9 @@ export class Game {
     let skip = false;
     try { skip = sessionStorage.getItem('conquer-skip') === '1'; sessionStorage.removeItem('conquer-skip'); } catch {}
     let chal = ''; try { chal = sessionStorage.getItem('conquer-challenge') ?? ''; sessionStorage.removeItem('conquer-challenge'); } catch {}
+    let learn = false; try { learn = sessionStorage.getItem('conquer-learn') === '1'; sessionStorage.removeItem('conquer-learn'); } catch {}
     if (chal) this.menu('challenge:' + chal); // (a challenge started or restarted, once the map was made again)
+    else if (learn) this.menu('learn'); // (the lesson, picked from the Wild West's front page)
     else if (skip) this.menu('deploy'); // 'restart' goes straight back into battle
     try { const tab = sessionStorage.getItem('conquer-records'); sessionStorage.removeItem('conquer-records'); if (tab) this.service.view = tab === 'restored' ? { tab: 'overview', sel: 0, keep: { step: 'said', text: 'BACKUP RESTORED. WELCOME BACK, COMMANDER.', t: this.time } } : { tab: tab as View['tab'], sel: 0 }; } catch {} // (back where you were after a new paint or a restore)
   }
@@ -1014,7 +1017,13 @@ export class Game {
     for (const u of this.units) if (u.team !== 0) u.heading = u.tHead = Math.PI * 0.75;
     for (const st of t.sites) this.addBld(st.kind, 2, st.cx, st.cy, st.w, st.h, CAPTURE[st.kind]?.name ?? 'House');
     mark('sites');
+    t.driveable(); // (worked out on the map as made, before play or a save changes it)
+    t.hideOil(); // (before the marauders: their camps look for oil nearby, and found none while it was hidden after them)
+    mark('oil');
+    const wells = t.oil.flatMap((o) => { const out: number[] = []; for (let y = o.cy - 1; y <= o.cy + 1; y++) for (let x = o.cx - 1; x <= o.cx + 1; x++) if (!t.occupied[t.idx(x, y)]) out.push(t.idx(x, y)); return out; });
+    for (const i of wells) t.occupied[i] = 1; // (kept clear while the guns go down: a derrick goes over each well)
     this.placeMarauders();
+    for (const i of wells) t.occupied[i] = 0;
     mark('marauders');
     this.addBridges();
     mark('bridges');
@@ -1022,8 +1031,6 @@ export class Game {
     mark('crates');
     this.spawnLife();
     mark('life');
-    t.hideOil();
-    mark('oil');
     const [bx, by] = t.bases[0];
     this.centre(bx * CELL, by * CELL); this.vx = this.goalX; this.vy = this.goalY;
     this.loadReport.populate = pt;
@@ -1036,16 +1043,35 @@ export class Game {
   // Every side starts with its Field Command, Generator and Scrapyard standing (and the Scrapyard's Salvager), as most
   // strategy games do: the first three minutes used to be putting those up, with no choices in it.
   readyBase() {
-    const t = this.terrain;
-    for (const team of this.sides) {
-      const [bx, by] = t.bases[this.baseOf(team)], toMid = dm.atan2(N / 2 - by, N / 2 - bx), ax = dm.cos(toMid), ay = dm.sin(toMid);
-      this.autoPlace('fieldCommand', team, Math.round(bx - ax * 5 - 1), Math.round(by - ay * 5 - 1));
-      if (this.nations(team)) this.autoPlace('barracks', team, Math.round(bx - ay * 5), Math.round(by + ax * 5)); // (WILD WEST: no power and no digging: a warrior lodge instead)
+    // The first base is laid out, and every other is its exact twin (turned or mirrored as the map is): laid out one by one,
+    // rounding and search order put one side's scrapyard 3 squares from its scrap and the other's 5
+    const t = this.terrain, order = [...this.sides].sort((a, b) => this.baseOf(a) - this.baseOf(b)), laid: [string, number, number][] = [];
+    const twin = (key: string, cx: number, cy: number, j: number): [number, number, boolean] => { // the footprint's copy round the orbit (j: which twin), and whether it's the same shape
+      const d = DEF[key], cells = [[cx, cy], [cx + d.w! - 1, cy + d.h! - 1]].map(([x, y]) => t.orbit([x, y])[j]), x0 = Math.min(cells[0][0], cells[1][0]), y0 = Math.min(cells[0][1], cells[1][1]);
+      return [x0, y0, Math.abs(cells[0][0] - cells[1][0]) + 1 === d.w && Math.abs(cells[0][1] - cells[1][1]) + 1 === d.h];
+    };
+    for (const team of order) {
+      const j = this.baseOf(team), lead = j === 0, [bx, by] = t.bases[j], toMid = dm.atan2(N / 2 - by, N / 2 - bx), ax = dm.cos(toMid), ay = dm.sin(toMid);
+      const twinOk = !lead && t.orbit(t.bases[0])[j]?.[0] === bx && t.orbit(t.bases[0])[j]?.[1] === by;
+      let k = 0;
+      const put = (key: string, gx: number, gy: number) => { // the lead base finds its spot; the others take the lead's, copied
+        const mine = laid[k++];
+        if (twinOk && mine && DEF[mine[0]].w === DEF[key].w && DEF[mine[0]].h === DEF[key].h) {
+          const [x, y, same] = twin(key, mine[1], mine[2], j);
+          if (same && this.fits(key, x, y)) { this.addBld(key, team, x, y, DEF[key].w!, DEF[key].h!, DEF[key].name); return true; }
+          if (!same) { gx = x; gy = y; } // (a building that isn't square can't turn: as near the turned spot as it fits)
+        }
+        if (!this.autoPlace(key, team, gx, gy)) { if (lead) laid.push([key, NaN, NaN]); return false; } // (kept in step: the twins then find their own spot)
+        if (lead) { const b = this.blds[this.blds.length - 1]; laid.push([key, b.cx, b.cy]); }
+        return true;
+      };
+      put('fieldCommand', Math.round(bx - ax * 5 - 1), Math.round(by - ay * 5 - 1));
+      if (this.nations(team)) put('barracks', Math.round(bx - ay * 5), Math.round(by + ax * 5)); // (WILD WEST: no power and no digging: a warrior lodge instead)
       else {
-      this.autoPlace('generator', team, Math.round(bx - ay * 5), Math.round(by + ax * 5));
+      put('generator', Math.round(bx - ay * 5), Math.round(by + ax * 5));
       let sx = bx + ay * 5, sy = by - ax * 5, sd = 1e9; // the Scrapyard by the nearest scrap
       for (let y = by - 14; y <= by + 14; y++) for (let x = bx - 14; x <= bx + 14; x++) if (t.inside(x, y) && t.scrap[t.idx(x, y)] > 0) { const d = dm.hypot(x - bx, y - by); if (d > 5 && d < sd) { sd = d; sx = x - Math.sign(x - bx) * 3; sy = y - Math.sign(y - by) * 3; } }
-      if (this.autoPlace('scrapyard', team, Math.round(sx), Math.round(sy))) { const b = this.blds[this.blds.length - 1], [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = dm.atan2(oy, ox); }
+      if (put('scrapyard', Math.round(sx), Math.round(sy))) { const b = this.blds[this.blds.length - 1], [ex, ey, ox, oy] = this.door(b, true), u = this.addUnit('harvester', team, ex, ey); u.heading = u.tHead = dm.atan2(oy, ox); }
       }
       const hq = this.hq(team); // a squad at the door from the first second (four riflemen and a scout), so the race to the first crates and sites starts at once
       if (hq) ['rifle', 'rifle', 'scout', 'rifle', 'rifle'].forEach((k, i) => { this.turnOut(DEF[k], team, hq, i - 2); this.stats.built[team]--; if (team === 0) this.stats.made[k]--; });
@@ -1175,11 +1201,12 @@ export class Game {
     this.applyGround(s); // (again: setting up the map's sites and bridges marked it)
     this.factions = (Array.isArray(s.G.factions) && s.G.factions.length ? s.G.factions : [0, 1, 2, 3, 4, 5].map(() => 'army')).map((v: string) => sideFor(v, WEST)); // (before the units: their numbers depend on it; a save from before sides is all army)
     const units = new Map<number, Unit>();
-    this.units = s.U.map((f: any) => { if (!DEFS[RETIRED[f.type] ?? f.type]) throw new Error('unknown unit ' + f.type); f.type = RETIRED[f.type] ?? f.type; const u = new Unit(f.type, this.unitDef(f.type, f.team), f.team, 0, 0); units.set(f.id, u); return u; });
+    this.units = s.U.map((f: any) => { if (!(DEFS[RETIRED[f.type] ?? f.type] ?? SDEFS[f.type])) throw new Error('unknown unit ' + f.type); f.type = RETIRED[f.type] ?? f.type; const u = new Unit(f.type, this.unitDef(f.type, f.team), f.team, 0, 0); units.set(f.id, u); return u; });
     nextId = Math.max(nextId, ...s.U.map((f: any) => f.id + 1));
     this.blds = s.B.map(() => ({}));
     const { dec, fill } = decoder(this.codec(units));
     s.U.forEach((f: any, i: number) => fill(this.units[i], f));
+    for (const u of this.units) this.droneDef(u); // (a Hive's drones keep their own payload: the save leaves out the def)
     s.B.forEach((f: any, i: number) => fill(this.blds[i], f));
     for (const k of SAVED) if (k in s.G) me[k] = dec(s.G[k]);
     this.stats = { ...newStats(), ...this.stats }; // (a save from before a number was counted)
@@ -1197,7 +1224,8 @@ export class Game {
     t.trees.forEach(([x, y], i) => { if (present[i] || t.type[t.idx(t.cellOf(x), t.cellOf(y))] === T.WATER) return; const s2 = this.treeLooks[this.treeLook(i, x, y)].fall[i % 4][2], st = this.stumpLook, [sx, sy] = toScreen(x, y); t.stamp(Math.round(sx), Math.round(sy), (ctx, px, py) => { ctx.drawImage(s2.img, Math.round(px - s2.ax), Math.round(py - s2.ay)); ctx.drawImage(st.img, Math.round(px - st.ax), Math.round(py - st.ay)); }); });
     for (const o of t.oil) if (o.found) t.oilPool(o.cx, o.cy, o.big);
     if (this.reshaped.size) this.repaintSquares([...this.reshaped.keys()], this.fallen);
-    this.landT = 0; this.nextAuto = this.stats.time + AUTOSAVE; this.state = 'play'; this.ticking = null; this.shownAt = 0;
+    this.updateLand(); // (the borders as they stood, worked out before play resumes: done after, all your ground lit up as newly won)
+    this.nextAuto = this.stats.time + AUTOSAVE; this.state = 'play'; this.ticking = null; this.shownAt = 0;
     this.banner = { title: 'GAME LOADED', sub: `MINUTE ${Math.floor(this.stats.time / 60)}`, t: 3, c: C.cream };
   }
   async saveGame(slot: Slot) {
@@ -1528,6 +1556,10 @@ export class Game {
     if (id.startsWith('map:')) { audio.start(); this.mapMenu(id); return; }
     audio.start(); if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
     this.picker.typing = null;
+    if (id === 'learn' && WEST) { // the lesson is always Standard: the Wild West's map is its own, so a fresh Standard page first. Your own settings come back when you leave it (quit)
+      try { if (!sessionStorage.getItem('conquer-restore')) sessionStorage.setItem('conquer-restore', JSON.stringify({ rules: this.setting('rules', 'standard'), players: String(storedPlayers()) })); sessionStorage.setItem('conquer-learn', '1'); } catch {}
+      this.store('rules', 'standard'); location.reload(); return;
+    }
     if (id === 'learn') { this.level = 'easy'; this.rules = 'standard'; this.lesson = { step: 0, t: this.time }; this.menu('deploy'); return; } // a guided first game against an easy enemy that waits
     if (id === 'skipLesson') { this.lesson = null; return; }
     if (id.startsWith('challenge:')) { // a challenge battle: a Standard one-on-one with its own enemy and rules, at the usual $6,000
@@ -1537,6 +1569,7 @@ export class Game {
         this.store('rules', 'standard'); this.store('players', '2'); location.reload(); return;
       }
       this.service.view = null; this.challenge = ch.id; this.rules = 'standard'; this.level = ch.level; this.plan = ch.plan; this.money = 6000; this.lesson = null;
+      if (this.side !== 'army' || this.foe !== 'army') { this.side = this.foe = 'army'; this.setFactions(); for (const t of this.sides) for (const k of Object.keys(SWARM)) if (ART[k]) this.bakeUnit(k, t); } // (army against army, as every brief is written: AGAINST THE SKY was fought against drone trucks on the ground. Your settings are kept)
       this.menu('deploy'); return;
     }
     if (id === 'setup' || id === 'home') { this.titlePage = id; this.menuHot = id === 'home' ? Math.max(0, this.menuItems.findIndex((m) => m.id === 'setup')) : 0; return; }
@@ -1588,8 +1621,13 @@ export class Game {
         sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : '');
         if (id === 'restart') sessionStorage.setItem('conquer-seed', this.seedName); // (the same battle again: the same map)
         if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); // (a challenge restarts as itself)
-        const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge: your own settings again)
-        if (back) { const r = JSON.parse(back); this.store('rules', r.rules); this.store('players', r.players); sessionStorage.removeItem('conquer-restore'); }
+        if (id === 'restart' && !this.challenge) { // the same battle again: its own mode, enemy and sides, which a loaded save brought and the settings may not say. Your own settings come back when you leave it (quit)
+          const now: Record<string, string> = { rules: this.rules, level: this.level, side: this.factions[0] ?? this.side, foe: this.factions[1] ?? this.foe, mode: this.mode };
+          if (Object.entries(now).some(([k, v]) => this.setting(k, '') !== v) && !sessionStorage.getItem('conquer-restore')) sessionStorage.setItem('conquer-restore', JSON.stringify({ players: String(storedPlayers()), ...Object.fromEntries(Object.keys(now).map((k) => [k, this.setting(k, '')])) }));
+          for (const [k, v] of Object.entries(now)) this.store(k, v);
+        }
+        const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge or a restarted save: your own settings again)
+        if (back) { const r = JSON.parse(back); for (const [k, v] of Object.entries(r)) if (typeof v === 'string' && v) this.store(k, v); sessionStorage.removeItem('conquer-restore'); }
       } catch {}
       location.reload();
     }
@@ -1906,7 +1944,7 @@ export class Game {
     if (id === 'amove') { if (this.selected().length) { this.aiming = 'attack'; this.bark = { who: 'Command', line: 'Click where to go. They fight anything on the way.', t: 3 }; } return; }
     if (id === 'cancel' && this.selBld && this.selBld.rise < 1 && !this.selBld.camp) { this.cancelSite(this.selBld); return; }
     if (id === 'pack' && this.selBld) { if (this.packCamp(this.selBld)) { this.bark = { who: 'Council Camp', line: 'Striking the lodges.', t: 2.5, pri: 1 }; audio.click(); } return; }
-    if (id === 'empty' && this.selBld && CAPTURE[this.selBld.type]?.garrison) { this.emptyGarrison(this.selBld); return; }
+    if (id === 'empty' && this.selBld && this.selBld.team === 0 && CAPTURE[this.selBld.type]?.garrison) { this.emptyGarrison(this.selBld); return; }
     { const m = /^div(\d)$/.exec(id); if (m) { this.pickDivision(+m[1]); return; } }
     { const m = /^atk(\d)$/.exec(id); if (m) { const d = this.divisions[+m[1]]; if (d) { d.attack = !d.attack; this.bark = { who: 'Command', line: d.attack ? `${this.divName(+m[1])} is attacking: it will find the enemy and keep pushing.` : `${this.divName(+m[1])} stands down.`, t: 3 }; if (d.attack) this.pushOn(d); } return; } }
     { const m = /^co(\d)_(\d+)$/.exec(id); if (m) { const c = this.divisions[+m[1]]?.companies[+m[2]]; if (c) this.pickGroup(c); return; } }
@@ -1928,11 +1966,11 @@ export class Game {
     if (id === 'sell' && this.selBld) { // press twice to sell, so a slip of the finger can't
       const b = this.selBld, d = DEF[b.type];
       if (!d || b.rise < 1 || b.dying >= 0) return;
-      if (this.sellArm !== b || this.time - this.sellT > 2.5) { this.sellArm = b; this.sellT = this.time; this.bark = { who: b.name, line: `Sell for $${Math.round(d.cost * 0.5 * b.hp / b.max)}? Click SELL again to confirm.`, t: 2.5 }; return; }
-      const refund = Math.round(d.cost * 0.5 * b.hp / b.max);
+      if (this.sellArm !== b || this.time - this.sellT > 2.5) { this.sellArm = b; this.sellT = this.time; this.bark = { who: b.name, line: `Sell for $${Math.round(this.priceOf(d, b.team) * 0.5 * b.hp / b.max)}? Click SELL again to confirm.`, t: 2.5 }; return; }
+      const refund = Math.round(this.priceOf(d, b.team) * 0.5 * b.hp / b.max); // (half what it cost this side: a Plains Nations lodge is cheaper)
       this.prods[0].credits += refund;
       this.dropBld(b);
-      for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
+      this.clearSpot(b); // (its squares free again, and a derrick's oil)
       this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
       this.selBld = null; this.sellArm = null;
       audio.fx('sell', (b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL); this.bark = { who: 'Command', line: `${b.name} sold for $${refund}.`, t: 2.5 }; audio.click();
@@ -1948,6 +1986,7 @@ export class Game {
     if (id === 'scout') { const sc = sel.filter((u) => u.team === 0 && u.type === 'scout'); for (const u of sc) { u.scouting = true; u.fallBack = false; u.goal = null; u.path = []; u.queue = []; u.target = null; } if (sc.length) { this.bark = { who: 'Scout', line: pick('scout', ['Heading out. I\'ll find them.', 'Going looking.', 'Eyes out. Back when I\'m hurt.']), t: 2.5, pri: 1 }; } return; }
     for (const u of sel) {
       u.face = null; u.fallBack = false; u.scouting = false;
+      if (id === 'stop' || id === 'scatter') { u.target = null; u.forced = false; u.strike = null; u.mopUp = null; u.amove = false; u.enter = null; } // (an attack order ends too: it kept its target and drove on after it)
       if (id === 'stop') { u.path = []; u.goal = null; u.queue = []; u.pace = 0; }
       if (id === 'scatter') {
         const a = Math.random() * Math.PI * 2, d = 20 + Math.random() * 30;
@@ -3079,6 +3118,11 @@ export class Game {
   isUnit(t: Unit | Bld): t is Unit { return !!t && 'def' in t; } // (no attacker: fire and blasts)
   alive(t: Unit | Bld) { return !!t && !t.gone && (this.isUnit(t) || t.dying < 0); } // (a flag, not a search: this runs for every unit every step)
   drop(u: Unit) { u.gone = true; this.culled = true; } // off the field for good (see units)
+  clearSpot(b: Bld) { // a building gone (sold, cancelled, fallen): its squares are open again, and a derrick's oil can take a new one
+    const t = this.terrain;
+    for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) t.occupied[t.idx(x, y)] = 0;
+    if (b.type === 'derrick') for (const o of t.oil) if (o.tapped && o.cx >= b.cx && o.cx < b.cx + b.w && o.cy >= b.cy && o.cy < b.cy + b.h && !this.blds.some((d) => d !== b && d.type === 'derrick' && !d.gone && o.cx >= d.cx && o.cx < d.cx + d.w && o.cy >= d.cy && o.cy < d.cy + d.h)) { o.tapped = false; t.occupied[t.idx(o.cx, o.cy)] = 1; } // (the well stays clear of anything else, as when it was struck)
+  }
   dropBld(b: Bld) { b.gone = true; this.blds = this.blds.filter((o) => o !== b); this.eyesStale = true; }
   posOf(t: Unit | Bld): [number, number] { return this.isUnit(t) ? [t.x, t.y] : [(t.cx + t.w / 2) * CELL, (t.cy + t.h / 2) * CELL]; }
   armourOf(t: Unit | Bld): Armour { return this.isUnit(t) ? (t.def.air ? 'air' : t.def.vehicle ? 'veh' : 'inf') : 'bld'; }
@@ -3093,11 +3137,17 @@ export class Game {
   friendly(t: number) { return t !== 2 && this.ally[t] === this.ally[0]; } // you or your ally
   // a unit's pictures for one team: a Swarm side's own model where it has one (SWARM in art.ts)
   unitLooks: Record<string, Look[]> = {}; // each kind of unit's look for each side, as the frame asks for it (this.looks bakes on first asking, and asking it costs)
+  // the model a side's piece is drawn from (the Swarm's own, the Wild West's, the Nations'), or none
+  unitModel(key: string, team: number) {
+    const make = (this.swarm(team) && SWARM[key]) || ART[key] || (key === 'camp' ? NATIONS.camp : undefined); if (!make) return undefined;
+    if (key === 'camp' && !this.nations(team)) return undefined; // (WILD WEST: only a side that plays the Nations ever moves its camp)
+    return model(key, make, this.nations(team))();
+  }
+  turrets = new Map<string, boolean>(); // whether each side's piece has a turret, read once from its model
   bakeUnit(key: string, team: number) {
     this.unitLooks = {};
-    const make = (this.swarm(team) && SWARM[key]) || ART[key] || (key === 'camp' ? NATIONS.camp : undefined); if (!make) return;
-    if (key === 'camp' && !this.nations(team)) return; // (WILD WEST: only a side that plays the Nations ever moves its camp)
-    const def = model(key, make, this.nations(team))(), n = DEFS[key]?.facings ?? (SWARM[key] ? 32 : 1), o = { facings: n, team: TEAMS[team], yaw: n === 1 ? YAW : 0, lit: n === 1 }; // (WILD WEST: the frontier's look, and the Nations' own)
+    const def = this.unitModel(key, team); if (!def) return;
+    const n = DEFS[key]?.facings ?? (SWARM[key] ? 32 : 1), o = { facings: n, team: TEAMS[team], yaw: n === 1 ? YAW : 0, lit: n === 1 }; // (WILD WEST: the frontier's look, and the Nations' own)
     const body = bake(def, 'body', o); this.looks[key + team] = { def, body, turret: def.turret ? bake(def, 'turret', { facings: n, team: TEAMS[team] }) : undefined, frames: bakeFrames(def, body, o) };
     if (key === 'fieldCommand' && team === 0) this.icons[key] = bake(def, 'body', { team: TEAMS[0], yaw: YAW, scale: 0.3 })[0];
   }
@@ -3110,6 +3160,7 @@ export class Game {
   }
   swarm(team: number) { if (!this.factions.length) this.setFactions(); return this.factions[team] === 'swarm'; }
   unitDef(type: string, team: number) { return (this.swarm(team) ? SDEFS : DEFS)[type]; }
+  droneDef(u: Unit) { const kind = u.type === 'drone' && u.mother ? NESTS[u.mother.type]?.drone : undefined; if (kind) u.def = SDEFS[kind]; } // SWARM: a drone's numbers come from who launched it (the Hive's carry a payload that breaks buildings)
   strength(us: Unit[], team = -1) { return team >= 0 ? (this.swarm(team) ? PRICE : 1) : us.reduce((n, u) => n + (this.swarm(u.team) ? PRICE : 1), 0); } // an army's size as the army counts it (a Swarm unit is two thirds of one); with no units, one unit of that team's
   seats(u: Unit) { return (this.swarm(u.team) ? SWARM_SEATS[u.type] : undefined) ?? SEATS[u.type] ?? 0; }
   catalog(team: number) { return this.swarm(team) ? SDEF : DEF; }
@@ -3118,7 +3169,7 @@ export class Game {
   vs(key: string, team: number) { return (this.swarm(team) && SWARM_VS[key]) || VS[key]; }
   builds(team: number) { return this.swarm(team) ? SBUILDS : BUILDS; } // the build menu, in its order
   // whether a unit's model has a turret (it swings that to aim, not the hull): asked of its look once, then kept (every unit asks every step)
-  turreted(u: Unit) { return (u.turret ??= !!this.looks[u.type + u.team]?.turret); }
+  turreted(u: Unit) { if (u.turret === null) { const k = u.type + u.team; if (!this.turrets.has(k)) this.turrets.set(k, !!this.unitModel(u.type, u.team)?.turret); u.turret = this.turrets.get(k)!; } return u.turret; } // (from the model itself, not its baked picture: the rules' worker and the simulator bake none, and gave the Nations' riders and the Hive a turret they don't have)
   hostile(a: number, b: number) { return a !== b && a !== 2 && b !== 2 && this.ally[a] !== this.ally[b]; }
   // distance from a point to a unit's edge or a building's footprint
   reach(x: number, y: number, t: Unit | Bld) {
@@ -3290,10 +3341,10 @@ export class Game {
   }
   fight(u: Unit, dt: number) {
     if (u.ride || u.stun > this.time) return; // no shooting from the back of a moving vehicle, or while an EMP holds it
-    if (u.def.weapon2) this.fight2(u, dt);
     if (u.hp < u.def.hp && u.rank) u.hp = Math.min(u.def.hp, u.hp + Math.min(u.def.hp * 0.004, 2) * u.rank * dt); // veterans patch themselves up
     if (u.fallBack) { if (!u.goal && !u.path.length) u.fallBack = false; else { u.target = null; return; } } // running home: no stopping to fight
     if (u.scouting) { u.target = null; return; } // out scouting: it looks, it doesn't fight
+    if (u.def.weapon2) this.fight2(u, dt); // (its second gun too: falling back, the flak kept firing)
     const w0 = u.def.weapon ? WEAPONS[u.def.weapon] : null;
     if (!w0) return;
     const w = !u.def.air && this.high(u.x, u.y) ? HIGH[u.def.weapon!] : w0; // on a plateau it sees and shoots further
@@ -3356,7 +3407,7 @@ export class Game {
 
   // SWARM: a drone truck sends out the drones it has home at what it's fighting, and turns the ones already out on it
   release(u: Unit, t: Unit | Bld) {
-    for (; u.nest > 0; u.nest--) { const d = this.addUnit('drone', u.team, u.x + (fx() - 0.5) * 12, u.y + (fx() - 0.5) * 12), kind = NESTS[u.type]?.drone; if (kind) d.def = SDEFS[kind]; d.mother = u; d.heading = d.tHead = u.heading; }
+    for (; u.nest > 0; u.nest--) { const d = this.addUnit('drone', u.team, u.x + (fx() - 0.5) * 12, u.y + (fx() - 0.5) * 12); d.mother = u; this.droneDef(d); d.heading = d.tHead = u.heading; }
     for (const d of this.units) if (d.mother === u && (!d.target || !d.forced)) { d.target = t; d.forced = true; d.idleT = 0; }
   }
   // SWARM: drones fall with their carrier (a drone truck or the Hive), keep within its tether of it, and fly home and
@@ -3437,7 +3488,7 @@ export class Game {
     this.near(gx, gy, r + 12, (u) => { if (!u.def.air && this.hostile(team, u.team) && dm.hypot(u.x - gx, u.y - gy) - u.def.radius < r) hit.push(u); });
     for (const u of hit) { u.flashAt = this.time; const d = dm.hypot(u.x - gx, u.y - gy) - u.def.radius; this.damage(u, (w.dmg[this.armourOf(u)] ?? 0) * (1 - (Math.max(0, d) / r) * 0.6), team, src); }
     for (const b of this.blds) if (b.max > 0 && (this.hostile(team, b.team) || (b.type === 'bridge' && b.team === 2)) && this.reach(gx, gy, b) < r * 0.5) { b.hitAt = this.time; this.damage(b, w.dmg.bld, team, src); } // (bridges belong to nobody: any blast can bring them down)
-    if (w.clears) for (const b of this.blds) if (CAPTURE[b.type] && b.garrison > 0 && this.hostile(team, b.team) && this.reach(gx, gy, b) < r && Math.random() < 0.4) b.garrison--; // a grenade through the window
+    if (w.clears) for (const b of this.blds) if (CAPTURE[b.type] && b.garrison > 0 && this.hostile(team, b.team) && this.reach(gx, gy, b) < r && Math.random() < 0.4) { b.garrison--; b.inside?.pop(); } // a grenade through the window
     if (!arrow) this.scorch(sx, sy, r * 0.6);
     this.knockTrees(gx, gy, r);
     if (r >= 14 && Math.random() < 0.1) this.ignite(gx, gy); // heavy shells and bombs can set the woods alight
@@ -3514,8 +3565,7 @@ export class Game {
   sampleStats() {
     const st = this.stats, val = new Map<number, number>(); let army = 0;
     for (const u of this.units) if (u.hp > 0 && !u.mother && u.def.weapon && u.type !== 'builder' && this.sides.includes(u.team)) { val.set(u.team, (val.get(u.team) ?? 0) + this.costOf(u.type, u.team)); if (u.team === 0) army++; }
-    if (!this.mapArea) { const t = this.terrain; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (t.inside(x, y)) this.mapArea++; } // (the whole playable map, counted once)
-    const land = (t: number) => ((this.territory.area.get(t) ?? 0) / Math.max(1, this.mapArea)) * 100; // (a share of the whole map, not of the land claimed so far)
+    const land = (t: number) => ((this.territory.area.get(t) ?? 0) / this.playable()) * 100; // (a share of the whole map, not of the land claimed so far)
     const foes = this.sides.filter((t) => this.hostile(0, t) && !this.out.has(t)), mine = val.get(0) ?? 0, theirs = Math.max(0, ...foes.map((t) => val.get(t) ?? 0));
     st.peakArmy = Math.max(st.peakArmy, army); st.peakLand = Math.max(st.peakLand, Math.round(land(0))); st.peakHubs = Math.max(st.peakHubs, this.hubs(0));
     if (st.time > 300 && theirs > 3000) st.low = Math.min(st.low, Math.round((mine / theirs) * 100) / 100);
@@ -3526,7 +3576,7 @@ export class Game {
     if (u.type === 'drone') { const [sx, sy] = this.scr(u); this.blasts.push({ x: sx, y: sy - ALT, t: 0, size: 5 }); for (let i = 0; i < 4; i++) this.puffs.push({ x: sx, y: sy - ALT, vx: (fx() - 0.5) * 30, vy: -10 - fx() * 10, t: 0, life: 0.6, c: '#3a3a3e', s: 1, g: 90 }); return; } // a drone: a pop in the air and some falling bits, nothing more
     if (WEST) { this.carrion.push({ x: u.x, y: u.y, t: this.time }); if (this.carrion.length > 60) this.carrion.shift(); } // (WILD WEST: the vultures come)
     if (u.team === 0 && u.rank >= 2 && (!this.bark || this.bark.t < 1) && this.chatter('veteranLost')) this.bark = { who: 'Command', line: u.rank === 3 ? 'We lost an elite crew.' : 'We lost a veteran.', t: 2.5 };
-    this.stats.lost[u.team === 2 ? 0 : u.team]++; if (u.team === 0) this.stats.fell[u.type] = (this.stats.fell[u.type] ?? 0) + 1;
+    if (u.team !== 2) this.stats.lost[u.team]++; if (u.team === 0) this.stats.fell[u.type] = (this.stats.fell[u.type] ?? 0) + 1;
     for (const d of this.divisions) if (d) { d.units = d.units.filter((o) => o !== u); d.fresh = d.fresh.filter((o) => o !== u); d.companies = (d.companies ?? []).map((c) => c.filter((o) => o !== u)).filter((c) => c.length); }
     const [sx, sy] = this.scr(u);
     if (!u.def.vehicle) { // he falls where he stood, in a puff of dust, and lies there a while
@@ -3660,7 +3710,7 @@ export class Game {
     for (let k = 0; k < 60; k++) {
       const a0 = Math.random() * Math.PI * 2, r0 = 18 + Math.random() * 22; // round the citadel's moat
       const x = mid ? Math.round(N / 2 + dm.cos(a0) * r0) : 6 + Math.floor(Math.random() * (N - 12)), y = mid ? Math.round(N / 2 + dm.sin(a0) * r0) : 6 + Math.floor(Math.random() * (N - 12)), set = t.orbit([x, y]);
-      if (set.some(([a, b]) => !t.open(a, b, false) || t.type[t.idx(a, b)] > T.DIRT || t.bases.some(([bx, by]) => dm.hypot(bx - a, by - b) < 25))) continue;
+      if (set.some(([a, b]) => !t.open(a, b, false) || t.type[t.idx(a, b)] > T.DIRT || !t.driveable()[t.idx(a, b)] || t.bases.some(([bx, by]) => dm.hypot(bx - a, by - b) < 25))) continue;
       for (const [a, b] of set) this.crates.push({ x: (a + 0.5) * CELL, y: (b + 0.5) * CELL });
       return;
     }
@@ -3704,7 +3754,7 @@ export class Game {
     if (boom) this.blowUp((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, boom[0], boom[1]);
     if (DEF[b.type]) this.leaveScrap((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, DEF[b.type].cost * 0.3, Math.ceil(Math.max(b.w, b.h) / 2));
     if (b.team === 0 && b.max > 0 && b.type !== 'wall') this.stats.bldsLost++;
-    for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
+    this.clearSpot(b); // (its squares free again, and a derrick's oil)
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
     this.rubble(b.cx, b.cy, b.w, b.h);
     for (let i = 0; i < b.w * b.h; i++) { const [sx, sy] = toScreen((b.cx + fx() * b.w) * CELL, (b.cy + fx() * b.h) * CELL); this.fires.push({ x: sx, y: sy, t: 10 + fx() * 8, s: 10 }); }
@@ -3786,8 +3836,9 @@ export class Game {
 
   emptyGarrison(b: Bld) {
     const ox = (b.cx + b.w / 2) * CELL, oy = (b.cy + b.h + 0.7) * CELL;
-    for (let i = 0; i < b.garrison; i++) { const u = this.addUnit('rifle', b.team, ox - 6 + i * 6, oy); u.heading = u.tHead = Math.PI / 2; }
-    b.garrison = 0; audio.click();
+    const inside = b.inside ?? [];
+    for (let i = 0; i < b.garrison; i++) { const s = inside[i], u = this.addUnit(s && this.unitDef(s.type, b.team) ? s.type : 'rifle', b.team, ox - 6 + i * 6, oy); if (s && u.type === s.type) { u.hp = Math.min(u.def.hp, s.hp); u.xp = s.xp; u.kills = s.kills; } u.heading = u.tHead = Math.PI / 2; } // (from a save made before who was inside was kept: riflemen)
+    b.garrison = 0; b.inside = []; audio.click();
     this.bark = { who: b.name, line: 'Everybody out.', t: 2 };
   }
 
@@ -3904,10 +3955,12 @@ export class Game {
   hadHub = new Set<number>(); lastStand = new Map<number, number>(); // when each side's last stand runs out
   endWhy = ''; // how the game ended, when it isn't the usual way (BLITZ's clock)
   clockLeft() { return this.R.clock ? this.R.clock - this.stats.time / (this.R.pace ?? 1) : null; } // real seconds left on BLITZ's clock
-  groundShares(): [number, number] { // the percent of the map your side holds, and the strongest enemy's
-    const all = [...this.territory.area.values()].reduce((a, b) => a + b, 0) || 1, pct = (t: number) => Math.round(((this.territory.area.get(t) ?? 0) / all) * 100);
+  groundShares(): [number, number] { // the percent of the whole map your side holds, and the strongest enemy's (exact: rounded first, 23.4% against 23.2% came out a tie, and a tie lost)
+    const all = this.playable(), pct = (t: number) => ((this.territory.area.get(t) ?? 0) / all) * 100;
     return [this.sides.filter((t) => this.friendly(t)).reduce((a, t) => a + pct(t), 0), Math.max(0, ...this.sides.filter((t) => this.hostile(0, t)).map(pct))];
   }
+  sharesSaid(): [string, string] { const [a, b] = this.groundShares(), r = (v: number) => (Math.round(a) === Math.round(b) && a !== b ? v.toFixed(1) : String(Math.round(v))); return [r(a), r(b)]; } // (to a tenth where whole percents would read as a tie)
+  playable() { if (!this.mapArea) { const t = this.terrain; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (t.inside(x, y)) this.mapArea++; } return Math.max(1, this.mapArea); } // the whole playable map's squares, counted once
   bestSurvival() { return Number(this.setting('best-' + this.rules, '0')) || 0; }
   hubs(team: number) { return this.blds.filter((b) => b.team === team && b.type === 'fieldCommand' && (b.rise >= 1 || !!b.camp) && b.dying < 0).length + this.units.filter((u) => u.team === team && u.type === 'camp' && u.hp > 0).length; } // (WILD WEST: a camp packing, travelling or setting up is still a heart)
   checkEnd() {
@@ -3926,12 +3979,14 @@ export class Game {
     for (const t of this.sides) if (t !== 0 && !this.out.has(t) && beaten(t)) { // a computer side is beaten: its troops surrender and leave the field
       this.out.add(t); this.lastStand.delete(t);
       for (const u of this.units) if (u.team === t && u.type !== 'civilian') u.gone = true;
+      for (const b of this.blds) if (b.team === t) { b.garrison = 0; b.inside = []; } // (the soldiers in its bunkers surrender too)
+      const p = this.prods[t]; for (const k of Object.keys(p.queues)) p.queues[k] = []; p.repeat = {}; // (and its factories stop)
       this.units = this.units.filter((u) => !u.gone);
       if (this.sides.length > 2) this.warn(`${name(t)} IS OUT OF THE FIGHT!`);
     }
     const left = this.clockLeft();
     if (left !== null && left <= 60 && !this.told.has('clock60')) { this.told.add('clock60'); this.warn('ONE MINUTE LEFT: MOST GROUND WINS!'); }
-    if (left !== null && left <= 0) { const [mine, theirs] = this.groundShares(); this.state = mine > theirs ? 'won' : 'lost'; this.endWhy = `TIME! YOU HELD ${mine}% OF THE LAND, THE ENEMY ${theirs}%.`; this.menuHot = 0; return; } // (BLITZ: the clock decides)
+    if (left !== null && left <= 0) { const [mine, theirs] = this.groundShares(), [ms, ts] = this.sharesSaid(); this.state = mine > theirs ? 'won' : 'lost'; this.endWhy = `TIME! YOU HELD ${ms}% OF THE MAP, THE ENEMY ${ts}%.`; this.menuHot = 0; return; } // (BLITZ: the clock decides)
     const ch = CHALLENGE[this.challenge], t = this.stats.time; // a challenge's own goal and time limit
     if (ch && ch.goal === 'hold' && this.stats.uplinkT >= ch.need!) { this.state = 'won'; this.endWhy = 'THE CITADEL IS OURS: FIVE MINUTES ON THE UPLINK.'; this.menuHot = 0; return; }
     if (ch && ch.goal === 'survive' && t >= ch.need! && !beaten(0)) { this.state = 'won'; this.endWhy = 'THE LINE HELD. TWENTY MINUTES AGAINST THE ODDS.'; this.menuHot = 0; return; }
@@ -4441,6 +4496,7 @@ export class Game {
     if (aim) for (const u of us) u.strike = aim; // the building it's going for: hit it the moment it's in reach, then press on
   }
   updateDivisions() {
+    for (const d of this.divisions) if (d && d.units.some((u) => u.gone)) { d.units = d.units.filter((u) => !u.gone); d.fresh = d.fresh.filter((o) => !o.gone); d.companies = (d.companies ?? []).map((c) => c.filter((o) => !o.gone)).filter((c) => c.length); } // (soldiers gone into a bunker or a camp, or a beaten side's, leave the card: only a death took them off)
     for (const d of this.divisions) if (d?.attack && d.units.length && d.units.filter((u) => !u.goal && !u.path.length && !u.target).length >= d.units.length * 0.7) this.pushOn(d); // arrived and nothing left to shoot: on to the next
     const mid = (d: Division) => [d.units.reduce((s, u) => s + u.x, 0) / d.units.length, d.units.reduce((s, u) => s + u.y, 0) / d.units.length];
     for (const d of this.divisions) { // a division worn below six (not one you formed, nor the one taking new troops) joins the nearest other one
@@ -4622,10 +4678,34 @@ export class Game {
   placeMarauders() {
     const t = this.terrain, mid = N / 2, B = MARAUDER;
     const gun = (key: string, x: number, y: number) => (this.autoPlace(key, B, x, y) ? this.blds[this.blds.length - 1] : null);
+    // Every gun is laid for one copy of its symmetric set and copied exactly to the twins (laid one by one, rounding and the search
+    // order left half of them a square or more off their twin's spot, and the uplink's all faced east, its cannon 7 squares nearer one base)
+    const twinOf = (key: string, cx: number, cy: number, o: number): [number, number] | null => { // a gun's spot turned or mirrored to twin o (guns are square: they turn exactly)
+      const d = DEF[key], c = [[cx, cy], [cx + d.w! - 1, cy + d.h! - 1]].map(([x, y]) => t.orbit([x, y])[o]);
+      return [Math.min(c[0][0], c[1][0]), Math.min(c[0][1], c[1][1])];
+    };
+    const lay = (plan: [string, number, number][], twins: number[]) => { // guns for the first copy (key, spot it aims for), then each twin's copy of what was laid
+      const laid: [string, number, number][] = [], out: Bld[] = [];
+      for (const [k, x, y] of plan) { const g = gun(k, x, y); if (g) { laid.push([k, g.cx, g.cy]); out.push(g); } }
+      for (const o of twins) for (const [k, x, y] of laid) { const [tx, ty] = twinOf(k, x, y, o)!; const g = this.fits(k, tx, ty) ? (this.addBld(k, B, tx, ty, DEF[k].w!, DEF[k].h!, DEF[k].name), this.blds[this.blds.length - 1]) : gun(k, tx, ty); if (g) out.push(g); }
+      return out;
+    };
+    const centre = (b: Bld): [number, number] => [b.cx + (b.w - 1) / 2, b.cy + (b.h - 1) / 2], all = t.orbit([0, 0]).length;
+    const done = new Set<Bld>();
     for (const s of this.blds.filter((b) => b.team === 2 && SITE_GUNS[b.type] && (b.type === 'uplink' || dm.hypot(b.cx - mid, b.cy - mid) > t.island + 4))) { // guns round the valuable sites, facing the middle (in the citadel only the uplink has them: its bunkers guard the rest)
+      if (done.has(s)) continue;
       const flank = t.flanks.some(([fx, fy]) => dm.hypot(s.cx - fx, s.cy - fy) < 8); // a flank compound is one prize: two guns at its depot, so it's worth a real push but not a siege
-      const n = flank ? (s.type === 'fuelDepot' ? 2 : 0) : SITE_GUNS[s.type], cx = s.cx + s.w / 2, cy = s.cy + s.h / 2, a0 = dm.atan2(mid - cy, mid - cx);
-      for (let k = 0; k < n; k++) { const a = a0 + (k - (n - 1) / 2) * 1.5; gun(k === 1 ? 'emplacement' : 'guardTower', Math.round(cx + dm.cos(a) * 4.5 - 0.5), Math.round(cy + dm.sin(a) * 4.5 - 0.5)); }
+      const cx = s.cx + s.w / 2, cy = s.cy + s.h / 2;
+      if (s.type === 'uplink') { // the middle is its own twin: guns in a set the map's turn maps onto itself, a guard tower and a cannon for each base's quarter (one cannon each where four share it)
+        const [b0x, b0y] = t.bases[0], a = dm.atan2(b0y - cy, b0x - cx), kinds = all > 2 ? ['emplacement'] : ['guardTower', 'emplacement'];
+        lay(kinds.map((k, i) => [k, Math.round(cx + dm.cos(a + (i - (kinds.length - 1) / 2) * 1.2) * 4.5 - 0.5), Math.round(cy + dm.sin(a + (i - (kinds.length - 1) / 2) * 1.2) * 4.5 - 0.5)] as [string, number, number]), t.orbit([0, 0]).map((_, o) => o).slice(1));
+        done.add(s); continue;
+      }
+      const n = flank ? (s.type === 'fuelDepot' ? 2 : 0) : SITE_GUNS[s.type], a0 = dm.atan2(mid - cy, mid - cx);
+      const [sx, sy] = centre(s), twins: number[] = [];
+      t.orbit([sx, sy]).forEach(([x, y], o) => { if (!o) return; const tw = this.blds.find((b) => b !== s && b.team === 2 && b.type === s.type && !done.has(b) && dm.hypot(centre(b)[0] - x, centre(b)[1] - y) < 0.6); if (tw) { twins.push(o); done.add(tw); } });
+      done.add(s);
+      lay(Array.from({ length: n }, (_, k) => { const a = a0 + (k - (n - 1) / 2) * 1.5; return [k === 1 ? 'emplacement' : 'guardTower', Math.round(cx + dm.cos(a) * 4.5 - 0.5), Math.round(cy + dm.sin(a) * 4.5 - 0.5)] as [string, number, number]; }), twins);
     }
     // camps: open ground away from bases, the middle and other prizes, near scrap, oil or a river crossing
     const open = (x: number, y: number) => { for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { if (!t.inside(x + dx, y + dy)) return false; const i = t.idx(x + dx, y + dy), ty = t.type[i]; if (t.occupied[i] || t.elev[i] === 1 || (ty !== T.GRASS && ty !== T.DIRT && ty !== T.SCRAP)) return false; } return true; };
@@ -4640,15 +4720,15 @@ export class Game {
       let best: [number, number] | null = null, bs = 0;
       for (let y = 8; y < N - 8; y += 3) for (let x = 8; x < N - 8; x += 3) { const v = score(x, y); if (v > bs) { bs = v; best = [x, y]; } }
       if (!best) break;
-      for (const [x, y] of t.orbit(best)) {
+      const [x0, y0] = best, first: [string, number, number][] = [], squad: [string, number, number][] = [];
+      for (const [k, dx, dy] of [['guardTower', 2, -1], ['emplacement', -3, 1]] as [string, number, number][]) { const b = gun(k, x0 + dx, y0 + dy); if (b) first.push([k, b.cx, b.cy]); }
+      for (const [k, n] of [['rifle', 3], ['rocket', 2], ['scout', 1]] as [string, number][]) for (let i = 0; i < n; i++) squad.push([k, x0 + dm.cos(i * 2.1 + k.length) * 2, y0 + dm.sin(i * 2.1 + k.length) * 2]); // (in squares)
+      t.orbit(best).forEach(([x, y], o) => { // each twin camp: the first one's guns and squad, turned or mirrored with the map
         const camp = { x: (x + 0.5) * CELL, y: (y + 0.5) * CELL, units: [] as Unit[], blds: [] as Bld[], done: false };
-        for (const [k, dx, dy] of [['guardTower', 2, -1], ['emplacement', -3, 1]] as [string, number, number][]) { const b = gun(k, x + dx, y + dy); if (b) camp.blds.push(b); }
-        for (const [k, n] of [['rifle', 3], ['rocket', 2], ['scout', 1]] as [string, number][]) for (let i = 0; i < n; i++) {
-          const u = this.addUnit(k, B, camp.x + dm.cos(i * 2.1 + k.length) * 2 * CELL, camp.y + dm.sin(i * 2.1 + k.length) * 2 * CELL);
-          u.home = [u.x, u.y]; camp.units.push(u);
-        }
+        for (const [k, gx, gy] of first) { const [tx, ty] = o ? twinOf(k, gx, gy, o)! : [gx, gy]; const b = !o ? this.blds.find((q) => q.team === B && q.type === k && q.cx === gx && q.cy === gy) ?? null : this.fits(k, tx, ty) ? (this.addBld(k, B, tx, ty, DEF[k].w!, DEF[k].h!, DEF[k].name), this.blds[this.blds.length - 1]) : gun(k, tx, ty); if (b) camp.blds.push(b); }
+        for (const [k, ux, uy] of squad) { const [px, py] = t.orbit([ux, uy])[o]; const u = this.addUnit(k, B, (px + 0.5) * CELL, (py + 0.5) * CELL); u.home = [u.x, u.y]; camp.units.push(u); }
         this.camps.push(camp);
-      }
+      });
     }
   }
   // Twice a second-ish: marauders wander back to their posts; a cleared camp pays its bounty.
@@ -4675,13 +4755,13 @@ export class Game {
   spot(u: Unit) { return this.friendly(u.team) || (this.sees(u.x, u.y) && !this.hid(u, 0)); } // can you see it?
   cloakT = 0;
   updateCloak() {
-    const t = this.terrain, eyes = this.blds.filter((b) => (b.type === 'guardTower' || b.type === 'radar') && b.rise >= 1 && b.dying < 0 && b.team !== 2);
+    const t = this.terrain, eyes = this.blds.filter((b) => (b.type === 'guardTower' ? b.rise >= 1 && b.dying < 0 && b.team !== 2 && !((b.stun ?? 0) > this.time) : b.type === 'radar' && this.radars.includes(b))); // (a radar only while it works: an EMP, or no power, blinds it)
     const groups = [...new Set(this.sides.map((s) => this.ally[s]))];
     for (const u of this.units) {
       u.cloak = 0;
       if (u.team === 2 || u.hp <= 0) continue;
       const ci = t.idx(t.cellOf(u.x), t.cellOf(u.y)), woods = t.forest[ci] > 0, scrub = !woods && this.nations(u.team) && (t.type[ci] === T.GRASS || t.type[ci] === T.DIRT); // (WILD WEST: the Nations hide in open scrub too, though seen from further off)
-      const camo = CAMO.has(u.type) && u.team !== MARAUDER && !u.moving && this.time - u.firedAt > 3 && (woods || scrub);
+      const camo = CAMO.has(u.type) && u.team !== MARAUDER && !u.moving && !u.ride && this.time - u.firedAt > 3 && (woods || scrub);
       if (!camo) continue;
       const nearR = (scrub ? HIDE_SEEN : DETECT.near) * CELL;
       let mask = 0; for (const g of groups) if (g !== this.ally[u.team]) mask |= 1 << g;
@@ -4717,14 +4797,14 @@ export class Game {
       if (!k) u.path = path; // none reached: head as near as the first search got
     }
   }
-  cancelSite(b: Bld) {
+  cancelSite(b: Bld, quiet = false) {
     const d = DEF[b.type];
     if (d) this.prods[b.team].credits += Math.round(d.cost * (this.nations(b.team) ? LODGE_COST : 1) * b.rise);
     this.dropBld(b);
-    for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
+    this.clearSpot(b); // (its squares free again, and a derrick's oil)
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
     if (b === this.selBld) this.selBld = null;
-    audio.click();
+    if (!quiet) audio.click();
   }
   // A side's build queue: its unfinished sites, oldest first (a wall line is one job, laid block by block).
   queueOf(team: number) {
@@ -4898,8 +4978,8 @@ export class Game {
       }
       b.idle = 0;
       if (b.rise >= 1) { // repairs: a builder restores about 5% a second, for a third of what the lost part cost
-        const want = Math.min(b.max - b.hp, b.max * 0.05 * Math.min(crew, 3) * dt), pay = Math.min((want / b.max) * d.cost * 0.33, this.prods[b.team].credits);
-        this.prods[b.team].credits -= pay; b.hp += (pay / (d.cost * 0.33)) * b.max;
+        const price = this.priceOf(d, b.team), want = Math.min(b.max - b.hp, b.max * 0.05 * Math.min(crew, 3) * dt), pay = Math.min((want / b.max) * price * 0.33, this.prods[b.team].credits);
+        this.prods[b.team].credits -= pay; b.hp += (pay / (price * 0.33)) * b.max;
         if (pay > 0 && fx() < dt * 6) { const [px, py] = toScreen((b.cx + fx() * b.w) * CELL, (b.cy + fx() * b.h) * CELL); this.puffs.push({ x: px, y: py - 6 - fx() * 12, vx: (fx() - 0.5) * 20, vy: -10, t: 0, life: 0.3, c: '#fff4b0', s: 1, g: 60 }); }
         if (b.hp >= b.max) { b.hp = b.max; for (const u of this.units) if (u.buildSite === b) u.buildSite = null; }
         continue;
@@ -4994,7 +5074,8 @@ export class Game {
     this.drop(u);
     const was = b.team;
     b.team = u.team; this.eyesStale = true;
-    if (c.garrison) b.garrison++;
+    if (c.garrison) { b.garrison++; (b.inside ??= []).push({ type: u.type, hp: u.hp, xp: u.xp, kills: u.kills }); } // (who went in comes out: kind, health and rank)
+    if (was !== u.team) { b.target = null; if (this.selBld === b && u.team !== 0) { this.selBld = null; this.sellArm = null; } } // (a gun taken keeps no aim from before; the building is no longer yours to give orders to)
     if (u.team === 0) { audio.fx('capture', u.x, u.y); this.bark = { who: c.name, line: was === 0 ? 'Another one inside. Cosy.' : 'Captured. The previous owners left in a hurry.', t: 3 }; audio.click(); }
     else if (was === 0) this.warn(`The enemy has taken our ${c.name}!`, this.posOf(b));
     if (was !== u.team) { b.timer = 0; this.siteBonus(b, true); if (u.team === 0) this.stats.caps++; }
@@ -5008,7 +5089,7 @@ export class Game {
   }
   updateSites(dt: number) {
     for (const b of this.blds) {
-      if (b.team === 2 || (b.type !== 'motorPool' && b.type !== 'recruitOffice')) continue;
+      if (b.team === 2 || this.out.has(b.team) || (b.type !== 'motorPool' && b.type !== 'recruitOffice')) continue; // (a beaten side gets no more troops)
       if (!this.blds.some((o) => o.team === b.team && o.max > 0 && o.dying < 0 && o.type !== 'wall')) continue; // no base of your own: the site has nobody to report to
       b.timer += dt;
       const every = b.type === 'motorPool' ? 90 : 60;
@@ -5948,6 +6029,7 @@ export class Game {
     if ((this.state === 'won' || this.state === 'lost') && !S.report) {
       const r = recordBattle(S.career, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1), S.during);
       S.career = r.c; S.report = { battle: r.battle, rankWas: r.rankWas, at: this.time };
+      forgetSave('auto'); // (a finished battle is no battle to carry on: CONTINUE offered it, and winning it again counted twice)
       const info = this.battleInfo(), real = this.stats.time / (this.R.pace ?? 1), os = ordersNow(r.c, this.stats, info, this.state, real); // orders a win completes, and any medal they complete (FULL WEEK, DUTY CALLS)
       if (os.length) { orderDone(r.c, os); const more = earnedNow(r.c, { st: this.stats, info, c: r.c, end: this.state, real }); if (more.length) { award(r.c, more); r.battle.medals.push(...more); r.battle.xp += more.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0); } }
       const done = [...S.orders, ...os]; if (done.length) { r.battle.orders = done; r.battle.xp += done.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0); saveCareer(r.c); }
@@ -6023,10 +6105,10 @@ export class Game {
       text(ctx, ch.goal === 'hold' ? `UPLINK HELD ${clockOf(st.uplinkT)} OF ${clockOf(ch.need!)}` : ch.goal === 'survive' ? `LASTED ${clockOf(st.time)} OF ${clockOf(ch.need!)}` : ch.limit ? `${ch.name} ${clockOf(Math.max(0, ch.limit - st.time))}` : ch.name, x0 + 16, 4, C.gold, 1, C.ink);
     } else if (this.rules === 'standard') text(ctx, 'GROUND RULES', x0 + 16, 4, C.gold, 1, C.ink);
     else { // a mode game says so all game; BLITZ shows its clock and NIGHTMARE how long you've lasted
-      const clk = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`, left = this.clockLeft(), [mine, theirs] = this.groundShares();
+      const clk = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`, left = this.clockLeft(), [mine, theirs] = this.sharesSaid();
       const head = left !== null ? `${this.R.name}  ${clk(Math.max(0, left))}` : this.R.survive ? `${this.R.name}  ${clk(this.stats.time)}` : `${this.R.name} MODE`;
       text(ctx, head, x0 + 16, 4, left !== null && left < 60 && Math.floor(this.time * 2) % 2 ? C.gold : C.bad, 1, C.ink);
-      this.hudTips.push({ x: x0 + 6, y: 2, w: SB - 30, h: 11, title: `${this.R.name} MODE`, body: left !== null ? `TIME LEFT, THEN MOST GROUND WINS. YOU HOLD ${mine}% OF THE LAND, THE ENEMY ${theirs}%.` : this.R.survive ? `HOW LONG YOU HAVE LASTED. YOUR BEST: ${clk(this.bestSurvival())}.` : this.R.note });
+      this.hudTips.push({ x: x0 + 6, y: 2, w: SB - 30, h: 11, title: `${this.R.name} MODE`, body: left !== null ? `TIME LEFT, THEN MOST GROUND WINS. YOU HOLD ${mine}% OF THE MAP, THE ENEMY ${theirs}%.` : this.R.survive ? `HOW LONG YOU HAVE LASTED. YOUR BEST: ${clk(this.bestSurvival())}.` : this.R.note });
     }
     if (!this.R.clock && !this.R.survive) { // how long the battle has run, every game (BLITZ and NIGHTMARE show theirs in the name)
       const sec = Math.floor(this.stats.time), clk = sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, cx = x0 + SB - 24 - textWidth(clk);
@@ -6776,7 +6858,7 @@ export class Game {
       }
       if (team === 0 && pw.used > pw.made && was.used <= was.made) audio.fx('powerdown');
       const speed = this.powerEff(team) * (team === 0 ? this.R.build ?? 1 : 1);
-      for (const job of this.prods[team].tick(dt, speed, (k) => this.blds.reduce((n, b) => n + (b.team === team && b.type === k && b.rise >= 1 && b.dying < 0 ? this.link(b) : 0), 0))) { // a cut-off factory works at half speed
+      for (const job of this.out.has(team) ? [] : this.prods[team].tick(dt, speed, (k) => this.blds.reduce((n, b) => n + (b.team === team && b.type === k && b.rise >= 1 && b.dying < 0 ? this.link(b) : 0), 0))) { // a cut-off factory works at half speed
         const d = job.def, at = job.at as Bld | undefined, fs = this.blds.filter((b) => b.team === team && b.type === d.from && b.rise >= 1 && b.dying < 0);
         const f = at && fs.includes(at) ? at : (d.key === 'builder' && this.neediest(team, fs)) || fs[(Math.random() * fs.length) | 0]; // out of the factory it was ordered from (a selected one), else any of yours (a builder: where work waits for one)
         if (!f) continue;
@@ -6954,7 +7036,7 @@ export class Game {
   radio: { line: string; picks: { label: string; act: () => string }[]; safe: number; t: number } | null = null;
   radioNext = 150; radioCheck = 0; asked = new WeakSet<object>(); askedPrize = -1;
   ask(line: string, picks: { label: string; act: () => string }[], safe: number, gap = 100) {
-    this.radio = { line, picks, safe, t: RADIO_T }; this.radioNext = this.stats.time + gap;
+    this.radio = { line, picks, safe, t: RADIO_T }; this.radioNext = Math.max(this.radioNext, this.stats.time + gap); // (a supply drop's question, asked sooner, mustn't bring the next one forward)
     this.bark = { who: 'General', line, t: 5, pri: 1 }; // (a question waiting on you is never held back as routine news)
   }
   answer(k: number) {
@@ -7141,6 +7223,7 @@ export class Game {
       const i = t.idx(x, y), ty = t.type[i];
       const roadOk = d.key === 'wall'; // nothing else may sit on a road: a wall across one is a roadblock
       if (ty === T.ROAD && !roadOk) no('NOT ON A ROAD');
+      else if (WEST && this.railroad().cells.has(i)) no('NOT ON THE RAILROAD'); // (as the computer's placing: the tracks stay clear)
       else if (ty === T.WATER || ty === T.FORD || ty === T.BRIDGE) no('NOT ON WATER');
       else if (ty === T.ROCK) no('NOT ON ROCK');
       else if (ty !== 0 && ty !== 1 && ty !== 2 && ty !== 8 && !(ty === T.ROAD && roadOk)) no('CAN\'T BUILD HERE');

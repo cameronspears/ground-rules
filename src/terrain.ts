@@ -288,6 +288,7 @@ export function frontier(col: number, gx: number, gy: number) {
   return (mix(16) << 16) | (mix(8) << 8) | mix(0);
 }
 
+export const PRIZES = new Set(['townHall', 'fuelDepot', 'motorPool', 'recruitOffice', 'bunker', 'powerPlant', 'commTower', 'repairYard', 'uplink']); // the sites that can be taken: every one must be reachable
 export class Terrain {
   type = new Uint8Array(N * N);
   elev = new Uint8Array(N * N); // 0 low, 1 ramp, 2 high
@@ -497,7 +498,7 @@ export class Terrain {
     const ponds: [number, number, number][] = [...inletEnds], pondGap = Math.max(18, 30 / Math.sqrt(K.ponds));
     for (let k = 0; k < 1500 && ponds.length < (four ? 8 : 4) * K.ponds; k++) {
       const [x, y] = pick(20 + SEA), rad = r(3, 6);
-      if (dBase(x, y) < 30 || riverD(x, y) < rad + 10 || dFlank(x, y) < rad + 12 || dm.hypot(x - C[0], y - C[1]) < ringR + rad + 8 || orbit([x, y]).some(([a, b]) => ponds.some(([px, py]) => dm.hypot(px - a, py - b) < pondGap))) continue;
+      if (dBase(x, y) < 30 || riverD(x, y) < rad + 10 || dFlank(x, y) < rad + 12 || dm.hypot(x - C[0], y - C[1]) < Math.max(ringR + rad + 8, island + 5 + rad * 1.2) || orbit([x, y]).some(([a, b]) => ponds.some(([px, py]) => dm.hypot(px - a, py - b) < pondGap))) continue;
       for (const [a, b] of orbit([x, y])) ponds.push([a, b, rad]);
     }
     // big lakes and mountain massifs: a symmetric set of each, clear of bases, rivers, the middle and each other
@@ -589,7 +590,7 @@ export class Terrain {
       for (const lk of lakes) if (Math.abs(x - lk[0]) < lk[2] * 1.1 && Math.abs(y - lk[1]) < lk[2] * 1.1 && dm.hypot(x - lk[0], y - lk[1]) < shoreR(lk, dm.atan2(y - lk[1], x - lk[0]))) t = T.WATER; // lakes, with smooth wavy shores
       for (const [sx, sy, sr, rich] of fields)
         if (t !== T.WATER && t !== T.BRIDGE && t !== T.FORD && Math.abs(x - sx) < sr * 1.3 && Math.abs(y - sy) < sr * 1.3 && dm.hypot(x - sx, y - sy) < sr * (0.75 + sn(x, y, 3, 8) * 0.5)) { t = T.SCRAP; this.scrap[i] = Math.round((300 + ch(x, y, 1) * 400) * rich); }
-      if (t === T.GRASS && db > 14 && dr > 5 && dFlank(x, y) > 9 && ch(x, y, 2) < 0.004 * K.rocks) t = T.ROCK; // scattered rocks
+      if (t === T.GRASS && db > 14 && dr > 5 && dc > island + 4 && dFlank(x, y) > 9 && ch(x, y, 2) < 0.004 * K.rocks) t = T.ROCK; // scattered rocks (never on the citadel's island)
       this.type[i] = t;
       let e = 0;
       if ((sn(x, y, 30, 5) > K.high || foot(x, y)) && db > 20 && dr > 6 && dc > island + 4 && dFlank(x, y) > 10 && this.edge(x, y) > 3 && t !== T.SCRAP && t !== T.WATER && t !== T.FORD && t !== T.BRIDGE && dc > ringR + 4 && lakes.every((lk) => dm.hypot(x - lk[0], y - lk[1]) > lk[2] * 1.9)) e = 2; // (lakes lie in low ground, never sunk in a plateau)
@@ -632,7 +633,7 @@ export class Terrain {
       if (dBase(x, y) < 26 || riverD(x, y) < 10) continue;
       const a = r(0, Math.PI * 2), len = r(26, 50), pts: P[] = [[x, y]];
       for (let s = 1; s <= 3; s++) { const b = a + r(-0.5, 0.5); pts.push([pts[s - 1][0] + dm.cos(b) * len / 3, pts[s - 1][1] + dm.sin(b) * len / 3]); }
-      if (this.flanks.some(([fx, fy]) => lineDist(fx, fy, pts)[0] < 12) || lakes.some((lk) => lineDist(lk[0], lk[1], pts)[0] < lk[2] * 1.7 + 3) || pts.some(([px, py]) => dBase(px, py) < 22 || dm.hypot(px - C[0], py - C[1]) < ringR + 4 || riverD(px, py) < 8 || this.edge(px, py) < 3)) continue;
+      if (this.flanks.some(([fx, fy]) => lineDist(fx, fy, pts)[0] < 12) || lakes.some((lk) => lineDist(lk[0], lk[1], pts)[0] < lk[2] * 1.7 + 3) || lineDist(C[0], C[1], pts)[0] < island + ringR + 6 || pts.some(([px, py]) => dBase(px, py) < 22 || dm.hypot(px - C[0], py - C[1]) < ringR + 4 || riverD(px, py) < 8 || this.edge(px, py) < 3)) continue;
       const gap = r(0.35, 0.65), pieces: P[][] = [pts.slice(0, 2).concat([lerp(pts[1], pts[2], gap - 0.12)]), [lerp(pts[1], pts[2], gap + 0.12), ...pts.slice(2)]];
       for (const pc of pieces) for (let o = 0; o < orbit(pc[0]).length; o++) ridges.push(pc.map((p) => orbit(p)[o]));
     }
@@ -686,7 +687,7 @@ export class Terrain {
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!this.inside(x, y)) { const i = this.idx(x, y); this.type[i] = T.GRASS; this.elev[i] = 0; this.scrap[i] = 0; } // off the map: bare (shapes above ran on past the edge)
     this.openWays();
     { // and every prize has room at its door: at least two open squares beside it (a crag cut back, the water beside it made shallows), on every twin alike
-      const CAP = new Set(['townHall', 'fuelDepot', 'motorPool', 'recruitOffice', 'bunker', 'powerPlant', 'commTower', 'repairYard', 'uplink']);
+      const CAP = PRIZES;
       const ring = (cx: number, cy: number, w: number, h: number) => { const out: number[] = []; for (let y = cy - 1; y <= cy + h; y++) for (let x = cx - 1; x <= cx + w; x++) if (this.inside(x, y) && (x < cx || y < cy || x >= cx + w || y >= cy + h)) out.push(this.idx(x, y)); return out; };
       const doors = this.sites.filter((st) => CAP.has(st.kind)).map((st) => ring(st.cx, st.cy, st.w, st.h));
       for (const r of doors) {
@@ -724,7 +725,7 @@ export class Terrain {
   // prize. Where mountains or water seal one off, a pass is cut through the rock (or shallows laid across the water)
   // along the cheapest way in, on every twin alike, and it checks again until nothing is sealed off.
   openWays() {
-    const n = N * N, CAP = new Set(['townHall', 'fuelDepot', 'powerPlant', 'commTower', 'repairYard', 'uplink', 'bunker']);
+    const n = N * N, CAP = PRIZES; // (every site that can be taken: a motor pool or recruiters walled off by a plateau was a prize nobody could reach)
     const box = (cx: number, cy: number, w: number, h: number) => { const out: number[] = []; for (let y = cy - 1; y <= cy + h; y++) for (let x = cx - 1; x <= cx + w; x++) if (this.inside(x, y) && (x < cx || y < cy || x >= cx + w || y >= cy + h)) out.push(this.idx(x, y)); return out; }; // the squares round it
     const goals = [...this.bases.slice(1).map(([x, y]) => box(x - 2, y - 2, 4, 4)), ...this.sites.filter((s) => CAP.has(s.kind)).map((s) => box(s.cx, s.cy, s.w, s.h))];
     const inLake = (i: number) => { const x = i % N, y = (i / N) | 0; return this.lakes.some((lk) => dm.hypot(x - lk[0], y - lk[1]) < lk[2] * 1.3); };
@@ -764,12 +765,22 @@ export class Terrain {
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) for (const [a, b] of this.orbit([hx + dx, hy + dy])) { if (!this.inside(a, b)) continue; const i = this.idx(a, b); if (this.elev[i] === 2 && this.type[i] !== T.ROCK && !this.occupied[i]) this.elev[i] = 1; }
       }
       for (let c = end; c >= 0 && dist[c] > 0; c = prev[c]) { const x = c % N, y = (c / N) | 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) for (const [a, b] of this.orbit([x + dx, y + dy])) if (this.inside(a, b) && carvable(this.idx(a, b))) cut.push(this.idx(a, b)); } // three squares wide
-      const rock = cut.filter((i) => this.type[i] === T.ROCK);
-      for (const i of cut) { if (this.type[i] === T.WATER) { this.type[i] = T.FORD; this.elev[i] = 0; } else { this.type[i] = T.GRASS; this.scrap[i] = 0; } }
+      const once = [...new Set(cut)], rock = once.filter((i) => this.type[i] === T.ROCK); // (each square once: the 3x3 round every step overlaps, and a second visit made the new shallows dry land)
+      for (const i of once) { if (this.type[i] === T.WATER) { this.type[i] = T.FORD; this.elev[i] = 0; } else { this.type[i] = T.GRASS; this.scrap[i] = 0; } }
       for (const i of rock) { const x = i % N, y = (i / N) | 0; this.elev[i] = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.inside(x + dx, y + dy) && this.type[this.idx(x + dx, y + dy)] !== T.ROCK && this.elev[this.idx(x + dx, y + dy)] === 2) ? 1 : 0; } // the pass's floor: a ramp up onto high ground beside it, else low
     }
   }
 
+  // The ground an army from the first base can drive to, as the map was made (every base can reach the same, see openWays):
+  // where crates and oil may be put, so none sits on a plateau with no ramp or an island no one can reach
+  landReach: Uint8Array | null = null;
+  driveable() {
+    if (this.landReach) return this.landReach;
+    const seen = new Uint8Array(N * N), st: number[] = [], [bx, by] = this.bases[0];
+    for (let r = 0; r < 6 && !st.length; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (!st.length && this.open(bx + dx, by + dy, true)) { const i = this.idx(bx + dx, by + dy); seen[i] = 1; st.push(i); }
+    while (st.length) { const c = st.pop()!, x = c % N, y = (c / N) | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (!this.inside(nx, ny)) continue; const j = ny * N + nx; if (!seen[j] && this.step(x, y, nx, ny, true)) { seen[j] = 1; st.push(j); } } }
+    return (this.landReach = seen);
+  }
   hideOil() {
     // in symmetric sets, so every side has the same luck
     for (let k = 0; k < 3000 && this.oil.length < (this.players > 2 ? 24 : 16); k++) {
@@ -778,7 +789,7 @@ export class Terrain {
       if (Math.min(...this.bases.map(([bx, by]) => dm.hypot(cx - bx, cy - by))) < 14) continue;
       let ok = true;
       for (const [ox, oy] of set) for (let y = oy - 1; y <= oy + 1; y++) for (let x = ox - 1; x <= ox + 1; x++) { if (!this.inside(x, y)) { ok = false; continue; } const i = this.idx(x, y), t = this.type[i]; if ((t !== T.GRASS && t !== T.DIRT) || this.occupied[i] || this.forest[i] || this.elev[i] !== this.elev[this.idx(ox, oy)] || this.elev[i] === 1) ok = false; } // (all one height: a Derrick must fit on it)
-      if (!ok || set.some(([a, b], i) => set.some(([c, d], j) => i < j && dm.hypot(a - c, b - d) < 16)) || set.some(([a, b]) => this.oil.some((o) => dm.hypot(o.cx - a, o.cy - b) < 18))) continue;
+      if (!ok || set.some(([a, b]) => !this.driveable()[this.idx(a, b)]) || set.some(([a, b], i) => set.some(([c, d], j) => i < j && dm.hypot(a - c, b - d) < 16)) || set.some(([a, b]) => this.oil.some((o) => dm.hypot(o.cx - a, o.cy - b) < 18))) continue;
       const big = Math.random() < 0.35;
       for (const [a, b] of set) this.oil.push({ cx: a, cy: b, big, found: false, tapped: false });
     }
@@ -839,13 +850,21 @@ export class Terrain {
       const parts: [string, number, number, number][] = [['repairYard', -5, 2, 2], ['fuelDepot', 0, 2, 2], ['powerPlant', 5.5, 3, 2]]; // kind, how far out along the line, footprint
       const lay = (d: number, l: number) => parts.map(([kind, o, w, h]) => { const x = C[0] + ux * (d + o) - uy * l, y = C[1] + uy * (d + o) + ux * l; return { kind, w, h, x: Math.round(x - w / 2 + 0.5), y: Math.round(y - h / 2 + 0.5) }; });
       let best: ReturnType<typeof lay> | null = null; const before = this.sites.length, aim = this.flanks;
-      const off = (plan: ReturnType<typeof lay>) => { const x0 = Math.min(...plan.map((b) => b.x)), y0 = Math.min(...plan.map((b) => b.y)), x1 = Math.max(...plan.map((b) => b.x + b.w)), y1 = Math.max(...plan.map((b) => b.y + b.h)), d = this.bases.map(([bx, by]) => dm.hypot(bx - (x0 + x1 - 1) / 2, by - (y0 + y1 - 1) / 2)).sort((p, q) => p - q); return d[1] - d[0]; }; // how much nearer one base it is (squares going astray in the rounding)
-      for (const f of [0.28, 0.3, 0.26, 0.32, 0.24, 0.34, 0.22, 0.36]) for (const l of [0, 0.5, -0.5, 1, -1]) {
-        if (best && off(best) < 1.2) break;
-        const plan = lay(PLAY * f, l);
-        if (plan.every((b) => copies(b.x, b.y, b.w, b.h).every(([sx, sy]) => free(sx, sy, b.w, b.h)) && fords.every(([fx, fy]) => dm.hypot(b.x + b.w / 2 - fx, b.y + b.h / 2 - fy) > 10)) && (!best || off(plan) < off(best))) best = plan;
+      const offOne = (bs: { x: number; y: number; w: number; h: number }[]) => { const x0 = Math.min(...bs.map((b) => b.x)), y0 = Math.min(...bs.map((b) => b.y)), x1 = Math.max(...bs.map((b) => b.x + b.w)), y1 = Math.max(...bs.map((b) => b.y + b.h)), d = this.bases.map(([bx, by]) => dm.hypot(bx - (x0 + x1 - 1) / 2, by - (y0 + y1 - 1) / 2)).sort((p, q) => p - q); return d[1] - d[0]; }; // how much nearer one base a compound is
+      const off = (plan: ReturnType<typeof lay>) => Math.max(...orbit([0, 0]).map((_, o) => offOne(plan.map((b) => { const [x, y] = copies(b.x, b.y, b.w, b.h)[o]; return { x, y, w: b.w, h: b.h }; })))); // (its worst twin: each copy keeps its footprint the same way round, so on a quarter turn the 3x2 plant lies across the line, and only the first was measured)
+      for (const gap of [10, 8]) { if (best) break; // (clear of the fords; a little nearer only where nothing fits at ten: laid piece by piece instead, a compound came out 3 squares nearer one base)
+        for (const f of [0.28, 0.3, 0.26, 0.32, 0.24, 0.34, 0.22, 0.36, 0.27, 0.29, 0.25, 0.31, 0.23, 0.33]) for (const l of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2]) {
+          if (best && off(best) < 1.2) break;
+          const plan = lay(PLAY * f, l);
+          if (plan.every((b) => copies(b.x, b.y, b.w, b.h).every(([sx, sy]) => free(sx, sy, b.w, b.h)) && fords.every(([fx, fy]) => dm.hypot(b.x + b.w / 2 - fx, b.y + b.h / 2 - fy) > gap)) && (!best || off(plan) < off(best))) best = plan;
+        }
       }
-      if (best) for (const b of best) for (const [sx, sy] of copies(b.x, b.y, b.w, b.h)) claim(b.kind, sx, sy, b.w, b.h);
+      if (best) for (const o of orbit([0, 0]).keys()) { // each twin: the plan copied, the whole compound moved a square where that sits fairer between its bases (a turned twin's 3x2 plant lies across the line, off-centre by half a square, which no one layout could square for all four)
+        const bs = best.map((b) => { const [x, y] = copies(b.x, b.y, b.w, b.h)[o]; return { ...b, x, y }; });
+        let pick = bs, po = offOne(bs);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const sh = bs.map((b) => ({ ...b, x: b.x + dx, y: b.y + dy })), v = offOne(sh); if (v < po - 0.5 && sh.every((b) => free(b.x, b.y, b.w, b.h))) { pick = sh; po = v; } }
+        for (const b of pick) claim(b.kind, b.x, b.y, b.w, b.h);
+      }
       else for (const b of lay(PLAY * 0.28, 0)) pair(b.kind, b.x, b.y, b.w, b.h); // (nowhere it all fits: each finds its own spot nearby)
       const mine = this.sites.slice(before), nearest = (b: { cx: number; cy: number }) => aim.map(([x, y], o) => [dm.hypot(b.cx - x, b.cy - y), o]).sort((p, q) => p[0] - q[0])[0][1]; // this compound's buildings, every twin
       this.flanks = aim.map((_, o) => { const bs = mine.filter((b) => nearest(b) === o); const x0 = Math.min(...bs.map((b) => b.cx)), y0 = Math.min(...bs.map((b) => b.cy)), x1 = Math.max(...bs.map((b) => b.cx + b.w)), y1 = Math.max(...bs.map((b) => b.cy + b.h)); keep.push([x0, y0, x1, y1]); return [(x0 + x1 - 1) / 2, (y0 + y1 - 1) / 2] as P; });
@@ -1090,8 +1109,8 @@ export class Terrain {
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const i = this.idx(x, y);
       const d = roadDist(x, y);
-      if (d < 3 && !wet(this.type[i])) this.elev[i] = 0;          // roads run on level ground (and cut passes through ridges)
-      if (d < 1.1 && !wet(this.type[i])) { this.type[i] = T.ROAD; this.scrap[i] = 0; }
+      if (d < 3 - 1e-6 && !wet(this.type[i])) this.elev[i] = 0;          // roads run on level ground (and cut passes through ridges)
+      if (d < 1.1 - 1e-6 && !wet(this.type[i])) { this.type[i] = T.ROAD; this.scrap[i] = 0; }
       if ((this.nearVillage(x, y, 7) || dBase(x, y) < 9) && !wet(this.type[i])) { // villages and bases sit on clear level ground
         this.elev[i] = 0;
         if (this.type[i] !== T.ROAD && this.type[i] !== T.SCRAP) this.type[i] = dBase(x, y) < 7 ? T.DIRT : T.GRASS;
@@ -1101,15 +1120,16 @@ export class Terrain {
     vs.forEach(([vx, vy], v) => { // every town has a hall in the middle: hold it and the town trades with you
       pair('townHall', vx - 1, vy - 1, 2, 2);
     });
+    const inland = (x: number, y: number) => this.edge(x, y) >= 5; // (a town's houses and tower stand clear of the map's edge: a tower stood on it)
     vs.forEach(([vx, vy], v) => {
       // houses face the street, on both sides of it, the hall's side a little further along; the water tower at its end
       const { ux, uy } = towns[v], P0: P = [vx + ux * 2.5, vy + uy * 2.5];
       const slots: [number, number][] = [[1, -2.5], [1, 2.5], [-1, -3.5], [-1, 3.5], [1, -4.5], [1, 4.5], [-1, -5.5], [-1, 5.5]];
       slots.forEach(([side, along], k) => {
         const kind = homes[(k + v * 3) % homes.length], w = kind === 'barn' || kind === 'townhouse' ? 2 : 1;
-        pair(kind, Math.round(P0[0] + ux * side * 2.4 - uy * along - (w - 1) / 2), Math.round(P0[1] + uy * side * 2.4 + ux * along), w, 1);
+        pair(kind, Math.round(P0[0] + ux * side * 2.4 - uy * along - (w - 1) / 2), Math.round(P0[1] + uy * side * 2.4 + ux * along), w, 1, inland);
       });
-      pair('waterTower', Math.round(P0[0] - ux * 2.4 + uy * 7.5), Math.round(P0[1] - uy * 2.4 - ux * 7.5), 1, 1);
+      pair('waterTower', Math.round(P0[0] - ux * 2.4 + uy * 7.5), Math.round(P0[1] - uy * 2.4 - ux * 7.5), 1, 1, inland);
       // farm fields behind the town (and its twin)
       const fx = Math.round(vx - ux * 8 - 3), fy = Math.round(vy - uy * 8 - 2);
       for (let y = fy; y < fy + 5; y++) for (let x = fx; x < fx + 7; x++) for (const [xx, yy] of orbit([x, y]))

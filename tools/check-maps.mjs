@@ -52,7 +52,7 @@ const RULES = {
     while (q.length) { const c = q.pop(), x = c % N, y = (c / N) | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, j = ny * N + nx; if (!seen[j] && t.step(x, y, nx, ny, true)) { seen[j] = 1; q.push(j); } } }
     const ok = (cx, cy, w, h) => { for (let y = cy - 2; y <= cy + h + 1; y++) for (let x = cx - 2; x <= cx + w + 1; x++) if (t.inside(x, y) && seen[t.idx(x, y)]) return true; return false; };
     for (const [x, y] of t.bases.slice(1)) if (!ok(x - 2, y - 2, 4, 4)) out.push([x, y, 'a base the first base cannot walk to']);
-    const CAP = new Set(['townHall', 'fuelDepot', 'powerPlant', 'commTower', 'repairYard', 'uplink', 'bunker']);
+    const CAP = new Set(['townHall', 'fuelDepot', 'motorPool', 'recruitOffice', 'bunker', 'powerPlant', 'commTower', 'repairYard', 'uplink']); // (every site that can be taken, as the generator's PRIZES)
     for (const s of t.sites) if (CAP.has(s.kind) && !ok(s.cx, s.cy, s.w, s.h)) out.push([s.cx, s.cy, `a ${s.kind} the first base cannot walk to`]);
   },
   // water lies low: no lake, river, shallows or bridge stands on high ground (raised shallows draw as cliffs in the water)

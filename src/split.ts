@@ -30,7 +30,7 @@ export interface Internals { Unit: new (type: string, def: Any, team: number, x:
 // The page's own: the camera, input and selection, the menus and settings (both sides apply the same menu clicks), the
 // pictures and anything only drawing keeps. Never sent.
 // (radio: the general's question; its answers' actions stay here, and the page sends back which was picked)
-const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook lifeLooks lifeWalk agents birds hoverBld FW FH k zoomStep vx vy goalX goalY ' +
+const PAGE = new Set(('turrets canvas ctx hud hctx kH HW HH looks treeLooks stumpLook lifeLooks lifeWalk agents birds hoverBld FW FH k zoomStep vx vy goalX goalY ' +
   'state level mode size money plan hints side foe rules menuRects loadStep loadTotal mouse keys linePath lineCache planFrom placeWhy sellArm sellT placing selBld ' +
   'icons buildTab slots tabs aiming guardFrom fogMini landMini buttons volume brightness menuHot menuOver loadReport workerFirst loadFirst clouds dotLayer ' +
   'over overCtx surface iconBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +
@@ -362,6 +362,7 @@ export class MainSide {
     if (this.steps % 200 === 0) for (const [id, w] of this.ghosts) if (!w.deref()) this.ghosts.delete(id);
     G.units = us;
     this.code.read(us, m.a, m.c, (v: number) => (v > 0 ? this.unit(v) ?? null : v < 0 ? this.byBid[-v] ?? null : null));
+    for (let i = 0; i < m.born.length; i += 3) if (m.born[i + 1] === 'drone') { const u = this.byId[m.born[i]]; if (u) G.droneDef(u); } // (a Hive's drone: its numbers come from its carrier, known once read)
     for (let i = 0; i < m.rare.length; i += 3) { const u = this.unit(m.rare[i]); if (u) { const d = dec(m.rare[i + 2]); u[RARE[m.rare[i + 1]]] = d === GONE ? null : d; } }
     lap('units');
     for (let i = 0; i < m.bodies.length; i += 2) { const b = this.byBid[m.bodies[i]], body = m.bodies[i + 1]; for (const k of Object.keys(b)) if (!(k in body)) delete b[k]; for (const k of Object.keys(body)) { const d = dec(body[k]); b[k] = d === GONE ? null : d; } }
