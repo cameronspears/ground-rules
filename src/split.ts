@@ -35,7 +35,7 @@ const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook li
   'icons buildTab slots tabs aiming guardFrom fogMini landMini buttons volume brightness menuHot menuOver loadReport workerFirst loadFirst clouds dotLayer ' +
   'over overCtx surface iconBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +
   'frame drawLag lightLayer lctx objLayer octx hillR hillH hillMax shadeMap shadeImg shadeRow shadeWant shadeShown shadeD flareGlow lightCache beam glow ' +
-  'borderVer borderHash borderSeen borderTiles modeArts cardRow hudTips hoverOn hoverT hoverSlot chips mm pickCtx stages depthBlocks mountains fogMask ' +
+  'borderVer borderHash borderSeen borderTiles modeArts cardRow titlePage hudTips hoverOn hoverT hoverSlot chips mm pickCtx stages depthBlocks mountains fogMask ' +
   'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed players ground0 lessonSteps goals goalDone arrows view shadeWorker treeAt treeSort unitLooks').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
 // The rules' own working tables (grids, route caches, the fog's bookkeeping): never needed on the page.
 const RULES = new Set(('grid gridUsed bgridUsed gx gy gid gair grad gveh gridAt slot gridTeams teamsOk gridR eyes eyesStale bgrid pathBudget lit litOf fogT ' +
