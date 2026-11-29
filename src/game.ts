@@ -27,7 +27,7 @@ import { C, panel, rivets, inset, button, Button, cursor, bar, glass, plate } fr
 import { MainSide, type Internals } from './split';
 import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, MEDAL_XP, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo, watchCareer, readCareer } from './career';
 import { CHALLENGE, CHALLENGES, RIVALS, graded } from './challenges';
-import { type View, type Toast, type Host, drawRecords, drawToasts, drawNote, commander, chart, medalIcon, insignia, num } from './records';
+import { type View, type Toast, type Host, drawRecords, drawToasts, toastWords, drawNote, commander, chart, medalIcon, insignia, num } from './records';
 import { hillRows } from './hills';
 import { Hud } from './hud';
 
@@ -2960,7 +2960,7 @@ export class Game {
       else { if (this.k === 1) { const I = (this.iconBatch ??= new SpriteBatch()); I.begin(this.HW, this.HH); this.drawIcons(vx, vy, I); this.hctx.drawImage(I.end(0), 0, 0); } /* (a big war's thousands of symbols go to the graphics card too) */ this.drawPings(vx, vy); if (!this.phone || this.state === 'play') { this.drawSidebar(); this.drawCaption(); } /* (a phone's menus cover the battle: its buttons would only sit behind them at the wrong size) */ if (this.hints && this.state === 'play') this.drawGoals(); if (this.state === 'play') { this.drawOilPointers(); this.drawWarRoom(); this.drawBanners(); this.drawRadio(); if (this.phone) this.drawTray(); this.drawLesson(); /* (after the tray: its gold frame goes round the tray's own buttons) */  this.drawWarTip(); } }
       if (this.state === 'paused') this.drawPause();
       if ((this.state === 'won' || this.state === 'lost') && !this.service.view) this.drawEnd();
-      if (this.state === 'play' && this.service.toasts.length) drawToasts(this.host(), this.service.toasts, this.phone ? this.FW - MINI.s - 14 : this.FW - SB - 6, this.phone ? 26 : 8 + this.frontsH + this.hudx.badges.length * 15); // (under the badges; a phone: beside the radar)
+      if (this.state === 'play' && this.service.toasts.length && !this.phone) drawToasts(this.host(), this.service.toasts, this.phone ? this.FW - MINI.s - 14 : this.FW - SB - 6, this.phone ? 26 : 8 + this.frontsH + this.hudx.badges.length * 15); // (under the badges; a phone: beside the radar)
       if (this.service.view) { this.menuRects = []; drawRecords(this.host(), this.service.career, this.service.view); }
       drawNote(); // (a note the service record or the end screen asked for, over everything)
       if (this.flash && TOUCH) { const f = (performance.now() - this.flash.t) / 140, b = this.flash; if (f < 1) { this.ctx.fillStyle = `rgba(255,240,200,${0.4 * (1 - f)})`; this.ctx.fillRect(b.x, b.y, b.w, b.h); } else this.flash = null; } // (a finger's tap lights what it hit, a moment: every touch answered)
@@ -4389,34 +4389,63 @@ export class Game {
     const r = this.hudx.hit(M.x, M.y)!, f = ('born' in r ? r.rect : r) as { x: number; y: number; w: number; h: number };
     this.drawNote(tip[0], tip[1], Math.min(this.FW - SB - 4, Math.max(174, f.x + f.w)), f.y + f.h + 3);
   }
+  // A phone's one voice: whatever matters most right now, in one line at the top between the money and the radar, never
+  // over the battle. A last stand first, then an alert, then the battle's banner, then the radio (a tip, news; a unit's reply is heard,
+  // not printed), then a medal, then the next step. Something with a place (an alert, a gold rush) ends in > and a tap goes
+  // there; an alert stays up 6 seconds. Long words page two lines at a time.
+  goalNote = ''; newsAlert: { who: string; line: string } | null = null; // goalNote: the next step, while it's new; newsAlert: the last alert's words, held 6 seconds
+  newsItem(): { head: string; line: string; c: string; at?: [number, number] | null } | null {
+    const mine = [...this.lastStand].find(([t]) => this.friendly(t)), other = [...this.lastStand].find(([t]) => !this.friendly(t));
+    const clock = (until: number) => { const s = Math.max(0, Math.ceil(until - this.time)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    if (mine) return { head: 'LAST STAND', line: `RAISE A FIELD COMMAND  ${clock(mine[1])}`, c: C.bad };
+    const look = (l: string) => /CLICK ALERT/i.test(l), strip = (l: string) => l.replace(/\s*\(CLICK ALERT[^)]*\)/i, '').toUpperCase();
+    const ak = this.alertAt ? String(this.alertAt) : ''; if (ak !== this.alertSeen) { this.alertSeen = ak; this.alertAt0 = performance.now(); this.newsAlert = null; }
+    const b = this.bark, said = b.t > 0 && b.line.toUpperCase() !== this.replied.toUpperCase();
+    if (said && look(b.line) && this.alertAt) this.newsAlert = { who: b.who, line: b.line };
+    if (this.newsAlert && this.alertAt && performance.now() - this.alertAt0 < 6000) return { head: this.newsAlert.who.toUpperCase(), line: strip(this.newsAlert.line), c: C.bad, at: this.alertAt }; // (danger before news)
+    if (this.banner) return { head: this.banner.title, line: strip(this.banner.sub), c: this.banner.c, at: look(this.banner.sub) ? this.alertAt : null };
+    if (said) return { head: b.who.toUpperCase(), line: strip(b.line), c: C.gold };
+    const q = this.service.toasts.find((t) => this.time - t.t < 6); if (q) { const [h, n] = toastWords(q); return { head: h, line: n, c: C.gold }; }
+    if (other) return { head: `${['BLUE', 'RED', '', 'GREEN', 'GOLD'][other[0]]} LAST STAND`, line: clock(other[1]), c: C.gold };
+    if (this.goalNote) return { head: 'NEXT', line: this.goalNote, c: C.gold };
+    return null;
+  }
+  drawNews() {
+    const n = this.newsItem(); if (!n) { this.capLine = ''; return; }
+    const ctx = this.ctx, x0 = 112 + (this.clockLeft() !== null || this.R.survive ? 30 : 0), x1 = this.FW - MINI.s - 14, room = x1 - x0, go = !!n.at, head = n.head + ': ';
+    const rows: string[] = []; let row = head;
+    for (const word of n.line.split(' ')) { const t = row + (row === head ? '' : ' ') + word; if (textWidth(t) > room - 14 - (go ? 10 : 0) && row !== head) { rows.push(row); row = word; } else row = t; }
+    rows.push(row);
+    const key = head + n.line; if (this.capLine !== key) { this.capLine = key; this.capT = performance.now(); } // two lines at a time, a page every 2.6 seconds: a word, not a wall
+    const pages = Math.ceil(rows.length / 2), page = Math.min(pages - 1, Math.floor((performance.now() - this.capT) / 2600));
+    const shown = rows.slice(page * 2, page * 2 + 2), w = Math.min(room, Math.max(...shown.map((r) => textWidth(r))) + 14 + (go ? 10 : 0)), h = Math.max(22, shown.length * 10 + 4), x = Math.round(x0 + (room - w) / 2), y = 3;
+    panel(ctx, x, y, w, h); ctx.fillStyle = n.c; ctx.fillRect(x + 1, y + 1, 2, h - 2);
+    const ty = y + Math.round((h - shown.length * 10) / 2) + 1;
+    shown.forEach((r, i) => { if (i === 0 && page === 0) { text(ctx, head, x + 8, ty, n.c, 1, C.ink); text(ctx, r.slice(head.length), x + 8 + textWidth(head), ty, C.cream, 1, C.ink); } else text(ctx, r, x + 8, ty + i * 10, C.cream, 1, C.ink); });
+    if (pages > 1) for (let k = 0; k < pages; k++) { ctx.fillStyle = k === page ? C.gold : C.metalLL; ctx.fillRect(x + w - 6 - (go ? 10 : 0) - (pages - k) * 4, y + h - 3, 2, 1); } // (which page)
+    if (go) { text(ctx, '>', x + w - 11, y + Math.round(h / 2) - 3, C.gold, 1, C.ink); this.buttons.push({ id: 'alert', x, y, w, h, label: '' }); } // (a tap looks there)
+    this.hudRects.push({ x, y, w, h });
+  }
   drawBanners() {
+    const now = performance.now(), step = Math.min(0.1, (now - (this.bannerAt || now)) / 1000); this.bannerAt = now; // (by the clock: counted in frames, a slow phone kept it up three times as long)
+    if (this.banner && (this.banner.t -= step) <= 0) this.banner = null;
+    if (this.phone) { this.drawNews(); return; }
     const ctx = this.ctx, W = this.FW - SB; // centred over the battlefield, not the side panel
     const lines: [string, string][] = []; // strips across the top: any last stands
     for (const [t, until] of this.lastStand) { // last stands: a countdown everyone can see
       const s = Math.max(0, Math.ceil(until - this.time)), clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, mine = this.friendly(t);
       lines.push([mine ? `LAST STAND: RAISE A FIELD COMMAND   ${clock}` : `${['BLUE', 'RED', '', 'GREEN', 'GOLD'][t]} LAST STAND   ${clock}`, mine && Math.floor(this.time * 2) % 2 ? C.bad : mine ? C.cream : C.gold]);
     }
-    const clearX = this.phone ? 128 : this.clearX(); // (a phone: clear of its left-hand buttons)
+    const clearX = this.clearX();
     lines.forEach(([line, c], k) => { const w = textWidth(line) + 14, x = Math.max(clearX, Math.round((W - w) / 2)), y = 6 + this.frontsH + k * 18; panel(ctx, x, y, w, 15); text(ctx, line, x + 7, y + 4, c, 1, C.ink); });
-    const now = performance.now(), step = Math.min(0.1, (now - (this.bannerAt || now)) / 1000); this.bannerAt = now; // (by the clock: counted in frames, a slow phone kept it up three times as long)
-    if (this.banner && (this.banner.t -= step) > 0) { // the banner: big, centred, fading out
+    if (this.banner) { // the banner: big, centred, fading out
       const b = this.banner, a = Math.min(1, b.t);
       ctx.globalAlpha = a;
-      if (this.phone) { // a phone: plain size, in the clear between the left-hand buttons and the BUILD column, the words wrapped to fit
-        const x0 = 108, x1 = W - 62, cx = (x0 + x1) / 2, subs: string[] = []; let row = '';
-        for (const word of b.sub.split(' ')) { const t = row ? row + ' ' + word : word; if (textWidth(t) > x1 - x0 - 16 && row) { subs.push(row); row = word; } else row = t; }
-        if (row) subs.push(row);
-        const bw = Math.max(textWidth(b.title), ...subs.map((l) => textWidth(l))) + 16, y = Math.round(this.FH * 0.4);
-        ctx.fillStyle = 'rgba(8,9,10,0.6)'; ctx.fillRect(Math.round(cx - bw / 2), y - 5, bw, 16 + subs.length * 9);
-        text(ctx, b.title, Math.round(cx - textWidth(b.title) / 2), y, b.c, 1, C.ink);
-        subs.forEach((l, i) => text(ctx, l, Math.round(cx - textWidth(l) / 2), y + 11 + i * 9, C.cream, 1, C.ink));
-      } else {
       const tw = textWidth(b.title) * 2, sw = textWidth(b.sub), bw = Math.max(tw, sw), x = Math.round((W - tw) / 2), y = Math.round(this.FH * 0.2);
       ctx.fillStyle = 'rgba(8,9,10,0.6)'; ctx.fillRect(Math.round((W - bw) / 2) - 12, y - 6, bw + 24, 36); // wide enough for the longer line
       text(ctx, b.title, x, y, b.c, 2, C.ink); text(ctx, b.sub, Math.round((W - sw) / 2), y + 20, C.cream, 1, C.ink);
-      }
       ctx.globalAlpha = 1;
-    } else this.banner = null;
+    }
   }
   // ---- anti-sprawl: occupation, cut-off alerts ----
   raided = new Map<number, number>(); // squares of each side's land that enemy soldiers stand on (they don't pay)
@@ -6062,20 +6091,13 @@ export class Game {
     const box = (x: number, y: number, w: number, h: number) => { panel(ctx, x, y, w, h); R.push({ x, y, w, h }); };
     const btn = (b: { id: string; x: number; y: number; w: number; h: number; label: string; on?: boolean }) => { this.buttons.push(b); R.push(b); };
     const fit = (s: string, w: number) => { if (textWidth(s) <= w) return s; while (s && textWidth(s + '..') > w) s = s.slice(0, -1); return s + '..'; };
-    const blink = Math.floor(this.time * 3) % 2 === 1;
+    const after: (() => void)[] = []; // what's drawn on a button once the buttons are (a pill's or card's own contents)
 
-    // top left: pause; money, what the land pays beside it, and the power to spare as a bar under it; a clock only where it
-    // counts (BLITZ: time left; NIGHTMARE: time lasted)
-    btn({ id: 'pause', x: 3, y: 3, w: 22, h: 22, label: 'II' });
-    box(27, 3, 82, 22);
+    // top left, one pill: money, what the land pays, the power to spare as a bar under it, and a clock only where it counts
+    // (BLITZ: time left; NIGHTMARE: time lasted). A tap anywhere on it pauses (the II says so). Drawn after the buttons.
     const raid = this.raided.get(0) ?? 0, land = Math.round(Math.max(0, (this.territory.area.get(0) ?? 0) - raid) * this.landRate()), low = this.power.used > this.power.made;
-    const cr = this.R.endless ? '$ ENDLESS' : '$ ' + Math.floor(this.prod.credits).toLocaleString('en-US'), inc = land ? `+${land}` : '';
-    inset(ctx, 30, 6, 76, 10, C.screen); text(ctx, cr, 33, 8, C.gold); if (inc) text(ctx, inc, 103 - textWidth(inc), 8, raid > 20 && blink ? C.bad : C.ok); // (raided: the pay flashes red)
-    inset(ctx, 30, 19, 76, 4, C.ink);
-    const spare = this.nations(0) || low ? 1 : this.power.made > 0 ? Math.max(0, this.power.made - this.power.used) / this.power.made : 0; // (WILD WEST: the Nations need no power: always full)
-    ctx.fillStyle = low ? (blink ? '#ff8060' : C.bad) : C.ok; ctx.fillRect(31, 20, Math.round(74 * spare), 2);
-    const left = this.clockLeft();
-    if (left !== null || this.R.survive) { const sec = Math.floor(left !== null ? Math.max(0, left) : this.stats.time), clk = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; box(111, 3, textWidth(clk) + 10, 22); text(ctx, clk, 116, 11, C.bad, 1, C.ink); }
+    const left = this.clockLeft(), clk = left !== null || this.R.survive ? (() => { const sec = Math.floor(left !== null ? Math.max(0, left) : this.stats.time); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; })() : '';
+    const pill = { id: 'pause', x: 3, y: 3, w: 104 + (clk ? textWidth(clk) + 8 : 0), h: 22, label: '' }; btn(pill);
 
     // top right: the radar, and under it one BUILD button (AUTOPILOT: GENERAL) that opens the tray; a gold dot: something new to build
     const mm = MINI.s, mx = W - mm - 5, my = 6;
@@ -6092,7 +6114,7 @@ export class Game {
     const icon = this.general ? all.find((d) => d.key === 'tank') : all.find((d) => d.kind === 'structure' && d.key !== 'fieldCommand');
     if (icon) { ctx.save(); ctx.beginPath(); ctx.rect(bx + 2, by + 2, 49, 17); ctx.clip(); this.drawIcon(icon, bx + 2, by + 2, 49, 17); ctx.restore(); }
     text(ctx, label, bx + Math.round((53 - textWidth(label)) / 2), by + 22, open ? C.ok : C.cream, 1, C.ink);
-    if (!open && !this.general && all.some((d) => this.fresh(d)) && blink) { ctx.fillStyle = C.ink; ctx.fillRect(bx + 44, by + 3, 6, 6); ctx.fillStyle = C.gold; ctx.fillRect(bx + 45, by + 4, 4, 4); }
+    if (!open && !this.general && all.some((d) => this.fresh(d))) { ctx.fillStyle = C.ink; ctx.fillRect(bx + 44, by + 3, 6, 6); ctx.fillStyle = C.gold; ctx.fillRect(bx + 45, by + 4, 4, 4); }
 
     // along the bottom, only once something is picked: what it is (units: one slim card; a building: its card), then its orders
     const sel = this.selected(), mine = this.selBld && this.selBld.team === 0 ? this.selBld : null, live = this.divisions.map((d, k) => (d && d.units.length ? k : -1)).filter((k) => k >= 0);
@@ -6102,19 +6124,16 @@ export class Game {
     let floor = H;
     if (sel.length) {
       const cw = 104, types = [...new Set(sel.map((u) => u.type))], n = String(sel.length), hp = sel.reduce((a, u) => a + u.hp / u.def.hp, 0) / sel.length;
-      box(3, H - 25, cw, 22);
       const name = types.length === 1 ? sel[0].def.name.toUpperCase() : 'UNITS';
-      text(ctx, fit(name, cw - 40 - textWidth(n)), 8, H - 20, C.cream, 1, C.ink); text(ctx, n, cw - 27 - textWidth(n), H - 20, C.gold, 1, C.ink);
-      bar(ctx, 8, H - 10, cw - 34, hp);
-      btn({ id: 'deselect', x: cw - 21, y: H - 25, w: 22, h: 22, label: 'X' }); // (let go: a tap on the map sends them, so this is the way out)
+      btn({ id: 'deselect', x: 3, y: H - 25, w: cw, h: 22, label: '' }); // the card itself lets go (a tap on the map sends them, so this is the way out): its X says so
+      after.push(() => { text(ctx, fit(name, cw - 28 - textWidth(n)), 8, H - 20, C.cream, 1, C.ink); text(ctx, n, cw - 15 - textWidth(n), H - 20, C.gold, 1, C.ink); bar(ctx, 8, H - 10, cw - 22, hp); text(ctx, 'X', cw - 6, H - 17, C.muted, 1, C.ink); });
       const ab = Math.min(47, Math.floor((W - cw - 9 - (acts.length - 1) * 2) / Math.max(1, acts.length)));
       acts.forEach((a, i) => btn({ id: a.id, label: a.label, on: a.on, x: cw + 6 + i * (ab + 2), y: H - 25, w: ab, h: 22 }));
       floor = H - 25;
     } else if (mine) {
-      const iw = 136, ih = 50, iy = H - ih - 3;
-      box(3, iy, iw, ih); inset(ctx, 6, iy + 2, iw - 6, ih - 4, C.screen);
-      ctx.save(); ctx.beginPath(); ctx.rect(7, iy + 3, iw - 8, ih - 6); ctx.clip(); this.drawInfo(10, iy + 5, iw - 32); ctx.restore();
-      btn({ id: 'deselect', x: iw - 21, y: iy + 2, w: 22, h: 22, label: 'X' });
+      const iw = 184, ih = 50, iy = H - ih - 3; // (wide enough for its longest line: cut short, a hint says nothing)
+      btn({ id: 'deselect', x: 3, y: iy, w: iw, h: ih, label: '' }); // the card itself lets go, as the units' card does: its X says so
+      after.push(() => { inset(ctx, 6, iy + 2, iw - 6, ih - 4, C.screen); ctx.save(); ctx.beginPath(); ctx.rect(7, iy + 3, iw - 8, ih - 6); ctx.clip(); this.drawInfo(10, iy + 5, iw - 26); ctx.restore(); text(ctx, 'X', iw - 7, iy + 5, C.muted, 1, C.ink); });
       acts.forEach((a, i) => btn({ id: a.id, label: a.label, on: a.on, x: iw + 6 + i * 49, y: H - 25, w: 47, h: 22 }));
       floor = iy;
     }
@@ -6123,7 +6142,8 @@ export class Game {
     // down the left edge, only what there is: a card per division (ARMY too, with more than one), and idle builders when there are any
     const idleB = this.builders(0).filter((u) => !u.buildSite && !u.goal && !u.path.length).length;
     let rx = 3; const row = (id: string, label: string) => { const w = textWidth(label) + 10; btn({ id, x: rx, y: 28, w, h: 22, label }); rx += w + 2; };
-    if (live.length > 1) row('army', 'ARMY'); if (idleB) row('idleBuilder', `BLD ${idleB}`); // (one division: its card picks them all; idle troops are no news on a phone, an idle builder is)
+    if (live.length > 1) row('army', 'ARMY');
+    if (idleB) { const x = rx, n = String(idleB); btn({ id: 'idleBuilder', x, y: 28, w: 34 + textWidth(n), h: 22, label: '' }); rx += 36 + textWidth(n); after.push(() => { ctx.save(); ctx.beginPath(); ctx.rect(x + 2, 30, 26, 18); ctx.clip(); this.drawIcon({ key: 'builder', kind: 'unit' } as BuildDef, x + 2, 30, 26, 18); ctx.restore(); text(ctx, n, x + 29, 36, C.gold, 1, C.ink); }); } // a builder with nothing to do: its picture and how many (one division: its card picks them all; idle troops are no news on a phone, an idle builder is)
     const cards: [number, number][] = [], top = rx > 3 ? 52 : 28;
     for (const k of live) {
       const y = top + cards.length * 24; if (y + 22 > floor - 2) break;
@@ -6138,12 +6158,19 @@ export class Game {
       const x = Math.max(3, Math.min(W - 98, Math.round((sx - this.vx) * f) - 47)), y = Math.max(48, Math.min(this.hudFloor - 26, Math.round((sy - this.vy) * f) + 6));
       btn({ id: 'placeOk', x, y, w: 46, h: 22, label: 'BUILD', on: ok }); btn({ id: 'placeNo', x: x + 48, y, w: 46, h: 22, label: 'CANCEL' });
     }
-    // the alert, top middle: a tap looks
-    const ak = this.alertAt ? String(this.alertAt) : ''; if (ak !== this.alertSeen) { this.alertSeen = ak; this.alertAt0 = performance.now(); } // (a new alert shows 6 seconds, then steps aside: the radar's red rings keep it)
-    if (this.alertAt && performance.now() - this.alertAt0 < 6000) { const w = textWidth('ALERT  >') + 14; btn({ id: 'alert', x: Math.round((W - w) / 2), y: 3, w, h: 22, label: 'ALERT  >', on: false }); }
 
     for (const b of this.buttons) { const hot = M.in && M.x > b.x && M.x < b.x + b.w && M.y > b.y && M.y < b.y + b.h; button(ctx, b, false, hot && M.down); }
-    const al = this.buttons.find((b) => b.id === 'alert'); if (al) { ctx.fillStyle = blink ? C.red : C.redD; ctx.fillRect(al.x + 1, al.y + 1, al.w - 2, al.h - 2); text(ctx, al.label, al.x + 7, al.y + 8, C.cream, 1, C.ink); }
+    { // the pill's contents: II, then money and pay over the power bar, then the clock (raided: the pay goes red; short of power: the bar does)
+      const x = pill.x;
+      text(ctx, 'II', x + 6, 11, C.muted, 1, C.ink); ctx.fillStyle = C.metalD; ctx.fillRect(x + 18, 6, 1, 16);
+      const cr = this.R.endless ? '$ ENDLESS' : '$ ' + Math.floor(this.prod.credits).toLocaleString('en-US'), inc = land ? `+${land}` : '';
+      inset(ctx, x + 22, 6, 78, 10, C.screen); text(ctx, cr, x + 25, 8, C.gold); if (inc) text(ctx, inc, x + 97 - textWidth(inc), 8, raid > 20 ? C.bad : C.ok);
+      inset(ctx, x + 22, 19, 78, 4, C.ink);
+      const spare = this.nations(0) || low ? 1 : this.power.made > 0 ? Math.max(0, this.power.made - this.power.used) / this.power.made : 0; // (WILD WEST: the Nations need no power: always full)
+      ctx.fillStyle = low ? C.bad : C.ok; ctx.fillRect(x + 23, 20, Math.round(76 * spare), 2);
+      if (clk) text(ctx, clk, x + 106, 11, C.bad, 1, C.ink);
+    }
+    for (const f of after) f();
     for (const [k, y] of cards) { // name and size; green and marked while it pushes on its own; its strength along the bottom
       const d = this.divisions[k]!, on = d.units.every((u) => u.selected), n = String(d.units.length), hp = d.units.reduce((a, u) => a + u.hp, 0) / d.units.reduce((a, u) => a + u.def.hp, 0);
       text(ctx, fit((d.attack ? '> ' : '') + this.divName(k), 88 - textWidth(n)), 7, y + 7, d.attack ? C.ok : on ? C.gold : C.cream, 1, C.ink); text(ctx, n, 99 - textWidth(n), y + 7, C.gold, 1, C.ink);
@@ -6168,12 +6195,11 @@ export class Game {
       for (const [c, h] of [[4, 34], [4, 30], [5, 34], [5, 30], [4, 26], [5, 26], [6, 26], [6, 22]]) { cols = c; th = h; if (hh + Math.ceil(list.length / c) * (h + 2) + 16 <= H - 6) break; }
       const tw = 42, w = cols * (tw + 2) + 8, rows = Math.ceil(list.length / cols), h = hh + rows * (th + 2) + 16, x = Math.max(3, trayR - w), y = 3;
       box(x, y, w, h); rivets(ctx, x, y, w, h);
-      if (this.tray === 'factory') text(ctx, fit(this.selBld!.name.toUpperCase(), w - (rep ? 118 : 56)), x + 6, y + 9, C.gold, 1, C.ink);
-      else for (const [id, label, i] of [['structure', 'BASE', 0], ['unit', 'ARMY', 1]] as const) { // the tray's two pages
-        const tx = x + 5 + i * 40, on = this.tray === id, fresh = !on && all.some((d) => d.kind === id && this.fresh(d)) && Math.floor(this.time * 3) % 2;
+      if (this.tray !== 'factory') for (const [id, label, i] of [['structure', 'BASE', 0], ['unit', 'ARMY', 1]] as const) { // the tray's two pages
+        const tx = x + 5 + i * 40, on = this.tray === id, fresh = !on && all.some((d) => d.kind === id && this.fresh(d));
         this.tabs.push({ id, x: tx, y: y + 2, w: 38, h: 22 }); R.push({ x: tx, y: y + 2, w: 38, h: 22 });
-        ctx.fillStyle = C.metalD; ctx.fillRect(tx, y + 2, 38, 22); ctx.fillStyle = on ? C.red : C.metal; ctx.fillRect(tx + 1, y + 3, 36, 20);
-        text(ctx, label, tx + Math.round((38 - textWidth(label)) / 2), y + 10, on || fresh ? C.gold : C.muted);
+        button(ctx, { id, x: tx, y: y + 2, w: 38, h: 22, label, on } as never, false, false); // (the same button as every other: lit when it's the page on show)
+        if (fresh) { ctx.fillStyle = C.ink; ctx.fillRect(tx + 30, y + 4, 6, 6); ctx.fillStyle = C.gold; ctx.fillRect(tx + 31, y + 5, 4, 4); } // (a gold dot, as on BUILD: something new on that page)
       }
       if (!this.R.auto) this.buttons.push({ id: this.spend === 'smart' ? 'spend:hand' : 'spend:smart', x: x + w - 48, y: y + 2, w: 44, h: 22, label: 'SMART', on: this.spend === 'smart' }); // (how money is spent: here, beside what it buys)
       if (rep && factory) { const on = !!this.prod.repeat[factory]; this.buttons.push({ id: 'repeat', x: x + w - 112, y: y + 2, w: 62, h: 22, label: on ? 'REPEAT ON' : 'REPEAT OFF', on }); }
@@ -6184,7 +6210,7 @@ export class Game {
         if (this.trayNote === d) { ctx.fillStyle = C.gold; ctx.fillRect(sx, sy, tw, 1); ctx.fillRect(sx, sy + th - 1, tw, 1); ctx.fillRect(sx, sy, 1, th); ctx.fillRect(sx + tw - 1, sy, 1, th); }
       });
       const note = this.trayNote && list.includes(this.trayNote) ? this.trayNote : null;
-      const say = note ? `${note.name.toUpperCase()}: ${this.available(note) ? this.ownName(this.role(note.key, 0), 0).split('. ')[0] : this.tipFor(note)}` : this.tray === 'structure' ? 'PICK ONE, SLIDE IT, TAP BUILD' : 'TAP TO TRAIN, HOLD TO TAKE ONE OFF';
+      const say = note ? `${note.name.toUpperCase()}: ${this.available(note) ? this.ownName(this.role(note.key, 0), 0).split('. ')[0] : this.tipFor(note)}` : this.tray === 'structure' ? 'PICK ONE, SLIDE IT, TAP BUILD' : 'TAP TO TRAIN, HOLD TO UNDO';
       inset(ctx, x + 5, y + h - 14, w - 10, 11, C.screen); text(ctx, fit(say.toUpperCase(), w - 16), x + 8, y + h - 12, note ? C.cream : C.muted);
     }
 
@@ -6301,11 +6327,10 @@ export class Game {
     const ctx = this.ctx;
     if (this.phone) { // a phone: just the next step, one line, for 8 seconds when it's new; then only the radar's gold ring keeps it
       if (this.goalSeen !== open[0][0]) { this.goalSeen = open[0][0]; this.goalAt0 = performance.now(); }
+      this.goalNote = '';
       if (this.banner) { this.goalAt0 = performance.now(); return; } // (one voice at a time: the battle's goal first, then the next step its full 8 seconds)
       if (performance.now() - this.goalAt0 > 8000) { const f = open.find(([, i]) => i >= 0 && this.goals[i][2]?.()); this.goalAt = f ? this.goals[f[1]][2]!() : null; return; }
-      const x0 = 128, x1 = this.FW - MINI.s - 14, lines = wrapTo('NEXT: ' + open[0][0].replace('CLICK SMART (TOP RIGHT)', 'SMART, IN BUILD'), x1 - x0 - 12).slice(0, 2); // (two lines rather than cut short)
-      const w = Math.max(...lines.map((l) => textWidth(l))) + 12, x = Math.round((x0 + x1 - w) / 2);
-      inset(ctx, x, 28, w, 4 + lines.length * 10, C.screen); lines.forEach((l, i) => text(ctx, l, x + 6, 31 + i * 10, C.gold));
+      this.goalNote = open[0][0].replace('CLICK SMART (TOP RIGHT)', 'SMART, IN BUILD'); // (said in the news line, see drawNews)
     } else {
     const w = Math.max(...open.map(([l]) => textWidth(l))) + 26, h = 14 + open.length * 10;
     panel(ctx, 6, 6, w, h);
@@ -6330,12 +6355,12 @@ export class Game {
       text(ctx, word, Math.round(x - textWidth(word) / 2), by - 9, C.gold, 1, C.ink);
       return;
     }
-    const cx = W / 2, cy = H / 2, a = dm.atan2(y - cy, x - cx), t = Math.min((W / 2 - 18) / Math.abs(dm.cos(a) || 1e-6), (H / 2 - 18) / Math.abs(dm.sin(a) || 1e-6)), ax = cx + dm.cos(a) * t, ay = cy + dm.sin(a) * t;
+    const top = this.phone ? 26 : 0, cx = W / 2, cy = (top + H) / 2, a = dm.atan2(y - cy, x - cx), t = Math.min((W / 2 - 18) / Math.abs(dm.cos(a) || 1e-6), ((H - top) / 2 - 18) / Math.abs(dm.sin(a) || 1e-6)), ax = cx + dm.cos(a) * t, ay = cy + dm.sin(a) * t; // (a phone: below its top row, the news line's)
     for (let i = 0; i < 11; i++) for (let j = -i; j <= i; j++) { // a gold arrowhead at the edge, pointing the way
       const bx = ax + dm.cos(a) * (11 - i) * 1.1 - dm.sin(a) * j * 0.75, by2 = ay + dm.sin(a) * (11 - i) * 1.1 + dm.cos(a) * j * 0.75;
       ctx.fillStyle = Math.abs(j) === i ? C.ink : glow; ctx.fillRect(Math.round(bx), Math.round(by2), 1, 1);
     }
-    const lx = Math.round(Math.max(4, Math.min(W - textWidth(word) - 4, ax - dm.cos(a) * 14 - textWidth(word) / 2))), ly = Math.round(Math.max(4, Math.min(H - 10, ay - dm.sin(a) * 14 - 3)));
+    const lx = Math.round(Math.max(4, Math.min(W - textWidth(word) - 4, ax - dm.cos(a) * 14 - textWidth(word) / 2))), ly = Math.round(Math.max(top + 4, Math.min(H - 10, ay - dm.sin(a) * 14 - 3)));
     text(ctx, word, lx, ly, C.gold, 1, C.ink);
     this.arrows.push({ x: ax, y: ay, wx: lx, wy: ly, ww: textWidth(word), at });
   }
@@ -6485,7 +6510,7 @@ export class Game {
       const ready = CHARGE[b.type] && (b.timer ?? 0) >= CHARGE[b.type], herd = b.type === 'empCannon' && this.nations(0), special = CHARGE[b.type] && b.team === 0 ? (ready ? (herd ? 'READY: RIGHT-CLICK A SPOT' : 'READY: RIGHT-CLICK A TARGET') : herd ? `HERD GATHERING ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}%` : `${b.type === 'empCannon' ? 'PULSE' : 'STRIKE'} ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}% CHARGED`)
         : b.type === 'flakTower' && this.onRadar(b.team, ...this.posOf(b)) ? (b.ammo ? 'INTERCEPTOR READY' : 'INTERCEPTOR RELOADING') : '';
       if (special && b.rise >= 1) { text(ctx, special, x, y + 25, ready ? C.bad : C.ok); return; }
-      const mine = q && this.lineQueue(b.type), head = mine?.[0], info = mine ? (head ? `${head.def.name.toUpperCase()} ${head === q[0] ? Math.floor(this.prod.progress(head) * 100) + '%' : 'WAITING'}  +${mine.length - 1}` : this.phone ? 'CHOOSE UNITS IN THE TRAY' : 'CHOOSE UNITS BELOW') : b.type === 'scrapyard' ? 'SALVAGERS UNLOAD HERE' : '';
+      const mine = q && this.lineQueue(b.type), head = mine?.[0], info = mine ? (head ? `${head.def.name.toUpperCase()} ${head === q[0] ? Math.floor(this.prod.progress(head) * 100) + '%' : 'WAITING'}  +${mine.length - 1}` : this.phone ? (this.tray === 'factory' ? '' : 'BUILD: CHOOSE UNITS') : 'CHOOSE UNITS BELOW') : b.type === 'scrapyard' ? 'SALVAGERS UNLOAD HERE' : '';
       text(ctx, info, x, y + 25, C.cream);
       if (q) text(ctx, 'RIGHT-CLICK MAP: RALLY POINT', x, y + 34, C.muted);
       return;
@@ -6562,20 +6587,7 @@ export class Game {
   drawCaption() {
     if (this.bark.t <= 0) return;
     const ctx = this.ctx, who = this.bark.who.toUpperCase() + ': ', line = this.bark.line.toUpperCase();
-    if (this.phone && (line === this.replied.toUpperCase() || this.banner)) return; // (a phone keeps the screen for what matters: a unit's reply is heard, not printed; and nothing talks over the battle's goal)
-    if (this.phone) { // a phone: over the bottom row, clear of the tabs, and wrapped rather than cut off
-      const room = this.FW - 72, rows: string[] = []; let row = who;
-      for (const word of line.split(' ')) { const t = row + (row === who ? '' : ' ') + word; if (textWidth(t) > room - 12 && row !== who) { rows.push(row); row = word; } else row = t; }
-      rows.push(row);
-      if (this.capLine !== line) { this.capLine = line; this.capT = performance.now(); } // two lines at a time, a page every 2.6 seconds: a word, not a wall
-      const page = Math.min(Math.ceil(rows.length / 2) - 1, Math.floor((performance.now() - this.capT) / 2600)), all = rows.length;
-      rows.splice(0, page * 2); rows.length = Math.min(2, rows.length);
-      const w = Math.min(room, Math.max(...rows.map((r) => textWidth(r))) + 12), h = rows.length * 10 + 4, y = this.hudFloor - h - 3;
-      panel(ctx, 6, y, w, h);
-      if (all > 2) for (let k = 0; k * 2 < all; k++) { ctx.fillStyle = k === page ? C.gold : C.metalLL; ctx.fillRect(6 + w - 6 - (Math.ceil(all / 2) - k) * 4, y + h - 3, 2, 1); } // (which page)
-      rows.forEach((r, i) => { if (i === 0 && page === 0) { text(ctx, who, 12, y + 3, C.gold); text(ctx, r.slice(who.length), 12 + textWidth(who), y + 3, C.cream); } else text(ctx, r, 12, y + 3 + i * 10, C.cream); });
-      return;
-    }
+    if (this.phone) return; // (a phone says it in its one news line: see drawNews)
     const w = Math.min(this.FW - SB - 12, textWidth(who + line) + 12), y = this.FH - 18;
     panel(ctx, 6, y, w, 13);
     ctx.save(); ctx.beginPath(); ctx.rect(7, y, w - 2, 13); ctx.clip();
@@ -6885,15 +6897,15 @@ export class Game {
   }
   drawRadio() {
     const r = this.radio; if (!r) return;
-    const ctx = this.ctx, M = this.mouse, W = this.FW - SB, w = Math.min(300, W - 24), clearX = this.hints && this.goals.some((_, i) => !this.goalDone[i]) ? 240 : 6, x = Math.min(W - w - 6, Math.max(clearX, Math.round((W - w) / 2))), lines = wrapTo(r.line.toUpperCase(), w - 16), h = 34 + lines.length * 10 + 20, y = 30;
-    panel(ctx, x, y, w, h);
+    const ctx = this.ctx, M = this.mouse, W = this.FW - SB, w = Math.min(300, W - 24), clearX = this.hints && this.goals.some((_, i) => !this.goalDone[i]) ? 240 : 6, x = Math.min(W - w - 6, Math.max(clearX, Math.round((W - w) / 2))), lines = wrapTo(r.line.toUpperCase(), w - 16), bh = this.phone ? 22 : 16, h = 34 + lines.length * 10 + 4 + bh, y = 30; // (a phone: answers a thumb tall)
+    panel(ctx, x, y, w, h); if (this.phone) this.hudRects.push({ x, y, w, h }); // (a tap on it is its own)
     text(ctx, 'GENERAL ON THE RADIO', x + 8, y + 7, C.gold, 1, C.ink);
     const left = Math.max(0, Math.min(1, r.t / RADIO_T)), bw = 60; // the time left to answer, as a draining bar
     inset(ctx, x + w - 8 - bw, y + 7, bw, 6, C.ink); ctx.fillStyle = left < 0.3 && Math.floor(this.time * 4) % 2 ? C.bad : C.gold; ctx.fillRect(x + w - 7 - bw, y + 8, Math.round((bw - 2) * left), 4);
     lines.forEach((l, i) => text(ctx, l, x + 8, y + 20 + i * 10, C.cream, 1, C.ink));
     const by = y + 24 + lines.length * 10, pw = Math.floor((w - 20) / 2);
     r.picks.forEach((pk, i) => {
-      const b = { id: 'radio:' + i, x: x + 8 + i * (pw + 4), y: by, w: pw, h: 16, label: pk.label };
+      const b = { id: 'radio:' + i, x: x + 8 + i * (pw + 4), y: by, w: pw, h: bh, label: pk.label };
       this.buttons.push(b); const hot = M.x > b.x && M.x < b.x + b.w && M.y > b.y && M.y < b.y + b.h; button(ctx, b, hot, hot && M.down);
     });
     if (r.safe >= 0) { const s = `NO ANSWER: ${r.picks[r.safe].label}`; text(ctx, s, x + w - 8 - textWidth(s), y + h - 9, C.muted, 1, C.ink); }
