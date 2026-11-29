@@ -60,8 +60,10 @@ export class AI {
   cfg: (typeof LEVELS)[Level];
   plan: Plan;
   foe: number;
-  // AUTOPILOT: the player's big call to their own general (the enemy's always uses its own judgement): 'hold' builds up
-  // and sends no attacks, 'own' decides for itself, 'attack' sends everything it has now and keeps pressing
+  // AUTOPILOT: the player's big call to their own general (the enemy's always uses its own judgement). It steers everything,
+  // not just when waves go: 'hold' grows the empire (new hearts sooner, more builders and salvagers, the army guarding all its
+  // land and builders) and sends no attacks; 'own' decides for itself; 'attack' sends every wave as soon as it's ready (it
+  // still pulls back to repair a beaten wave and keeps fresh troops out of a losing fight: feeding them in lost every test)
   stance: 'hold' | 'own' | 'attack' = 'own';
   // 'all' runs a whole side; 'spend' (SMART SPEND) only spends its money: buildings, builders, salvagers and the army's mix, leaving the army's orders to the player
   role: 'all' | 'spend' = 'all';
@@ -85,7 +87,7 @@ export class AI {
   setStance(s: 'hold' | 'own' | 'attack') {
     this.stance = s;
     if (s === 'hold' && this.wave) { const [hx, hy] = this.home(); this.g.orderUnits(this.wave.units.filter((u) => !u.gone), hx * CELL, hy * CELL, false); for (const u of this.wave.units) this.raiders.delete(u); this.wave = null; }
-    if (s === 'attack') this.nextWave = this.t;
+    if (s === 'attack') { this.nextWave = this.t; if (this.wave?.state === 'gather') this.wave.until = this.t; } // (a wave still gathering goes in now)
   }
   // The commander's one-off calls (AUTOPILOT's radio): each is done at once, and the general carries on as before
   nextLine = 0; // when it may lay its next defence line
@@ -213,7 +215,7 @@ export class AI {
   }
 
   private economy() {
-    const g = this.g, p = g.prods[this.me];
+    const g = this.g, p = g.prods[this.me], grow = this.stance === 'hold'; // (AUTOPILOT: told to build up, it grows the empire)
     const sites = g.blds.filter((b) => b.team === this.me && b.rise < 1 && b.dying < 0 && !b.camp && b.type !== 'wall' && !(b.blocked! > g.time)); // (not one its builders found no way to just now) // wall lines are laid by idle builders, block by block
     const crew = g.builders(this.me);
     // every site gets a builder; spare builders help out
@@ -236,18 +238,18 @@ export class AI {
     // pay for one (no more than one every so often: its level sets how often, hubEvery)
     const hubs = this.count('fieldCommand'), hubDue = this.t >= this.nextHub && hubs >= 1 && hubs < Math.round(PLAY / 16) && !sites.some((b) => b.type === 'fieldCommand');
     if (hubDue && p.credits > this.D.fieldCommand.cost + 500) {
-      this.nextHub = this.t + this.cfg.hubEvery * 0.3 * (g.nations(this.me) ? this.landPace : 1);
+      this.nextHub = this.t + this.cfg.hubEvery * (grow ? 0.15 : 0.3) * (g.nations(this.me) ? this.landPace : 1);
       const spot = this.frontier();
       if (spot && g.autoPlace('fieldCommand', this.me, spot[0], spot[1], true)) g.startSite(g.blds[g.blds.length - 1]);
     }
     // while the army is small, soldiers come first and buildings wait their turn
     const armySize = g.strength(g.units.filter((u) => u.team === this.me && u.def.weapon && !u.mother)), small = armySize < this.cfg.wave;
-    const q = p.queues, saving = Math.min(1500, Math.min(sites.reduce((s, b) => s + (g.costOf(b.type) * (1 - b.rise)), 0), 500 + 250 * sites.length) * (small ? 0.3 : 1) + (small ? 0 : Math.min(1000, (next?.cost ?? 0) * 0.5))) + (hubDue && !small ? this.D.fieldCommand.cost + 500 : 0); // sites draw money as they're built, so only a little is set aside for them, and never more than $1,500 however many are under way; a new heart that's due is saved for, so cheap soldiers never starve the land grab
+    const q = p.queues, saving = Math.min(1500, Math.min(sites.reduce((s, b) => s + (g.costOf(b.type) * (1 - b.rise)), 0), 500 + 250 * sites.length) * (small ? 0.3 : 1) + (small ? 0 : Math.min(1000, (next?.cost ?? 0) * 0.5))) + (hubDue && (!small || grow) ? this.D.fieldCommand.cost + 500 : 0); // sites draw money as they're built, so only a little is set aside for them, and never more than $1,500 however many are under way; a new heart that's due is saved for, so cheap soldiers never starve the land grab
     let spare = p.credits - saving; const mine = (k: string) => this.mine(k), i = this.intel;
-    if (g.owns('fieldCommand', this.me) && !q.fieldCommand.length && crew.length < Math.min(12, this.cfg.crew + (this.cfg.salvagers > 2 ? 2 : 1) + Math.min(3, Math.ceil(sites.filter((b) => !crew.some((u) => u.buildSite === b)).length / 2)) + this.count('fieldCommand') - 1) && this.t >= this.nextBuilder) {
-      q.fieldCommand.push({ def: this.D.builder, spent: 0 }); this.nextBuilder = this.t + 45; // lost one? wait before buying another (how many: its base crew, one more per Field Command, and one for every two sites nobody is building, up to three: builders follow the work, not the money in the bank, which it now spends)
+    if (g.owns('fieldCommand', this.me) && !q.fieldCommand.length && crew.length < Math.min(12, this.cfg.crew + (grow ? 2 : 0) + (this.cfg.salvagers > 2 ? 2 : 1) + Math.min(3, Math.ceil(sites.filter((b) => !crew.some((u) => u.buildSite === b)).length / 2)) + this.count('fieldCommand') - 1) && this.t >= this.nextBuilder) {
+      q.fieldCommand.push({ def: this.D.builder, spent: 0 }); this.nextBuilder = this.t + (grow ? 20 : 45); // (building up: lost builders are replaced sooner, or the sites waited on four builders) // lost one? wait before buying another (how many: its base crew, one more per Field Command, and one for every two sites nobody is building, up to three: builders follow the work, not the money in the bank, which it now spends)
     }
-    if (g.owns('scrapyard', this.me) && !q.scrapyard.length && mine('harvester') < this.cfg.salvagers + Math.max(0, this.count('scrapyard') - 2) && this.t >= this.nextSalvager) {
+    if (g.owns('scrapyard', this.me) && !q.scrapyard.length && mine('harvester') < this.cfg.salvagers + (grow ? 2 : 0) + Math.max(0, this.count('scrapyard') - 2) && this.t >= this.nextSalvager) {
       q.scrapyard.push({ def: this.D.harvester, spent: 0 }); this.nextSalvager = this.t + 60; // salvagers come from the scrapyard
     }
     while (g.owns('depot', this.me) && q.depot.length < this.depth('depot')) {
@@ -470,7 +472,7 @@ export class AI {
       const missing = this.needs(d.key).find((k) => !g.owns(k, this.me) && !this.count(k));
       if (missing && this.needs(missing).every((k) => g.owns(k, this.me))) return this.D[missing];
     }
-    if (g.prods[this.me].credits < 3000) return null;
+    if (g.prods[this.me].credits < (this.stance === 'hold' ? 1500 : 3000)) return null; // (AUTOPILOT: building up, it spreads sooner)
     const SPRAWL: [string, number][] = [['barracks', 0.6], ['depot', 0.5], ['guardTower', 1], ['emplacement', 1], ['flakTower', 0.8], ['scrapyard', 0.5], ['workshop', 0.25], ['airfield', 0.3], ['radar', 0.2]];
     const pick = SPRAWL.filter(([k]) => this.needs(k).every((n) => g.owns(n, this.me))).sort((a, b) => this.count(a[0]) / a[1] - this.count(b[0]) / b[1])[0];
     return pick ? this.D[pick[0]] : null;
@@ -555,6 +557,7 @@ export class AI {
     const homeGuard = army.filter((u) => !this.raiders.has(u) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 30);
     const intruder = g.units.find((u) => this.enemy(u.team) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 15);
     if (intruder) g.orderUnits(homeGuard.filter((u) => !u.target), intruder.x, intruder.y, true);
+    if (this.stance === 'hold') this.guardLand(idle);
     // a hub or held site under attack calls for help: the idle troops within reach go to it
     if (this.cfg.tactics && this.t >= this.nextHelp) {
       this.nextHelp = this.t + 5;
@@ -633,6 +636,33 @@ export class AI {
       }
     }
     this.runWave(idle);
+  }
+
+  // AUTOPILOT, building up: the army guards all the land its side holds and its builders, not just the headquarters. Enemy
+  // troops seen there are met by the nearest free troops, enough to beat them (half as strong again, counting by price). Left to the home
+  // guard alone, the enemy picked off every outlying scrapyard and hub while hundreds of troops stood at home.
+  private nextLand = 0;
+  private guardLand(idle: any[]) {
+    const g = this.g, t = g.terrain, own = g.territory.owner;
+    if (this.t < this.nextLand) return;
+    this.nextLand = this.t + 3;
+    const crew = g.builders(this.me), near = (u: any) => own[t.idx(t.cellOf(u.x), t.cellOf(u.y))] === this.me || crew.some((b) => dm.hypot(b.x - u.x, b.y - u.y) < 8 * CELL); // its land, and its builders out past the edge
+    const left = new Set(g.units.filter((u) => this.enemy(u.team) && u.def.weapon && !u.def.air && u.hp > 0 && near(u) && g.seenBy(this.me, u.x, u.y) && !g.hid(u, this.me)));
+    let free = idle.filter((u) => !u.def.air && u.type !== 'scout' && !this.guards.has(u) && !WEAPONS[u.def.weapon].airOnly);
+    const worth = (us: any[]) => us.reduce((s, u) => s + g.costOf(u.type, u.team), 0);
+    for (let k = 0; k < 4 && left.size && free.length; k++) { // up to four groups of intruders at a time
+      const a: any = left.values().next().value, group = [...left].filter((u) => dm.hypot(u.x - a.x, u.y - a.y) < 10 * CELL);
+      for (const u of group) left.delete(u);
+      const x = group.reduce((s, u) => s + u.x, 0) / group.length, y = group.reduce((s, u) => s + u.y, 0) / group.length;
+      const there = g.units.filter((u) => u.team === this.me && u.def.weapon && !u.def.air && (dm.hypot(u.x - x, u.y - y) < 12 * CELL || (u.goal && dm.hypot(u.goal[0] - x, u.goal[1] - y) < 8 * CELL))); // already there, or on the way
+      let need = worth(group) * 1.5 - worth(there);
+      if (need <= 0) continue;
+      const squad: any[] = [];
+      for (const u of free.sort((p, q) => dm.hypot(p.x - x, p.y - y) - dm.hypot(q.x - x, q.y - y))) { if (need <= 0) break; squad.push(u); need -= g.costOf(u.type, u.team); }
+      for (const u of squad) this.raiders.add(u);
+      g.orderUnits(squad, x, y, true, true);
+      free = free.filter((u) => !squad.includes(u));
+    }
   }
 
   // The main army: wait until it's big enough, gather at a staging point short of the target,
