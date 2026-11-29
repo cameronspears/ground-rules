@@ -169,7 +169,8 @@ export function newStats() {
 export type Stats = ReturnType<typeof newStats>;
 const SAVED = ['time', 'stats', 'challenge', 'level', 'mode', 'ally', 'out', 'vx', 'vy', 'goalX', 'goalY', 'divisions', 'divT', 'prods', 'powers', 'seen', 'idleCycle', 'jobSeq', 'waitNo', 'placing', 'selBld', 'buildTab',
   'endCheck', 'vis', 'town', 'fort', 'fallen', 'reshaped', 'strikes', 'shells', 'crates', 'claimT', 'crateT', 'prize', 'prizeT', 'prizeN', 'claims', 'factions', 'stampedes', 'hadHub', 'lastStand', 'raided', 'lastLinked', 'lastHubs', 'cutT',
-  'burning', 'fireT', 'camps', 'marauderT', 'cloakT', 'told', 'goalDone', 'idleCash', 'unlockT', 'okBefore', 'rules', 'endWhy', 'points'];
+  'burning', 'fireT', 'camps', 'marauderT', 'cloakT', 'told', 'goalDone', 'idleCash', 'unlockT', 'okBefore', 'rules', 'endWhy', 'points',
+  'patrols', 'lesson', 'helpT', 'fogT', 'landT', 'sampleAt', 'dangerT', 'danger', 'sighted', 'alertT', 'alertB', 'alertAt', 'chatT', 'radioNext', 'radioCheck', 'askedPrize', 'stampedeFx', 'pings']; // (guards and patrols, the lesson, and the clocks and short memories the rules keep: without them a loaded game plays on differently)
 const ROOMY = 80; // squares a unit must be able to reach for its spot to count as open ground, not a pocket
 // the squares a sight of r squares covers, as offsets (dx, dy, dx, dy ...), made once for each r
 const DISCS: number[][] = [];
@@ -827,7 +828,9 @@ export class Game {
     let skip = false;
     try { skip = sessionStorage.getItem('conquer-skip') === '1'; sessionStorage.removeItem('conquer-skip'); } catch {}
     let chal = ''; try { chal = sessionStorage.getItem('conquer-challenge') ?? ''; sessionStorage.removeItem('conquer-challenge'); } catch {}
+    let learn = false; try { learn = sessionStorage.getItem('conquer-learn') === '1'; sessionStorage.removeItem('conquer-learn'); } catch {}
     if (chal) this.menu('challenge:' + chal); // (a challenge started or restarted, once the map was made again)
+    else if (learn) this.menu('learn'); // (the lesson, picked from the Wild West's front page)
     else if (skip) this.menu('deploy'); // 'restart' goes straight back into battle
     try { const tab = sessionStorage.getItem('conquer-records'); sessionStorage.removeItem('conquer-records'); if (tab) this.service.view = tab === 'restored' ? { tab: 'overview', sel: 0, keep: { step: 'said', text: 'BACKUP RESTORED. WELCOME BACK, COMMANDER.', t: this.time } } : { tab: tab as View['tab'], sel: 0 }; } catch {} // (back where you were after a new paint or a restore)
   }
@@ -1127,11 +1130,12 @@ export class Game {
     this.applyGround(s); // (again: setting up the map's sites and bridges marked it)
     this.factions = (Array.isArray(s.G.factions) && s.G.factions.length ? s.G.factions : [0, 1, 2, 3, 4, 5].map(() => 'army')).map((v: string) => sideFor(v, WEST)); // (before the units: their numbers depend on it; a save from before sides is all army)
     const units = new Map<number, Unit>();
-    this.units = s.U.map((f: any) => { if (!DEFS[RETIRED[f.type] ?? f.type]) throw new Error('unknown unit ' + f.type); f.type = RETIRED[f.type] ?? f.type; const u = new Unit(f.type, this.unitDef(f.type, f.team), f.team, 0, 0); units.set(f.id, u); return u; });
+    this.units = s.U.map((f: any) => { if (!(DEFS[RETIRED[f.type] ?? f.type] ?? SDEFS[f.type])) throw new Error('unknown unit ' + f.type); f.type = RETIRED[f.type] ?? f.type; const u = new Unit(f.type, this.unitDef(f.type, f.team), f.team, 0, 0); units.set(f.id, u); return u; });
     nextId = Math.max(nextId, ...s.U.map((f: any) => f.id + 1));
     this.blds = s.B.map(() => ({}));
     const { dec, fill } = decoder(this.codec(units));
     s.U.forEach((f: any, i: number) => fill(this.units[i], f));
+    for (const u of this.units) this.droneDef(u); // (a Hive's drones keep their own payload: the save leaves out the def)
     s.B.forEach((f: any, i: number) => fill(this.blds[i], f));
     for (const k of SAVED) if (k in s.G) me[k] = dec(s.G[k]);
     this.stats = { ...newStats(), ...this.stats }; // (a save from before a number was counted)
@@ -1149,7 +1153,8 @@ export class Game {
     t.trees.forEach(([x, y], i) => { if (present[i] || t.type[t.idx(t.cellOf(x), t.cellOf(y))] === T.WATER) return; const s2 = this.treeLooks[this.treeLook(i, x, y)].fall[i % 4][2], st = this.stumpLook, [sx, sy] = toScreen(x, y); t.stamp(Math.round(sx), Math.round(sy), (ctx, px, py) => { ctx.drawImage(s2.img, Math.round(px - s2.ax), Math.round(py - s2.ay)); ctx.drawImage(st.img, Math.round(px - st.ax), Math.round(py - st.ay)); }); });
     for (const o of t.oil) if (o.found) t.oilPool(o.cx, o.cy, o.big);
     if (this.reshaped.size) this.repaintSquares([...this.reshaped.keys()], this.fallen);
-    this.landT = 0; this.nextAuto = this.stats.time + AUTOSAVE; this.state = 'play'; this.ticking = null; this.shownAt = 0;
+    this.updateLand(); // (the borders as they stood, worked out before play resumes: done after, all your ground lit up as newly won)
+    this.nextAuto = this.stats.time + AUTOSAVE; this.state = 'play'; this.ticking = null; this.shownAt = 0;
     this.banner = { title: 'GAME LOADED', sub: `MINUTE ${Math.floor(this.stats.time / 60)}`, t: 3, c: C.cream };
   }
   async saveGame(slot: Slot) {
@@ -1499,6 +1504,10 @@ export class Game {
     audio.start(); if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
     if (id === 'seed') { this.seedEdit = this.seedEdit === null ? '' : this.seedEdit; return; }
     this.seedEdit = null;
+    if (id === 'learn' && WEST) { // the lesson is always Standard: the Wild West's map is its own, so a fresh Standard page first. Your own settings come back when you leave it (quit)
+      try { if (!sessionStorage.getItem('conquer-restore')) sessionStorage.setItem('conquer-restore', JSON.stringify({ rules: this.setting('rules', 'standard'), players: String(storedPlayers()) })); sessionStorage.setItem('conquer-learn', '1'); } catch {}
+      this.store('rules', 'standard'); location.reload(); return;
+    }
     if (id === 'learn') { this.level = 'easy'; this.rules = 'standard'; this.lesson = { step: 0, t: this.time }; this.menu('deploy'); return; } // a guided first game against an easy enemy that waits
     if (id === 'skipLesson') { this.lesson = null; return; }
     if (id.startsWith('challenge:')) { // a challenge battle: a Standard one-on-one with its own enemy and rules, at the usual $6,000
@@ -1557,8 +1566,13 @@ export class Game {
         sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : '');
         if (id === 'restart') sessionStorage.setItem('conquer-seed', this.seed); // (the same battle again: the same map)
         if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); // (a challenge restarts as itself)
-        const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge: your own settings again)
-        if (back) { const r = JSON.parse(back); this.store('rules', r.rules); this.store('players', r.players); sessionStorage.removeItem('conquer-restore'); }
+        if (id === 'restart' && !this.challenge) { // the same battle again: its own mode, enemy and sides, which a loaded save brought and the settings may not say. Your own settings come back when you leave it (quit)
+          const now: Record<string, string> = { rules: this.rules, level: this.level, side: this.factions[0] ?? this.side, foe: this.factions[1] ?? this.foe, mode: this.mode };
+          if (Object.entries(now).some(([k, v]) => this.setting(k, '') !== v) && !sessionStorage.getItem('conquer-restore')) sessionStorage.setItem('conquer-restore', JSON.stringify({ players: String(storedPlayers()), ...Object.fromEntries(Object.keys(now).map((k) => [k, this.setting(k, '')])) }));
+          for (const [k, v] of Object.entries(now)) this.store(k, v);
+        }
+        const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge or a restarted save: your own settings again)
+        if (back) { const r = JSON.parse(back); for (const [k, v] of Object.entries(r)) if (typeof v === 'string' && v) this.store(k, v); sessionStorage.removeItem('conquer-restore'); }
       } catch {}
       location.reload();
     }
@@ -3010,6 +3024,7 @@ export class Game {
   }
   swarm(team: number) { if (!this.factions.length) this.setFactions(); return this.factions[team] === 'swarm'; }
   unitDef(type: string, team: number) { return (this.swarm(team) ? SDEFS : DEFS)[type]; }
+  droneDef(u: Unit) { const kind = u.type === 'drone' && u.mother ? NESTS[u.mother.type]?.drone : undefined; if (kind) u.def = SDEFS[kind]; } // SWARM: a drone's numbers come from who launched it (the Hive's carry a payload that breaks buildings)
   strength(us: Unit[], team = -1) { return team >= 0 ? (this.swarm(team) ? PRICE : 1) : us.reduce((n, u) => n + (this.swarm(u.team) ? PRICE : 1), 0); } // an army's size as the army counts it (a Swarm unit is two thirds of one); with no units, one unit of that team's
   seats(u: Unit) { return (this.swarm(u.team) ? SWARM_SEATS[u.type] : undefined) ?? SEATS[u.type] ?? 0; }
   catalog(team: number) { return this.swarm(team) ? SDEF : DEF; }
@@ -3256,7 +3271,7 @@ export class Game {
 
   // SWARM: a drone truck sends out the drones it has home at what it's fighting, and turns the ones already out on it
   release(u: Unit, t: Unit | Bld) {
-    for (; u.nest > 0; u.nest--) { const d = this.addUnit('drone', u.team, u.x + (fx() - 0.5) * 12, u.y + (fx() - 0.5) * 12), kind = NESTS[u.type]?.drone; if (kind) d.def = SDEFS[kind]; d.mother = u; d.heading = d.tHead = u.heading; }
+    for (; u.nest > 0; u.nest--) { const d = this.addUnit('drone', u.team, u.x + (fx() - 0.5) * 12, u.y + (fx() - 0.5) * 12); d.mother = u; this.droneDef(d); d.heading = d.tHead = u.heading; }
     for (const d of this.units) if (d.mother === u && (!d.target || !d.forced)) { d.target = t; d.forced = true; d.idleT = 0; }
   }
   // SWARM: drones fall with their carrier (a drone truck or the Hive), keep within its tether of it, and fly home and
@@ -5723,6 +5738,7 @@ export class Game {
     if ((this.state === 'won' || this.state === 'lost') && !S.report) {
       const r = recordBattle(S.career, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1), S.during);
       S.career = r.c; S.report = { battle: r.battle, rankWas: r.rankWas, at: this.time };
+      forgetSave('auto'); // (a finished battle is no battle to carry on: CONTINUE offered it, and winning it again counted twice)
       const info = this.battleInfo(), real = this.stats.time / (this.R.pace ?? 1), os = ordersNow(r.c, this.stats, info, this.state, real); // orders a win completes, and any medal they complete (FULL WEEK, DUTY CALLS)
       if (os.length) { orderDone(r.c, os); const more = earnedNow(r.c, { st: this.stats, info, c: r.c, end: this.state, real }); if (more.length) { award(r.c, more); r.battle.medals.push(...more); r.battle.xp += more.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0); } }
       const done = [...S.orders, ...os]; if (done.length) { r.battle.orders = done; r.battle.xp += done.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0); saveCareer(r.c); }
