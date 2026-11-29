@@ -26,7 +26,7 @@ import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
 import { C, panel, rivets, inset, button, Button, cursor, bar, glass, plate } from './ui';
 import { MainSide, type Internals } from './split';
-import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo } from './career';
+import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, MEDAL_XP, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo } from './career';
 import { CHALLENGE, CHALLENGES, RIVALS, graded } from './challenges';
 import { type View, type Toast, type Host, drawRecords, drawToasts, drawNote, commander, chart, medalIcon, insignia, num } from './records';
 import { hillRows } from './hills';
@@ -1217,7 +1217,7 @@ export class Game {
         if (this.state === 'title' && this.titlePage === 'home' && !this.service.view && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { const order = Object.keys(MODES); this.menu('mode:' + order[(order.indexOf(this.rules) + order.length + (e.code === 'ArrowRight' ? 1 : -1)) % order.length]); }
         if (e.code === 'ArrowDown') { this.menuHot = (this.menuHot + 1) % n; audio.blip(); }
         if (e.code === 'ArrowUp') { this.menuHot = (this.menuHot + n - 1) % n; audio.blip(); }
-        if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); this.menu(this.menuItems[this.menuHot].id); }
+        if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); const m = this.menuItems[Math.min(this.menuHot, n - 1)]; if (m) this.menu(m.id); } // (the lit one may be from a longer menu)
         if ((e.code === 'Escape' || e.code === 'KeyP') && this.state === 'paused') this.menu('resume');
         if ((e.code === 'Escape' || e.code === 'Backspace') && this.state === 'title' && this.titlePage === 'setup') this.menu('home');
         return;
@@ -1341,7 +1341,10 @@ export class Game {
     if (id === 'skipLesson') { this.lesson = null; return; }
     if (id.startsWith('challenge:')) { // a challenge battle: a Standard one-on-one with its own enemy and rules, at the usual $6,000
       const ch = CHALLENGE[id.slice(10)]; if (!ch) return;
-      if (WEST || storedPlayers() !== 2) { this.store('rules', 'standard'); this.store('players', '2'); try { sessionStorage.setItem('conquer-challenge', ch.id); } catch {} location.reload(); return; } // (a Standard two-side map first)
+      if (WEST || storedPlayers() !== 2 || this.state !== 'title') { // a fresh Standard two-side map first (from the end screen too: the finished battle mustn't carry on). Your own settings come back when you leave it (quit)
+        try { if (!sessionStorage.getItem('conquer-restore')) sessionStorage.setItem('conquer-restore', JSON.stringify({ rules: this.setting('rules', 'standard'), players: String(storedPlayers()) })); sessionStorage.setItem('conquer-challenge', ch.id); } catch {}
+        this.store('rules', 'standard'); this.store('players', '2'); location.reload(); return;
+      }
       this.service.view = null; this.challenge = ch.id; this.rules = 'standard'; this.level = ch.level; this.plan = ch.plan; this.money = 6000; this.lesson = null;
       this.menu('deploy'); return;
     }
@@ -1387,7 +1390,16 @@ export class Game {
       try { sessionStorage.setItem('conquer-load', slot); sessionStorage.setItem('conquer-seed', String(m.seed)); } catch {}
       location.reload(); return;
     }
-    if (id === 'restart' || id === 'quit') { try { sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : ''); if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); } catch {} location.reload(); } // (a challenge restarts as itself)
+    if (id === 'restart' || id === 'quit') {
+      if ((this.state === 'play' || this.state === 'paused') && this.stats.time > 180 && this.rules !== 'sandbox') { this.service.career.streak = 0; saveCareer(this.service.career); } // (walking away from a battle ends a winning streak, as losing it would)
+      try {
+        sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : '');
+        if (id === 'restart' && this.challenge) sessionStorage.setItem('conquer-challenge', this.challenge); // (a challenge restarts as itself)
+        const back = id === 'quit' && sessionStorage.getItem('conquer-restore'); // (leaving a challenge: your own settings again)
+        if (back) { const r = JSON.parse(back); this.store('rules', r.rules); this.store('players', r.players); sessionStorage.removeItem('conquer-restore'); }
+      } catch {}
+      location.reload();
+    }
   }
 
   // ------------------------------------------------------------------ orders
@@ -2199,7 +2211,7 @@ export class Game {
     if (u.type === 'colossus' && u.moving) { // too big to stop for anything on the ground
       const under: Unit[] = [];
       this.near(u.x, u.y, 30, (o) => { if (!o.def.air && !o.ride && o.type !== 'colossus' && (!o.def.vehicle || u.type === 'colossus') && this.hostile(u.team, o.team) && dm.hypot(o.x - u.x, o.y - u.y) < u.def.radius) under.push(o); });
-      for (const o of under) { if (o.def.vehicle) this.damage(o, 500 * dt, u.team, u); else this.killUnit(o); }
+      for (const o of under) { if (o.def.vehicle) this.damage(o, 500 * dt, u.team, u); else { if (u.team === 0) this.tallyKill(o, u); this.killUnit(o); } } // (crushed underfoot: the Colossus's kill)
     }
     if (d.vehicle && !d.air && u.moving && (u.dust -= dt) <= 0) {
       u.dust = 0.12;
@@ -3231,15 +3243,21 @@ export class Game {
       if (t.hp <= 0) { if (team === 0 && this.hostile(0, t.team)) this.tallyKill(t, src); this.killUnit(t); }
     } else if (t.hp <= 0 && t.dying < 0) {
       t.dying = 0; t.hp = 0;
-      if (team === 0) { const st = this.stats; if (t.type === 'dam') st.dams++; else if (t.type === 'bridge') st.bridges++; else if (t.type === 'fieldCommand' && this.hostile(0, t.team)) st.hearts++; }
+      this.razedBy(t, team);
       if (t === this.selBld) this.selBld = null;
       if (t.team === 0) this.bark = { who: 'Base', line: `We've lost the ${t.name}!`, t: 3 };
       else if (team === 0) this.bark = { who: 'Field report', line: `Enemy ${t.name} destroyed.`, t: 3 }; // only what your side destroyed: every building falling anywhere was reported, even out in the fog
     }
   }
 
+  // A building brought down by a side: yours count (enemy buildings razed, dams and bridges blown, Field Commands felled)
+  razedBy(b: Bld, team: number) {
+    if (team !== 0) return;
+    const st = this.stats; if (b.type === 'dam') st.dams++; else if (b.type === 'bridge') st.bridges++; else if (this.hostile(0, b.team)) { st.razed[0]++; if (b.type === 'fieldCommand') st.hearts++; }
+  }
   // One of yours destroyed an enemy: by what, and the battle's best unit so far
-  tallyKill(t: Unit, src: Unit | Bld) {
+  tallyKill(t: Unit, src: Unit | Bld | null) {
+    if (t.mother) return; // (a drone: a Hive makes them back endlessly, so they'd farm kills)
     const st = this.stats; st.slain[t.type] = (st.slain[t.type] ?? 0) + 1;
     const by = src && this.isUnit(src) && src.mother ? src.mother : src; if (!by) return; // (a drone's kill is its truck's or hive's)
     st.kills[by.type] = (st.kills[by.type] ?? 0) + 1;
@@ -3346,7 +3364,7 @@ export class Game {
           else this.bark = { who: m.emp ? 'EMP Cannon' : 'Orbital Uplink', line: m.emp ? 'Our pulse was shot down.' : 'Our strike was intercepted.', t: 3 };
         }
       }
-      if (f >= 1 && !m.done) { m.done = true; if (m.emp) this.pulse(m.tx, m.ty); else this.detonate(m.tx, m.ty); }
+      if (f >= 1 && !m.done) { m.done = true; if (m.emp) this.pulse(m.tx, m.ty); else this.detonate(m.tx, m.ty, m.team); }
     }
     this.strikes = this.strikes.filter((m) => !m.done);
   }
@@ -3355,14 +3373,14 @@ export class Game {
     return [ax + (bx - ax) * f, ay + (by - ay) * f - dm.sin(f * Math.PI) * Math.min(700, dm.hypot(bx - ax, by - ay) * 0.5)];
   }
   // An orbital strike lands: everything within five cells is hurt, friend or foe.
-  detonate(gx: number, gy: number) {
+  detonate(gx: number, gy: number, team = -1) { // team: whose strike it was (what it destroys is theirs)
     const R = 5 * CELL, [sx, sy] = this.scr({ x: gx, y: gy });
     for (let i = 0; i < 18; i++) this.blasts.push({ x: sx + (fx() - 0.5) * 110, y: sy - fx() * 70, t: -fx() * 0.6, size: 16 + fx() * 16 });
     this.quake(1.6, sx, sy); audio.explosion(gx, gy, 3);
     const hit: Unit[] = [];
     this.near(gx, gy, R + 30, (u) => { if (dm.hypot(u.x - gx, u.y - gy) < R) hit.push(u); });
-    for (const u of hit) if (this.alive(u)) { u.hp -= 800 * (1 - dm.hypot(u.x - gx, u.y - gy) / R * 0.5); if (u.hp <= 0) this.killUnit(u); }
-    for (const o of [...this.blds]) if (o.max > 0 && o.dying < 0 && this.reach(gx, gy, o) < R) { o.hp -= 2600; if (o.hp <= 0) { o.hp = 0; o.dying = 0; } }
+    for (const u of hit) if (this.alive(u)) { u.hp -= 800 * (1 - dm.hypot(u.x - gx, u.y - gy) / R * 0.5); if (u.hp <= 0) { if (team === 0 && this.hostile(0, u.team)) this.tallyKill(u, null); this.killUnit(u); } }
+    for (const o of [...this.blds]) if (o.max > 0 && o.dying < 0 && this.reach(gx, gy, o) < R) { o.hp -= 2600; if (o.hp <= 0) { o.hp = 0; o.dying = 0; this.razedBy(o, team); } }
     this.scorch(sx, sy, 50); this.knockTrees(gx, gy, R + 20);
     for (let i = 0; i < 5; i++) this.fires.push({ x: sx + (fx() - 0.5) * 80, y: sy + (fx() - 0.5) * 40, t: 20 + fx() * 20, s: 10 });
   }
@@ -3440,8 +3458,7 @@ export class Game {
     const boom = BOOM[b.type]; // fuel goes up, and can set off what's next to them
     if (boom) this.blowUp((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, boom[0], boom[1]);
     if (DEF[b.type]) this.leaveScrap((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, DEF[b.type].cost * 0.3, Math.ceil(Math.max(b.w, b.h) / 2));
-    if (this.hostile(0, b.team)) this.stats.razed[0]++; // enemy buildings brought down
-    else if (b.team === 0 && b.max > 0 && b.type !== 'wall') this.stats.bldsLost++;
+    if (b.team === 0 && b.max > 0 && b.type !== 'wall') this.stats.bldsLost++;
     for (let y = b.cy; y < b.cy + b.h; y++) for (let x = b.cx; x < b.cx + b.w; x++) this.terrain.occupied[this.terrain.idx(x, y)] = 0;
     this.terrain.changed(b.cx, b.cy, b.cx + b.w - 1, b.cy + b.h - 1);
     if (this.terrain.type[this.terrain.idx(b.cx, b.cy)] === T.WATER) return; // under a flood: the rubble sinks out of sight
@@ -5195,13 +5212,13 @@ export class Game {
     const hot = items[this.menuHot];
     if (this.titlePage === 'setup') {
       const rows = items.filter((m) => m.id !== 'home' && m.id !== 'deploy'), pw = Math.min(this.FW - 16, 300), ph = 17 + rows.length * 16 + 3 * 5;
-      const y = Math.max(12, Math.round((this.FH - (66 + ph + 8 + noteH + 10 + bh)) / 2)), px = Math.round((this.FW - pw) / 2);
-      this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.26));
-      this.logo(y);
-      this.drawSettings(rows, px, y + 66, pw);
-      plate(ctx, `SETTINGS: ${this.R.name}`, px + 8, y + 61);
+      const top = this.FH - 20 >= 66 + ph + 8 + noteH + 10 + bh ? 66 : 12; // (a short screen: no logo, so BACK and START stay on it)
+      const y = Math.max(top === 66 ? 12 : 4, Math.round((this.FH - (top + ph + 8 + noteH + 10 + bh)) / 2)), px = Math.round((this.FW - pw) / 2);
+      if (top === 66) { this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.26)); this.logo(y); }
+      this.drawSettings(rows, px, y + top, pw);
+      plate(ctx, `SETTINGS: ${this.R.name}`, px + 8, y + top - 5);
       this.cardRow = [px, pw];
-      let yy = y + 66 + ph + 8;
+      let yy = y + top + ph + 8;
       this.cardNote(hot?.note || '', C.gold, yy, noteH); yy += noteH + 10;
       const bw = Math.floor((pw - L.gap) / 2);
       this.bigButton(items.find((m) => m.id === 'home')!, px, yy, bw, bh, false);
@@ -5312,7 +5329,7 @@ export class Game {
   }
   // The modes, all in view at once: a card each (see drawCard), as many in a row as fit, the rows evened out.
   cardLayout() {
-    const n = Object.keys(MODES).length, cw = 104, ch = 96, gap = 6, fit = Math.max(1, Math.min(n, Math.floor((this.FW - 10 + gap) / (cw + gap)))), rows = Math.ceil(n / fit), cols = Math.ceil(n / rows), rw = cols * (cw + gap) - gap;
+    const n0 = Object.keys(MODES).length, cw = Math.max(98, Math.min(104, Math.floor((this.FW - 10 + 6) / n0) - 6)), n = n0, ch = 96, gap = 6, fit = Math.max(1, Math.min(n, Math.floor((this.FW - 10 + gap) / (cw + gap)))), rows = Math.ceil(n / fit), cols = Math.ceil(n / rows), rw = cols * (cw + gap) - gap; // (cards a little narrower rather than a second row: two rows ran the page off a small screen)
     return { cw, ch, gap, rows, cols, rw, x0: Math.round((this.FW - rw) / 2) };
   }
   // The one picked stands up, lit in its colour; the rest sit back, a little dimmer, until pointed at. Returns the one pointed at.
@@ -5478,7 +5495,7 @@ export class Game {
     if (rep) {
       const f = Math.min(1, Math.max(0, (this.time - rep.at - 0.6) / 1.6)), cwid = Math.round(W * 0.56), now = rankOf(S.career.xp - rep.battle.xp * (1 - f));
       commander(H, S.career, x0 + 6, sy + 5, cwid - 12, rep.battle.xp, f);
-      const opened = [...CHALLENGES, ...RIVALS].filter((ch) => rep.battle.medals.includes(ch.unlock) || (ch.unlock === this.challenge && rep.battle.chal?.grade && rep.battle.chal.better)); // (a new challenge, or the next rival)
+      const opened = [...CHALLENGES, ...RIVALS].filter((ch) => rep.battle.medals.includes(ch.unlock) || (ch.unlock === this.challenge && rep.battle.chal?.first)); // (a new challenge, or the next rival)
       const gift = [...rep.battle.medals.flatMap((id) => rewardsOf(id)), ...RANKS.map((_, i) => i).filter((i) => i > rep.rankWas && i <= now).flatMap((i) => rewardsOf(undefined, i)), ...opened.map((ch) => ({ name: (ch.rival ? 'RIVAL ' : 'CHALLENGE ') + ch.name }))];
       const line = now > rep.rankWas ? `PROMOTED TO ${RANKS[now]}!${gift.length ? '  NEW: ' + gift.map((g) => g.name).join(', ') : ''}` : gift.length ? `UNLOCKED: ${gift.map((g) => g.name).join(', ')} (SERVICE RECORD, ARMOURY)` : rep.battle.xp ? `+${num(rep.battle.xp * f)} XP` : 'SANDBOX: NO EXPERIENCE OR MEDALS';
       text(ctx, line, x0 + 8, sy + 49, now > rep.rankWas || gift.length ? (Math.floor(this.time * 3) % 2 ? C.gold : C.cream) : C.gold, 1, C.ink);
@@ -5514,7 +5531,7 @@ export class Game {
     if (ch.rival) return won ? 'BEATEN!' : 'NOT THIS TIME';
     return g.grade ? `${['', 'BRONZE', 'SILVER', 'GOLD'][g.grade]} ${clockOf(g.score)}${best ? ' (BEST)' : ''}` : 'NO MEDAL';
   }
-  battleInfo() { return { rules: this.rules, level: this.level, side: this.factions[0] ?? 'army', players: this.players, lesson: this.learned(), challenge: this.challenge }; }
+  battleInfo() { return { rules: this.rules, level: this.level, side: this.factions[0] ?? 'army', players: this.players, lesson: this.learned(), challenge: this.challenge, mode: this.players === 4 ? this.mode : 'ffa' }; }
   // Each frame on the page: once a second in a battle, any medal just earned (kept at once, with a toast); as it ends,
   // the battle into the record. (Never in the rules: they never draw.)
   serviceTick() {
@@ -5530,9 +5547,11 @@ export class Game {
     if ((this.state === 'won' || this.state === 'lost') && !S.report) {
       const r = recordBattle(S.career, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1), S.during);
       S.career = r.c; S.report = { battle: r.battle, rankWas: r.rankWas, at: this.time };
-      const os = ordersNow(r.c, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1)); if (os.length) orderDone(r.c, os); // (orders a win completes)
+      const info = this.battleInfo(), real = this.stats.time / (this.R.pace ?? 1), os = ordersNow(r.c, this.stats, info, this.state, real); // orders a win completes, and any medal they complete (FULL WEEK, DUTY CALLS)
+      if (os.length) { orderDone(r.c, os); const more = earnedNow(r.c, { st: this.stats, info, c: r.c, end: this.state, real }); if (more.length) { award(r.c, more); r.battle.medals.push(...more); r.battle.xp += more.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0); } }
+      const done = [...S.orders, ...os]; if (done.length) { r.battle.orders = done; r.battle.xp += done.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0); saveCareer(r.c); }
       S.report.rankWas = rankOf(r.c.xp - r.battle.xp); // (from before everything this battle earned, orders included)
-      const done = [...S.orders, ...os]; if (done.length) { r.battle.orders = done; r.battle.xp += os.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0) + S.orders.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0); saveCareer(r.c); }
+      this.menuHot = 0; // (the end screen's menu: its first item lit, whatever was lit on the way in)
       if (r.battle.medals.length > S.during.length) setTimeout(() => audio.medal(), 900);
     }
   }
@@ -5553,7 +5572,7 @@ export class Game {
   // On the title: your rank and medals, top left; a click opens the service record
   serviceChip() {
     const ctx = this.ctx, c = this.service.career, r = rankOf(c.xp), n = Object.keys(c.medals).length, fresh = n - c.seen, M = this.mouse;
-    const od = c.orders.week === weekNo() ? c.orders.done.length : 0, sub = `${n}/${MEDALS.length} MEDALS${fresh > 0 ? `  ${fresh} NEW` : ''}  ORDERS ${od}/3`, x = 6, y = 6, h = 30, w = 42 + Math.max(textWidth(RANKS[r]), textWidth(sub)), hot = M.hx >= x && M.hx < x + w && M.hy >= y && M.hy < y + h;
+    const od = c.orders.week === weekNo() ? c.orders.done.length : 0, room = (this.FW - textWidth('GROUND RULES', 4)) / 2 - 56, sub = [`${n}/${MEDALS.length} MEDALS`, fresh > 0 ? `${fresh} NEW` : '', `ORDERS ${od}/3`].filter(Boolean).reduce((a, w) => (textWidth(a + '  ' + w) <= room ? a + '  ' + w : a)), x = 6, y = 6, h = 30, w = 42 + Math.max(textWidth(RANKS[r]), textWidth(sub)), hot = M.hx >= x && M.hx < x + w && M.hy >= y && M.hy < y + h; // (sub: as much as fits beside the logo)
     this.menuRects.push({ id: 'records', x, y, w, h });
     panel(ctx, x, y, w, h); inset(ctx, x + 3, y + 3, 28, 24, '#1a1c22'); insignia(ctx, r, x + 6, y + 6);
     text(ctx, RANKS[r], x + 36, y + 6, hot ? C.gold : C.cream, 1, C.ink);
