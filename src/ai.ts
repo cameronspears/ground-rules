@@ -536,11 +536,11 @@ export class AI {
     // that ended. (Left marked, it was never given another order: heavy units stood idle for fifteen minutes.)
     const busy = new Set([...(this.wave?.units ?? []), ...(this.clearing?.units ?? []), ...(this.raid?.units ?? [])]);
     for (const u of this.raiders) if (u.gone || (!busy.has(u) && !u.goal && !u.path.length && !u.target)) this.raiders.delete(u);
-    for (const u of this.told) if (u.gone || (!u.goal && !u.path.length && !u.target)) this.told.delete(u); // (done with your order: back in its hands)
+    for (const u of this.told) if (u.gone || (!u.goal && !u.path.length && !u.target && !u.ride)) this.told.delete(u); // (done with your order: back in its hands)
     this.aim(army);
-    const idle = army.filter((u) => !u.goal && !u.path.length && !(u.forced && !this.aimed.has(u)) && !this.raiders.has(u));
+    const idle = army.filter((u) => !u.goal && !u.path.length && !u.ride && !this.told.has(u) && !(u.forced && !this.aimed.has(u)) && !this.raiders.has(u)); // (a soldier riding a vehicle has no destination of its own, but isn't idle: AUTOPILOT took yours off their march)
     // defend with the units at home; an attack under way keeps going
-    const homeGuard = army.filter((u) => !this.raiders.has(u) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 30);
+    const homeGuard = army.filter((u) => !this.raiders.has(u) && !this.told.has(u) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 30); // (not one you've given an order: AUTOPILOT)
     const intruder = g.units.find((u) => this.enemy(u.team) && dm.hypot(u.x / CELL - hx, u.y / CELL - hy) < 15);
     if (intruder) g.orderUnits(homeGuard.filter((u) => !u.target), intruder.x, intruder.y, true);
     // An enemy force sighted near one of its hubs: the troops standing there charge it together. Troops standing still lose
@@ -804,7 +804,7 @@ export class AI {
   // Gunships raid the economy where there's least flak, and come home to repair when hurt.
   private airRaid(idle: any[]) {
     const g = this.g, [hx, hy] = this.home();
-    for (const u of g.units) if (u.team === this.me && u.type === 'gunship' && u.hp < u.def.hp * 0.4 && u.goal && u.amove) g.orderUnits([u], hx * CELL, hy * CELL, false);
+    for (const u of g.units) if (u.team === this.me && u.type === 'gunship' && u.hp < u.def.hp * 0.4 && u.goal && u.amove && !this.told.has(u)) g.orderUnits([u], hx * CELL, hy * CELL, false);
     const bombers = idle.filter((u) => u.type === 'bomber' && u.hp > u.def.hp * 0.7);
     if (bombers.length >= 2 && this.t >= this.nextBomb) {
       this.nextBomb = this.t + 60;

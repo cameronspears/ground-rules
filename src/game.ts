@@ -2227,7 +2227,7 @@ export class Game {
       if (w.released) u.gather = null;
       else {
         if (w.first < 0) w.first = this.time;
-        const alive = w.members.filter((m) => this.alive(m));
+        const alive = w.members.filter((m) => this.alive(m) && m.gather === w); // (only those still with it: one you've ordered elsewhere since isn't pulled back)
         if (alive.every((m) => !m.ride && !m.goal && !m.path.length) || this.time - w.first > 40) { w.released = true; this.orderUnits(alive.filter((m) => !m.ride), w.go[0], w.go[1], true, true); }
       }
     }
