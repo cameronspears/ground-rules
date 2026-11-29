@@ -104,18 +104,28 @@ export class SpriteBatch implements Paint {
     this.setup();
   }
 
+  protected compile(vs: string, fs: string) {
+    const gl = this.gl, p = gl.createProgram()!;
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
+      const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p); return p;
+  }
+  // the off-screen layer shadows are laid into, resized to the screen when it changes
+  protected sizeShadowLayer(w: number, h: number) {
+    if (this.fboW === w && this.fboH === h) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.fboTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
+    this.fboW = w; this.fboH = h;
+  }
+
   protected setup() {
     const gl = this.gl;
-    const compile = (vs: string, fs: string) => {
-      const p = gl.createProgram()!;
-      for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
-        const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
-        gl.attachShader(p, s);
-      }
-      gl.linkProgram(p); return p;
-    };
-    this.prog = compile(VS, FS); this.prog2 = compile(VS2, FS2);
+    this.prog = this.compile(VS, FS); this.prog2 = this.compile(VS2, FS2);
     const corners = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
     this.vao = gl.createVertexArray()!; gl.bindVertexArray(this.vao);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -271,12 +281,7 @@ export class SpriteBatch implements Paint {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex); gl.uniform1i(gl.getUniformLocation(this.prog, 'sheets'), 0);
     gl.bindVertexArray(this.vao);
     if (this.ns && shadowAlpha > 0) {
-      if (this.fboW !== w || this.fboH !== h) {
-        gl.bindTexture(gl.TEXTURE_2D, this.fboTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
-        this.fboW = w; this.fboH = h;
-      }
+      this.sizeShadowLayer(w, h);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex);
       this.drawList(this.shadows, this.ns);

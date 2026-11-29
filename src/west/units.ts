@@ -3,7 +3,7 @@
 import { VB, TEAM, TEAM_D, TEAM_L, ModelDef } from '../models';
 import { hash3 } from '../hash';
 import { tower, crates } from '../art';
-import { animate, pose, swing, turn } from './pose';
+import { animate, pose, swing, turn, line } from './pose';
 
 const SKIN = 0xc8946c, BOOT = 0x2a2622, STOCK = 0x5a4630, GUN = 0x4a4d50;
 // A walker's two legs (boots and trousers, at x 1, z 0 and 2), one forward as the other goes back
@@ -49,7 +49,7 @@ export function horseman(): ModelDef {
 // Seasoned wood, black iron, brass fittings, sun-bleached canvas, red dynamite.
 const WOOD = 0x7a5a38, WOOD_D = 0x5a4028, WOOD_L = 0x9a7650, IRON = 0x3a3c3e, IRON_L = 0x5e6266, SOOT = 0x1e1e20;
 const BRASS = 0xc09440, BRASS_D = 0x8a6a2a, BRONZE = 0xa8783a, BRONZE_L = 0xc8984e, BRONZE_D = 0x7a5428;
-const CANVAS = 0xd8ccae, CANVAS_D = 0xb0a486, CANVAS_L = 0xeae0c6, DYN = 0xb8342a, DYN_D = 0x8a2420, FUSE = 0xffd040;
+const CANVAS = 0xd8ccae, CANVAS_D = 0xb0a486, CANVAS_L = 0xeae0c6, DYN = 0xb8342a, FUSE = 0xffd040;
 const BUCK = 0x9a7a50, BUCK_L = 0xb8966a, LEATHER = 0x4a3020, GLOW = 0xffc860;
 const LAMP = 0xffe08a, GLASS = 0x2a3a58, GLASS_L = 0x6a8ab8;
 const MULE = 0x8e7c66, MULE_D = 0x6a5a4a, MULE_L = 0xa89680;
@@ -64,14 +64,6 @@ function wheel(b: VB, cx: number, cy: number, z0: number, z1: number, r: number,
     const ax = Math.abs(dx), ay = Math.abs(dy);
     const c = d > r - 0.8 ? (dy0 > 0 ? IRON_L : IRON) : d < 1.2 ? (d < 0.5 ? BRASS_D : IRON) : ax < 0.6 || ay < 0.6 || (r > 3.5 && Math.abs(ax - ay) < 0.6) ? spoke : 0;
     if (c) for (let z = z0; z <= z1; z++) b.set(x, y, z, c);
-  }
-}
-// A thick line of blocks from one point to another (struts, legs, rigging)
-function line(b: VB, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, col: (x: number, y: number, z: number, t: number) => number) {
-  const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0)) * 1.5) || 1;
-  for (let i = 0; i <= n; i++) {
-    const t = i / n, x = Math.round(x0 + (x1 - x0) * t), y = Math.round(y0 + (y1 - y0) * t), z = Math.round(z0 + (z1 - z0) * t);
-    for (let a = -r; a <= r; a++) for (let c = -r; c <= r; c++) for (let e = -r; e <= r; e++) b.set(x + a, y + c, z + e, col(x + a, y + c, z + e, t));
   }
 }
 // A hollow egg (balloons, boilers): rx, ry, rz half-sizes round a centre, coloured by position

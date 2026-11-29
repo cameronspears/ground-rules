@@ -1,7 +1,7 @@
 // WILD WEST: the base buildings' frontier looks, standing in for BASE (and the Field Command) by key. Same footprint and pivot as the original.
 // Facing +X like every model; the front door is on the south (+Z) face, as in art.ts.
 import { VB, TEAM, TEAM_D, TEAM_L, ModelDef } from '../models';
-import { widen, animate, turn } from './pose';
+import { widen, animate, turn, heap } from './pose';
 import { hash3 } from '../hash';
 import { tower, dome } from '../art';
 
@@ -91,14 +91,6 @@ function railFence(b: VB, x0: number, z0: number, x1: number, z1: number, open: 
     if ((x !== x0 && x !== x1 && z !== z0 && z !== z1) || open(x, z)) continue;
     const post = (x === x0 || x === x1) ? (z - z0) % 4 === 0 : (x - x0) % 4 === 0;
     if (post) for (let y = 1; y <= 4; y++) b.set(x, y, z, y === 4 ? LOG_END : LOG); else { b.set(x, 2, z, BOARD_L); b.set(x, 4, z, BOARD_L); }
-  }
-}
-// A heap: rounded, rough, coloured by c (which gets a dice roll per block)
-function heap(b: VB, cx: number, cz: number, rx: number, rz: number, h: number, c: (x: number, y: number, z: number, roll: number) => number) {
-  for (let dx = -rx; dx <= rx; dx++) for (let dz = -rz; dz <= rz; dz++) {
-    const e = 1 - Math.hypot(dx / rx, dz / rz); if (e <= 0) continue;
-    const hh = Math.round(e * h + hash3(cx + dx, 7, cz + dz) * 1.2);
-    for (let y = 1; y <= hh; y++) b.set(cx + dx, y, cz + dz, c(cx + dx, y, cz + dz, hash3(cx + dx, y, cz + dz)));
   }
 }
 // A telegraph wire (or rope), sagging between two points

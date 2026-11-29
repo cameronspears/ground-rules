@@ -10,7 +10,7 @@ import { WILD, NATIONS, EXTRAS, saguaro, sagebrush, TITAN_STRIDE } from './west'
 import { BARKS as WEST_BARKS, LINES as WEST_LINES } from './west/radio';
 import { NATION_BARKS, NATION_LINES } from './west/nations-radio';
 const model = (key: string, make: () => ModelDef, nation = false) => (nation && NATIONS[key]) || (WEST && WILD[key]) || make; // WILD WEST: the frontier look of a model, where it has one (the Plains Nations' own, for a side that plays them)
-import { PRICE, Side, SIDES, SIDE_NOTE, SWARM_ROLE, SWARM_VS, SWARM_SHORT, SWARM_SEATS, swarmUnit, swarmBuild, DRONE, NESTS } from './swarm';
+import { PRICE, Side, SIDE_NOTE, SWARM_ROLE, SWARM_VS, SWARM_SHORT, SWARM_SEATS, swarmUnit, swarmBuild, DRONE, NESTS } from './swarm';
 import { BUILDS, DEF, POWER, Production, BuildDef, Job, UPLINK_TIME, EMP_R, EMP_STUN, CHARGE, INTERCEPT_RANGE, INTERCEPT_RELOAD, SCRAP_LOAD, HARVEST_RATE, UNLOAD_RATE, LAND_RATE, MARAUDER } from './build';
 import { AI, Level, Plan, LEVELS } from './ai';
 import { SAVE_VERSION, Slot, Codec, encoder, decoder, diff, patch, rle, unrle, writeSave, readSave, saveMetas, forgetSave, SaveMeta } from './save';
@@ -24,7 +24,7 @@ import { Surface, touch } from './surface';
 import { setWords, ownWords } from './west/words';
 import { LOOK, grade, exposure, setFilter } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
-import { C, panel, rivets, inset, button, Button, cursor, bar, glass } from './ui';
+import { C, panel, rivets, inset, button, Button, cursor, bar, glass, plate } from './ui';
 import { MainSide, type Internals } from './split';
 import { type Career, type Battle, loadCareer, saveCareer, withBattle, earnedNow, award, recordBattle, rankOf, RANKS, MEDALS, MEDAL, PAINTS, TRIMS, unlocked, rewardsOf, ordersNow, orderDone, ORDERS, weekNo } from './career';
 import { CHALLENGE, CHALLENGES, RIVALS, graded } from './challenges';
@@ -138,7 +138,6 @@ const NOTICE = 4; // squares past its reach that a unit on an attack order notic
 const HOME_R = 20; // squares: how far round its Field Command a builder takes work
 const INTERCEPT = 9, LEASH = 12; // squares: how far off an idle unit goes out to meet an enemy it can see, and the most it strays from its spot doing it
 const RADAR_R = 30, SWEEP = 1.6, TAU = Math.PI * 2, RADAR_CANNON = 320, RADAR_FLAK = 300; // RADAR_CANNON: a cannon emplacement's reach inside its side's radar cover: past field guns (240) shelling defences a few squares in front of it
-const _r0 = 0; // radar reach in squares, and its sweep (radians a second: once round about every four seconds)
 const SIGHT_SCALE = 1.3; // fog of war a bit wider: everyone sees about a third further
 const SIGHT: Record<string, number> = { tank: 6, builder: 7, rifle: 5, rocket: 5, grenadier: 5, wall: 1, reactor: 5, gunship: 7, quad: 6, radar: 7, flakTower: 7, airfield: 6, colossus: 8, provingGround: 5, empCannon: 5, bomber: 7, scout: 9, artillery: 4, harvester: 4, workshop: 4, fieldCommand: 8, guardTower: 7, emplacement: 7, commTower: 24, powerPlant: 4, repairYard: 4 }; // how far each thing sees, in squares
 const SITE_GUNS: Record<string, number> = { uplink: 3, fuelDepot: 3, powerPlant: 2, motorPool: 2, commTower: 1, repairYard: 1, recruitOffice: 1 }; // marauder guns round each prize (town halls are left in peace)
@@ -655,6 +654,8 @@ export class Game {
   // The title is one screen: the modes, the new game's choices (each explained as you point at it), START, and beside it
   // the likeliest other step (carry on, or learn to play); the rest as links. In a game the menu only holds what makes
   // sense there: no changing the money mid-war.
+  titlePage: 'home' | 'setup' = 'home'; // the title's two pages: the front page, or the new game's settings
+  sizeName() { return ({ [SIZES[0]]: 'MEDIUM', [SIZES[1]]: 'LARGE', [SIZES[2]]: 'HUGE' } as Record<number, string>)[this.size] ?? 'LARGE'; }
   learned() { try { return localStorage.getItem('conquer-learned') === '1'; } catch { return false; } }
   get menuItems(): { id: string; label: string; note?: string }[] {
     if (this.service.view) return [{ id: 'rec:back', label: 'BACK' }]; // (the service record answers clicks itself; Enter and Escape go back)
@@ -664,23 +665,28 @@ export class Game {
       const LEVEL_NOTE: Record<string, string> = { easy: 'A GENTLE ENEMY: SMALL ATTACKS NOW AND THEN, FROM MINUTE 10. SUGGESTED FOR YOUR FIRST GAMES.', normal: 'A REAL OPPONENT: IT ATTACKS EVERY FEW MINUTES WITH EVERYTHING IT HAS, AND BLOWS DAMS.', hard: 'FAST AND WIDE AWAKE: IT FLANKS, ANSWERS EVERY RAID AND PRESSES WHEN IT SEES YOU WEAK.', brutal: 'RELENTLESS AND RUTHLESS. FOR WHEN HARD IS EASY.' };
       const PLAN_NOTE: Record<string, string> = { random: 'THE ENEMY PICKS ITS OWN WAY TO WIN: YOU FIND OUT WHEN IT ARRIVES.', armour: 'THE ENEMY BUILDS TANKS.', air: 'THE ENEMY BUILDS GUNSHIPS AND BOMBERS: HAVE ANTI-AIRCRAFT READY.', siege: 'THE ENEMY BUILDS FIELD GUNS TO BREAK DEFENCES: A RADAR LETS YOUR CANNONS ANSWER.', colossus: 'THE ENEMY SAVES UP FOR A GIANT SUPER-UNIT.' };
       const learn = { id: 'learn', label: 'LEARN TO PLAY', note: `A GUIDED FIRST GAME AGAINST AN ENEMY THAT WAITS: BUILD, TRAIN, TAKE GROUND, FIGHT. ABOUT TEN MINUTES.${this.learned() ? '' : ' SUGGESTED: START HERE.'}` };
-      return [
-        ...(this.learned() || this.loadItems().length ? [] : [learn]), // (new here: learning comes first, lit and suggested)
-        { id: 'deploy', label: this.rules === 'standard' ? 'START' : `START ${this.R.name}`, note: `START A GAME: ${this.level.toUpperCase()} ENEMY, ${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}, $${this.money} EACH${this.rules === 'standard' ? '' : `, ${this.R.name} MODE`}.` },
-        { id: 'side', label: `YOUR SIDE: ${this.sideName(this.side)}`, note: this.sideNote(this.side) },
+      const deploy = { id: 'deploy', label: this.rules === 'standard' ? 'START' : `START ${this.R.name}`, note: '' }, newHere = !this.learned() && !this.loadItems().length;
+      if (this.titlePage === 'setup') return [ // the settings page: what matters most first
         { id: 'level', label: `ENEMY: ${this.level.toUpperCase()}`, note: LEVEL_NOTE[this.level] },
-        { id: 'foe', label: `ENEMY SIDE: ${this.sideName(this.foe)}`, note: this.sideNote(this.foe) },
-        ...([{ id: 'players', label: `OPPONENTS: ${storedPlayers() - 1}`, note: 'HOW MANY COMPUTER ENEMIES. MORE MEANS A BIGGER, LONGER WAR. ONE IS SUGGESTED TO START.' }]),
-        ...(storedPlayers() === 4 ? [{ id: 'mode', label: this.mode === 'teams' ? 'TEAMS: 2 V 2' : 'FREE FOR ALL', note: this.mode === 'teams' ? 'YOU AND AN ALLY AGAINST TWO ENEMIES.' : 'EVERYONE FOR THEMSELVES.' }] : []),
+        { id: 'players', label: `OPPONENTS: ${storedPlayers() - 1}`, note: 'HOW MANY COMPUTER ENEMIES. MORE MEANS A BIGGER, LONGER WAR. ONE IS SUGGESTED TO START.' },
+        ...(storedPlayers() === 4 ? [{ id: 'mode', label: `TEAMS: ${this.mode === 'teams' ? '2 V 2' : 'FREE FOR ALL'}`, note: this.mode === 'teams' ? 'YOU AND AN ALLY AGAINST TWO ENEMIES.' : 'EVERYONE FOR THEMSELVES.' }] : []),
         { id: 'plan', label: `ENEMY PLAN: ${this.plan.toUpperCase()}`, note: PLAN_NOTE[this.plan] },
-        ...([{ id: 'size', label: `MAP: ${({ [SIZES[0]]: 'MEDIUM', [SIZES[1]]: 'LARGE', [SIZES[2]]: 'HUGE' } as Record<number, string>)[this.size] ?? 'LARGE'}`, note: 'A BIGGER MAP MEANS MORE ROOM AND MORE TIME BEFORE THE FIRST FIGHT. LARGE IS SUGGESTED.' }]),
+        { id: 'side', label: `YOUR SIDE: ${this.sideName(this.side)}`, note: this.sideNote(this.side) },
+        { id: 'foe', label: `ENEMY SIDE: ${this.sideName(this.foe)}`, note: this.sideNote(this.foe) },
+        { id: 'size', label: `MAP: ${this.sizeName()}`, note: 'A BIGGER MAP MEANS MORE ROOM AND MORE TIME BEFORE THE FIRST FIGHT. LARGE IS SUGGESTED.' },
         ...(this.R.endless ? [] : [{ id: 'money', label: `MONEY: $${this.money}`, note: 'WHAT EVERY SIDE STARTS WITH. MORE MONEY MEANS A FASTER, BIGGER START FOR EVERYONE.' }]), // (SANDBOX never runs out)
-        ...this.loadItems(),
-        ...(this.learned() || this.loadItems().length ? [learn] : []),
         { id: 'hints', label: `HINTS: ${this.hints ? 'ON' : 'OFF'}`, note: 'THE NEXT-STEPS LIST AND TIPS WHILE YOU PLAY. SUGGESTED ON UNTIL YOU KNOW YOUR WAY ROUND.' },
-        { id: 'records', label: 'SERVICE RECORD', note: 'YOUR RANK, YOUR MEDALS, EVERY BATTLE\'S FULL REPORT, AND THE ARMY PAINTS AND CONSOLE COLOURS THEY UNLOCK.' },
         { id: 'newmap', label: 'NEW MAP', note: 'MAKE A DIFFERENT MAP TO PLAY ON.' },
         sound, bright,
+        { id: 'home', label: 'BACK', note: 'BACK TO THE FRONT PAGE. YOUR SETTINGS ARE KEPT.' }, deploy,
+      ];
+      return [ // the front page: start, the likeliest other step, and the rest one click away
+        ...(newHere ? [learn] : []), // (new here: learning comes first, lit and suggested)
+        deploy,
+        ...this.loadItems(),
+        { id: 'setup', label: 'SETTINGS', note: 'WHO YOU FIGHT AND HOW MANY, YOUR SIDE, THE MAP, THE MONEY AND HINTS.' },
+        { id: 'records', label: 'SERVICE RECORD', note: 'YOUR RANK AND MEDALS, EVERY BATTLE\'S REPORT, RIVAL GENERALS TO BEAT, CHALLENGE BATTLES, THIS WEEK\'S ORDERS, AND THE CAMO THEY UNLOCK.' },
+        ...(newHere ? [] : [learn]),
       ];
     }
     if (this.state === 'paused') return [{ id: 'resume', label: 'RESUME', note: 'BACK TO THE BATTLE.' }, { id: 'save', label: this.saveNote(), note: 'SAVE THIS BATTLE TO CARRY ON LATER (IT ALSO SAVES ITSELF NOW AND THEN).' }, { id: 'restart', label: 'RESTART', note: 'START THIS BATTLE AGAIN FROM THE BEGINNING.' }, sound, bright, { id: 'quit', label: 'QUIT TO TITLE', note: 'LEAVE THE BATTLE FOR THE FRONT DOOR.' }];
@@ -1208,11 +1214,12 @@ export class Game {
       if (this.inMenu()) {
         const n = this.menuItems.length;
         if (e.code === 'Escape' && this.service.view) { this.menu('rec:back'); return; }
-        if (this.state === 'title' && !this.service.view && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { const order = Object.keys(MODES); this.menu('mode:' + order[(order.indexOf(this.rules) + order.length + (e.code === 'ArrowRight' ? 1 : -1)) % order.length]); }
+        if (this.state === 'title' && this.titlePage === 'home' && !this.service.view && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { const order = Object.keys(MODES); this.menu('mode:' + order[(order.indexOf(this.rules) + order.length + (e.code === 'ArrowRight' ? 1 : -1)) % order.length]); }
         if (e.code === 'ArrowDown') { this.menuHot = (this.menuHot + 1) % n; audio.blip(); }
         if (e.code === 'ArrowUp') { this.menuHot = (this.menuHot + n - 1) % n; audio.blip(); }
         if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); this.menu(this.menuItems[this.menuHot].id); }
         if ((e.code === 'Escape' || e.code === 'KeyP') && this.state === 'paused') this.menu('resume');
+        if ((e.code === 'Escape' || e.code === 'Backspace') && this.state === 'title' && this.titlePage === 'setup') this.menu('home');
         return;
       }
       if (this.state !== 'play') return;
@@ -1280,7 +1287,7 @@ export class Game {
       this.traceLine();
       if (M.down && dm.hypot(M.x - M.sx, M.y - M.sy) > 3) M.drag = true;
       if (M.down && M.onMap) this.minimapJump();
-      if (this.inMenu()) { const hit = this.menuHit(); if (hit !== this.menuOver) { this.menuOver = hit; if (hit) audio.blip(); } if (hit) this.menuHot = Math.max(0, this.menuItems.findIndex((m) => m.id === hit)); } // (a blip as the pointer reaches something new)
+      if (this.inMenu()) { const hit = this.menuHit(); if (hit !== this.menuOver) { this.menuOver = hit; if (hit) audio.blip(); } if (hit) { const i = this.menuItems.findIndex((m) => m.id === hit); if (i >= 0) this.menuHot = i; } } // (a mode card isn't in the list: pointing at one leaves the keyboard's place) // (a blip as the pointer reaches something new)
     });
     addEventListener('pointerup', (e) => {
       if (e.button === 0 && this.planFrom && this.placing) { const d = this.placing, from = this.planFrom; if (d.key === 'line') this.orderLine(); /* (while the drag is still known) */ this.planFrom = null; if (d.key === 'line') return; if (d.key === 'wall') { const [ax, ay] = this.placeAt(d, from); this.orderWall([ax, ay], this.placeAt(d)); } else this.orderBlock(this.blockAt(d, from)); }
@@ -1338,6 +1345,7 @@ export class Game {
       this.service.view = null; this.challenge = ch.id; this.rules = 'standard'; this.level = ch.level; this.plan = ch.plan; this.money = 6000; this.lesson = null;
       this.menu('deploy'); return;
     }
+    if (id === 'setup' || id === 'home') { this.titlePage = id; this.menuHot = id === 'home' ? Math.max(0, this.menuItems.findIndex((m) => m.id === 'setup')) : 0; return; }
     if (id === 'deploy') {
       if (this.size !== N || (this.rules === 'west') !== WEST || (WEST && (this.factions[0] !== sideFor(this.side, true) || this.factions[1] !== sideFor(this.foe, true)))) { try { sessionStorage.setItem('conquer-skip', '1'); } catch {} location.reload(); return; } // a new map size, or the Wild West in or out (or its sides changed), needs a fresh load
       if (storedPlayers() !== this.players) { try { sessionStorage.setItem('conquer-skip', '1'); } catch {} location.reload(); return; } // a different number of sides needs a new map
@@ -2959,7 +2967,6 @@ export class Game {
     return false;
   }
 
-  updateCombat(dt: number) { const g = this.combatParts(dt); while (!g.next().done); }
   *combatParts(dt: number) {
     let n = 0;
     for (const u of [...this.units]) { this.fight(u, dt); if (++n % 64 === 0) yield; }
@@ -3601,7 +3608,7 @@ export class Game {
   // edges are soft and round, then stretched over the turned map. Explored ground stays clear.
   fogMask = document.createElement('canvas');
   buildFogMask() {
-    const m = this.fogMask, v = this.vis, t = this.terrain;
+    const m = this.fogMask, v = this.vis;
     if (m.width !== N) { m.width = N; m.height = N; }
     const a = new Float32Array(N * N);
     for (let i = 0; i < a.length; i++) a[i] = v[i] === 0 ? 1 : 0;
@@ -3875,7 +3882,7 @@ export class Game {
         cx.putImageData(img, 0, 0);
         return cv;
       });
-      const [csx, csy] = toScreen((px + 0.5) * CELL, (py + 0.5) * CELL);
+      const [, csy] = toScreen((px + 0.5) * CELL, (py + 0.5) * CELL);
       this.mountains.push({ img: imgs[1], imgs, x: minX, y: minY, sortY: csy });
     }
   }
@@ -3955,7 +3962,7 @@ export class Game {
         const k = Math.min(1.6, d / Math.max(20, F.h)), ux = (dx / d) * k, uy = (dy / d) * k;
         // start from whichever baked shadow already points nearest the right way, so it bends least
         const pm = !!sp.lit && ux * LIT_FALL[1][0] + uy * LIT_FALL[1][1] > ux * LIT_FALL[0][0] + uy * LIT_FALL[0][1];
-        const m = this.aim(sp.lit ? LIT_FALL[pm ? 1 : 0] : BAKED, { ux, uy });
+        this.aim(sp.lit ? LIT_FALL[pm ? 1 : 0] : BAKED, { ux, uy });
         lc.globalAlpha = 0.55 * (1 - d / R) + 0.15; // (a shadow under a flare still lets some light in: the night sky, the glow off the ground) lc.setTransform(m[0], m[1], m[2], m[3], Math.round(it.sx!), Math.round(it.sy!));
         lc.drawImage(sp.lit ? sp.lit.shadows[pm ? 1 : 0] : sp.shadow, -sp.sx, -sp.sy);
       }
@@ -4310,7 +4317,7 @@ export class Game {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const x = cx + dx, y = cy + dy; if (t.inside(x, y) && t.forest[t.idx(x, y)] && this.burning.size < 300 && !this.burning.has(t.idx(x, y))) this.lightSquare(t.idx(x, y)); }
   }
   lightSquare(i: number) {
-    const t = this.terrain, x = i % N, y = (i / N) | 0;
+    const x = i % N, y = (i / N) | 0;
     this.burning.set(i, 9 + Math.random() * 5);
     const [sx, sy] = toScreen((x + 0.5) * CELL, (y + 0.5) * CELL);
     this.fires.push({ x: sx, y: sy - 6, t: 10 + fx() * 4, s: 9 });
@@ -4669,7 +4676,7 @@ export class Game {
         if (b.hp >= b.max) { b.hp = b.max; for (const u of this.units) if (u.buildSite === b) u.buildSite = null; }
         continue;
       }
-      const team = b.team, pw = this.powers[team];
+      const team = b.team;
       const lodge = this.nations(team), cost = d.cost * (lodge ? LODGE_COST : 1); // (WILD WEST: a lodge goes up quicker and cheaper)
       const rate = (Math.min(crew, 3) / d.time) * this.powerEff(team) * (team === 0 ? this.R.build ?? 1 : 1) * (lodge ? LODGE_SPEED : 1);
       const pay = Math.min(cost * rate * dt, this.prods[team].credits, cost * (1 - b.rise));
@@ -5177,18 +5184,101 @@ export class Game {
     this.ctx.drawImage(this.burst, Math.round(cx - this.burst.width / 2), cy - r);
   }
 
+  // The title, two pages (titlePage). The front page: the logo, a card for each kind of game, what the pointed-at thing
+  // means, START (beside it the likeliest other step: carry on, or learn to play), and one line saying how the game is set
+  // up, which opens the settings. The settings page: every choice in one list (sound and brightness too), explained as you
+  // point at it. (It was all on one page: twenty-odd things at once.)
   drawTitle() {
-    const ctx = this.ctx;
+    const ctx = this.ctx, items = this.menuItems, L = this.cardLayout(), noteH = 38, bh = 26;
     ctx.fillStyle = 'rgba(8,8,10,0.5)'; ctx.fillRect(0, 0, this.FW, this.FH);
-    const tall = 176 + Math.ceil(Object.keys(MODES).length / Math.max(1, Math.floor((this.FW - 4) / 110))) * 102;
-    const y = Math.max(24, Math.round((this.FH - tall) / 2));
-    this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.26));
-    this.logo(y);
-    this.menuRects = []; this.drawNewGame(this.drawModeCards(y + 58) + 8);
-    this.serviceChip();
-    if (this.loadNote) text(ctx, this.loadNote, Math.round((this.FW - textWidth(this.loadNote)) / 2), y + 56, C.bad, 1, C.ink);
-    const foot = 'DRAG TO SELECT   RIGHT-CLICK TO MOVE   SWIPE TO SCROLL';
-    text(ctx, foot, Math.round((this.FW - textWidth(foot)) / 2), this.FH - 16, C.muted, 1, C.ink);
+    this.menuRects = [];
+    const hot = items[this.menuHot];
+    if (this.titlePage === 'setup') {
+      const rows = items.filter((m) => m.id !== 'home' && m.id !== 'deploy'), pw = Math.min(this.FW - 16, 300), ph = 17 + rows.length * 16 + 3 * 5;
+      const y = Math.max(12, Math.round((this.FH - (66 + ph + 8 + noteH + 10 + bh)) / 2)), px = Math.round((this.FW - pw) / 2);
+      this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.26));
+      this.logo(y);
+      this.drawSettings(rows, px, y + 66, pw);
+      plate(ctx, `SETTINGS: ${this.R.name}`, px + 8, y + 61);
+      this.cardRow = [px, pw];
+      let yy = y + 66 + ph + 8;
+      this.cardNote(hot?.note || '', C.gold, yy, noteH); yy += noteH + 10;
+      const bw = Math.floor((pw - L.gap) / 2);
+      this.bigButton(items.find((m) => m.id === 'home')!, px, yy, bw, bh, false);
+      this.bigButton(items.find((m) => m.id === 'deploy')!, px + pw - bw, yy, bw, bh, true);
+    } else {
+      const y = Math.max(12, Math.round((this.FH - (60 + L.rows * (L.ch + L.gap) + noteH + 10 + bh + 8 + 16 + 14)) / 2));
+      this.sunburst(Math.round(this.FW / 2), y + 14, Math.round(Math.min(this.FW, this.FH) * 0.26));
+      this.logo(y);
+      if (this.loadNote) text(ctx, this.loadNote, Math.round((this.FW - textWidth(this.loadNote)) / 2), y + 48, C.bad, 1, C.ink);
+      this.cardRow = [L.x0, L.rw];
+      const pointed = this.drawModeCards(y + 60);
+      let yy = y + 60 + L.rows * (L.ch + L.gap) + 2;
+      // what the pointed-at thing means: a card's promise, a button's job, or else the chosen kind of game's
+      const k = pointed ?? this.rules, own = !pointed && hot?.note;
+      this.cardNote(own ? hot!.note! : MODES[k].note, own ? C.gold : MODE_LOOK[k].accent, yy, noteH); yy += noteH + 10;
+      // START, big and red, naming the mode; beside it the likeliest other step: carry on a battle, or (new here) learn to play
+      const go = items.find((m) => m.id === 'deploy')!, alt = items.find((m) => m.id === 'continue') ?? (items[0].id === 'learn' ? items[0] : undefined), newHere = alt?.id === 'learn';
+      const bw = alt ? Math.floor((L.rw - L.gap) / 2) : Math.min(L.rw, 240);
+      if (alt) this.bigButton(alt, L.x0, yy, bw, bh, newHere);
+      this.bigButton(go, alt ? L.x0 + L.rw - bw : Math.round((this.FW - bw) / 2), yy, bw, bh, !newHere); // (new here: the lesson is the red one)
+      yy += bh + 8;
+      // how the game is set up, in a line; it opens the settings
+      const plan = this.plan === 'random' ? [] : [`${this.plan.toUpperCase()} PLAN`], teams = storedPlayers() === 4 ? (this.mode === 'teams' ? ', 2 V 2' : ', FREE FOR ALL') : '';
+      const sum = [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, `${this.sizeName()} MAP`, ...(this.R.endless ? [] : [`$${this.money}`]), ...(this.hints ? [] : ['NO HINTS'])];
+      const on = hot?.id === 'setup' || this.under(L.x0, yy, L.rw, 16), cta = 'SETTINGS >';
+      while (sum.length > 1 && textWidth(sum.join('  ·  ')) > L.rw - 32 - textWidth(cta)) sum.pop(); // (what doesn't fit is a click away)
+      this.menuRects.push({ id: 'setup', x: L.x0, y: yy, w: L.rw, h: 16 });
+      panel(ctx, L.x0, yy, L.rw, 16);
+      if (on) { ctx.fillStyle = 'rgba(240,192,48,0.07)'; ctx.fillRect(L.x0 + 1, yy + 1, L.rw - 2, 14); }
+      text(ctx, sum.join('  ·  '), L.x0 + 8, yy + 5, on ? C.cream : C.muted, 1, C.ink);
+      text(ctx, cta, L.x0 + L.rw - 8 - textWidth(cta) - (on ? Math.floor(this.time * 4) % 2 : 0), yy + 5, on ? C.gold : C.goldD, 1, C.ink);
+      yy += 16 + 8;
+      // the other ways in, as links: a game you saved yourself, or the lesson once you're past it
+      this.links(items.filter((m) => (m.id === 'loadsave' || m.id === 'learn' || m.id === 'records') && m !== alt), Math.round(this.FW / 2), yy);
+      this.serviceChip(); // (your rank and medals, top left: a click opens the service record)
+    }
+  }
+  under(x: number, y: number, w: number, h: number) { const M = this.mouse; return M.hx > x && M.hx < x + w && M.hy > y && M.hy < y + h; }
+  // A row of small links: muted, gold and underlined when pointed at.
+  links(ms: { id: string; label: string }[], x: number, y: number) { // (centred on x)
+    const ctx = this.ctx, lw = ms.reduce((a, m) => a + textWidth(m.label), 0) + Math.max(0, ms.length - 1) * 18;
+    let lx = Math.round(x - lw / 2);
+    for (const m of ms) {
+      const w = textWidth(m.label), hot = this.menuItems[this.menuHot]?.id === m.id || this.under(lx - 3, y - 3, w + 6, 13);
+      this.menuRects.push({ id: m.id, x: lx - 3, y: y - 3, w: w + 6, h: 13 });
+      text(ctx, m.label, lx, y, hot ? C.gold : C.muted, 1, C.ink); if (hot) { ctx.fillStyle = C.gold; ctx.fillRect(lx, y + 9, w, 1); }
+      lx += w + 18;
+    }
+  }
+  // A big button: red for the one to press, gunmetal for the other; its label large where it fits.
+  bigButton(m: { id: string; label: string }, x: number, y: number, w: number, h: number, red: boolean) {
+    const ctx = this.ctx, hot = this.menuItems[this.menuHot]?.id === m.id || this.under(x, y, w, h), sc = textWidth(m.label, 2) + 40 <= w ? 2 : 1;
+    this.menuRects.push({ id: m.id, x, y, w, h });
+    ctx.fillStyle = C.ink; ctx.fillRect(x - 1, y - 1, w + 2, h + 3);
+    ctx.fillStyle = red ? (hot ? C.redL : C.red) : (hot ? C.metalLL : C.metalL); ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = red ? (hot ? '#ffffff80' : C.redL) : (hot ? '#7a8a9a' : C.metalLL); ctx.fillRect(x, y, w, 1); ctx.fillStyle = red ? C.redD : C.metalD; ctx.fillRect(x, y + h - 2, w, 2);
+    text(ctx, m.label, Math.round(x + (w - textWidth(m.label, sc)) / 2), y + Math.round((h - 2 - 7 * sc) / 2), red || hot ? C.gold : C.cream, sc, C.ink);
+    if (hot) { const bob = Math.floor(this.time * 4) % 2; text(ctx, '>', x + 8 + bob, y + Math.round((h - 9) / 2), C.gold, 1, C.ink); text(ctx, '<', x + w - 13 - bob, y + Math.round((h - 9) / 2), C.gold, 1, C.ink); }
+  }
+  // The settings page's list: what each is on the left, its value between arrows on the right (a click turns it to the
+  // next), grouped by a little space: the enemy, the sides, the world, the screen and sound.
+  drawSettings(rows: { id: string; label: string }[], px: number, py: number, pw: number) {
+    const ctx = this.ctx, t = this.time, HEAD: Record<string, string> = { level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', side: 'YOUR SIDE', foe: 'ENEMY SIDE', size: 'MAP SIZE', money: 'STARTING MONEY', hints: 'HINTS', newmap: 'THIS MAP', sound: 'SOUND', brightness: 'BRIGHTNESS' };
+    const ph = 17 + rows.length * 16 + 3 * 5;
+    panel(ctx, px, py, pw, ph); rivets(ctx, px, py, pw, ph);
+    let ty = py + 14; // (under its name plate)
+    for (const m of rows) {
+      if (m.id === 'side' || m.id === 'size' || m.id === 'sound') ty += 5; // (a gap before the sides, the world, and the screen and sound)
+      const hot = this.menuItems[this.menuHot]?.id === m.id || this.under(px, ty - 3, pw, 14), value = m.id === 'newmap' ? 'MAKE A NEW ONE' : m.label.slice(m.label.indexOf(': ') + 2);
+      this.menuRects.push({ id: m.id, x: px, y: ty - 3, w: pw, h: 14 });
+      if (hot) { ctx.fillStyle = C.red; ctx.fillRect(px + 6, ty - 3, pw - 12, 13); ctx.fillStyle = C.redL; ctx.fillRect(px + 6, ty - 3, pw - 12, 1); ctx.fillStyle = C.redD; ctx.fillRect(px + 6, ty + 9, pw - 12, 1); }
+      text(ctx, HEAD[m.id], px + 12, ty, hot ? C.cream : C.muted, 1, C.ink);
+      const vw = textWidth(value), vx = px + pw - 22 - vw, bob = hot ? Math.floor(t * 4) % 2 : 0;
+      text(ctx, value, vx, ty, hot ? C.gold : C.cream, 1, C.ink);
+      if (m.id !== 'newmap') { text(ctx, '<', vx - 10 - bob, ty, hot ? C.gold : C.goldD, 1, C.ink); text(ctx, '>', px + pw - 16 + bob, ty, hot ? C.gold : C.goldD, 1, C.ink); }
+      ty += 16;
+    }
   }
 
   // A riveted panel of menu items; remembers where each item is for clicks.
@@ -5220,21 +5310,23 @@ export class Game {
     }
     return py + ph;
   }
-  // The New Game page's modes, all in view at once: a card each (see drawCard). The one picked stands up, lit in its
-  // colour; the rest sit back, a little dimmer, until pointed at. Pointing at one shows what it means underneath.
-  drawModeCards(y: number): number {
-    const keys = Object.keys(MODES), cw = 104, ch = 96, gap = 6, fit = Math.max(1, Math.min(keys.length, Math.floor((this.FW - 10 + gap) / (cw + gap)))), rows = Math.ceil(keys.length / fit), cols = Math.ceil(keys.length / rows); // (as many in a row as fit, the rows evened out)
-    const x0 = Math.round((this.FW - (cols * (cw + gap) - gap)) / 2), M = this.mouse;
-    this.cardRow = [x0, cols * (cw + gap) - gap];
-    let hot = this.rules;
-    keys.forEach((k, i) => {
-      const m = MODES[k], x = x0 + (i % cols) * (cw + gap), y0 = y + 2 + Math.floor(i / cols) * (ch + gap), over = M.hx > x && M.hx < x + cw && M.hy > y0 - 2 && M.hy < y0 + ch;
-      if (over) hot = k;
+  // The modes, all in view at once: a card each (see drawCard), as many in a row as fit, the rows evened out.
+  cardLayout() {
+    const n = Object.keys(MODES).length, cw = 104, ch = 96, gap = 6, fit = Math.max(1, Math.min(n, Math.floor((this.FW - 10 + gap) / (cw + gap)))), rows = Math.ceil(n / fit), cols = Math.ceil(n / rows), rw = cols * (cw + gap) - gap;
+    return { cw, ch, gap, rows, cols, rw, x0: Math.round((this.FW - rw) / 2) };
+  }
+  // The one picked stands up, lit in its colour; the rest sit back, a little dimmer, until pointed at. Returns the one pointed at.
+  drawModeCards(y: number): string | null {
+    const { cw, ch, gap, cols, x0 } = this.cardLayout();
+    let pointed: string | null = null;
+    Object.keys(MODES).forEach((k, i) => {
+      const m = MODES[k], x = x0 + (i % cols) * (cw + gap), y0 = y + 2 + Math.floor(i / cols) * (ch + gap), over = this.under(x, y0 - 2, cw, ch + 2);
+      if (over) pointed = k;
       this.menuRects.push({ id: 'mode:' + k, x, y: y0 - 2, w: cw, h: ch + 2 });
       const best = m.survive ? this.setting('best-' + k, '0') : '0', tag = Number(best) ? `BEST ${Math.floor(+best / 60)}:${String(+best % 60).padStart(2, '0')}` : m.tag; // (NIGHTMARE shows your best time once you have one)
       this.drawCard(k, x, y0, cw, ch, m.name, tag, k === this.rules, over);
     });
-    return this.cardNote(MODES[hot].note, MODE_LOOK[hot].accent, y + rows * (ch + gap) + 3);
+    return pointed;
   }
   // A card like a little poster: its own sky and scene (MODE_LOOK, modeScene), its picture (MODE_CAST), a name and a
   // promise. on: lit in its colour and standing up a little; the others sit back until pointed at (over).
@@ -5268,15 +5360,13 @@ export class Game {
       ctx.fillStyle = C.gold; for (const [qx, qy] of [[x, cy], [x + cw - 4, cy], [x, cy + ch - 4], [x + cw - 4, cy + ch - 4]]) ctx.fillRect(qx, qy, 4, 4);
     } else if (over) { ctx.fillStyle = L.accent; ctx.fillRect(x + 4, cy + ch - 3, cw - 8, 1); }
   }
-  // What the pointed-at card means, in a panel as wide as the row of cards, trimmed in its colour; returns where it ends.
-  cardNote(note: string, accent: string, ny: number): number {
-    const ctx = this.ctx, [, rw] = this.cardRow, w = Math.min(this.FW - 16, rw), lines: string[] = []; let line = '';
-    for (const word of note.split(' ')) { const tt = line ? line + ' ' + word : word; if (textWidth(tt) > w - 16) { lines.push(line); line = word; } else line = tt; }
-    if (line) lines.push(line);
-    const nh = 8 + lines.length * 10, nx = Math.round((this.FW - w) / 2);
+  // What the pointed-at thing means, in a panel as wide as the row (cardRow) and nh tall, trimmed in its colour.
+  cardRow: [number, number] = [0, 0];
+  cardNote(note: string, accent: string, ny: number, nh: number) {
+    const ctx = this.ctx, [nx, w] = this.cardRow, lines = wrapTo(note, w - 16);
     panel(ctx, nx, ny, w, nh); ctx.fillStyle = accent; ctx.fillRect(nx + 1, ny + 1, 2, nh - 2);
-    lines.forEach((l, i) => text(ctx, l, Math.round(nx + (w - textWidth(l)) / 2), ny + 5 + i * 10, C.cream, 1, C.ink));
-    return ny + nh;
+    const ty = ny + Math.round((nh - lines.length * 10 + 3) / 2);
+    lines.forEach((l, i) => text(ctx, l, Math.round(nx + (w - textWidth(l)) / 2), ty + i * 10, l.includes('SUGGESTED') ? C.gold : C.cream, 1, C.ink));
   }
   // Each mode card's picture, made once: its cast (MODE_CAST) baked fresh from the models at whatever size fills the
   // frame, so a 3-pixel rifleman and a building both come out crisp and the same size on screen, then outlined in ink so
@@ -5328,62 +5418,6 @@ export class Game {
       for (let j = 0; j < 14; j++) { const s = (j * 2654435761) >>> 0, tw = dm.sin(t * 2 + j) > 0.6; f(tw ? '#ffffff' : '#9a98c0', x + (s % w), y + ((s >> 8) % (gy - y - 14)), 1, 1); }
       disc('#e8e4d0', x + 16, y + 11, 6); disc(MODE_LOOK.nightmare.sky[0], x + 19, y + 9, 5); // (a crescent)
       ctx.fillStyle = 'rgba(200,40,30,0.35)'; ctx.fillRect(x, gy - 6, w, 6); ctx.fillStyle = 'rgba(200,40,30,0.2)'; ctx.fillRect(x, gy - 12, w, 6);
-    }
-  }
-  // The New Game page's settings, under the mode cards and as wide as them: a tile each (what it is, its value, arrows;
-  // a click turns it to the next), a big START that names the mode, and the small things (hints, a new map, back) as
-  // links underneath. What the pointed-at one means shows below. (It was a tall list of nine lines.)
-  cardRow: [number, number] = [0, 0];
-  drawNewGame(y: number) {
-    const ctx = this.ctx, items = this.menuItems, [rx, rw] = this.cardRow, M = this.mouse, gap = 6, t = this.time;
-    const over = (x: number, yy: number, w: number, h: number) => M.hx > x && M.hx < x + w && M.hy > yy && M.hy < yy + h;
-    const HEAD: Record<string, string> = { side: 'YOUR SIDE', foe: 'ENEMY SIDE', level: 'ENEMY', players: 'OPPONENTS', mode: 'SIDES', plan: 'ENEMY PLAN', size: 'MAP', money: 'MONEY' };
-    const tiles = items.filter((m) => HEAD[m.id]), fit = Math.max(1, Math.min(tiles.length, Math.floor((rw + gap) / (84 + gap)))), per = Math.ceil(tiles.length / Math.ceil(tiles.length / fit)), tw = Math.floor((rw - gap * (per - 1)) / per), th = 30;
-    tiles.forEach((m, i) => {
-      const r = Math.floor(i / per), inRow = Math.min(per, tiles.length - r * per), x = Math.round(rx + (rw - (inRow * (tw + gap) - gap)) / 2) + (i % per) * (tw + gap), ty = y + r * (th + gap);
-      const hot = items[this.menuHot]?.id === m.id || over(x, ty, tw, th), value = m.id === 'mode' ? (this.mode === 'teams' ? '2 V 2' : 'FREE FOR ALL') : m.label.slice(m.label.indexOf(':') + 2);
-      this.menuRects.push({ id: m.id, x, y: ty, w: tw, h: th });
-      panel(ctx, x, ty, tw, th);
-      if (hot) { ctx.fillStyle = 'rgba(240,192,48,0.07)'; ctx.fillRect(x + 1, ty + 1, tw - 2, th - 2); ctx.fillStyle = C.gold; ctx.fillRect(x + 4, ty + th - 3, tw - 8, 1); }
-      text(ctx, HEAD[m.id], Math.round(x + (tw - textWidth(HEAD[m.id])) / 2), ty + 5, C.muted, 1, C.ink);
-      text(ctx, value, Math.round(x + (tw - textWidth(value)) / 2), ty + 16, hot ? C.gold : C.cream, 1, C.ink);
-      const bob = hot ? Math.floor(t * 4) % 2 : 0; text(ctx, '<', x + 5 - bob, ty + 16, hot ? C.gold : C.goldD, 1, C.ink); text(ctx, '>', x + tw - 10 + bob, ty + 16, hot ? C.gold : C.goldD, 1, C.ink);
-    });
-    let yy = y + Math.ceil(tiles.length / per) * (th + gap) + 2;
-    // START, big and red, naming the mode; beside it the likeliest other step: carry on a battle, or (new here) learn to play
-    const go = items.find((m) => m.id === 'deploy')!, alt = items.find((m) => m.id === 'continue') ?? (items[0].id === 'learn' ? items[0] : undefined);
-    const s2 = textWidth(go.label, 2) + 40 <= (alt ? (rw - gap) / 2 : rw) ? 2 : 1, bh = s2 === 2 ? 26 : 18;
-    const bw = alt ? Math.floor((rw - gap) / 2) : Math.min(rw, Math.max(180, textWidth(go.label, s2) + 40)), bx = alt ? rx + rw - bw : Math.round(rx + (rw - bw) / 2);
-    const bigButton = (m: { id: string; label: string }, x: number, red: boolean) => {
-      const hot = items[this.menuHot]?.id === m.id || over(x, yy, bw, bh), sc = textWidth(m.label, s2) + 24 <= bw ? s2 : 1;
-      this.menuRects.push({ id: m.id, x, y: yy, w: bw, h: bh });
-      ctx.fillStyle = C.ink; ctx.fillRect(x - 1, yy - 1, bw + 2, bh + 3);
-      ctx.fillStyle = red ? (hot ? C.redL : C.red) : (hot ? C.metalLL : C.metalL); ctx.fillRect(x, yy, bw, bh);
-      ctx.fillStyle = red ? (hot ? '#ffffff80' : C.redL) : (hot ? '#7a8a9a' : C.metalLL); ctx.fillRect(x, yy, bw, 1); ctx.fillStyle = red ? C.redD : C.metalD; ctx.fillRect(x, yy + bh - 2, bw, 2);
-      text(ctx, m.label, Math.round(x + (bw - textWidth(m.label, sc)) / 2), yy + Math.round((bh - 2 - 7 * sc) / 2), red || hot ? C.gold : C.cream, sc, C.ink);
-      if (hot) { const bob = Math.floor(t * 4) % 2; text(ctx, '>', x + 8 + bob, yy + Math.round((bh - 9) / 2), C.gold, 1, C.ink); text(ctx, '<', x + bw - 13 - bob, yy + Math.round((bh - 9) / 2), C.gold, 1, C.ink); }
-    };
-    const newHere = alt?.id === 'learn'; // new here: the lesson is the big red button, START the plain one
-    if (alt) bigButton(alt, rx, newHere);
-    bigButton(go, bx, !newHere);
-    yy += bh + 8;
-    // the small things, as links
-    const links = items.filter((m) => ['loadsave', 'learn', 'records', 'hints', 'newmap', 'sound', 'brightness'].includes(m.id) && m !== alt), lw = links.reduce((a, m) => a + textWidth(m.label), 0) + (links.length - 1) * 18;
-    let lx = Math.round(rx + (rw - lw) / 2);
-    for (const m of links) {
-      const w = textWidth(m.label), hot = items[this.menuHot]?.id === m.id || over(lx - 3, yy - 3, w + 6, 13);
-      this.menuRects.push({ id: m.id, x: lx - 3, y: yy - 3, w: w + 6, h: 13 });
-      text(ctx, m.label, lx, yy, hot ? C.gold : C.muted, 1, C.ink); if (hot) { ctx.fillStyle = C.gold; ctx.fillRect(lx, yy + 9, w, 1); }
-      lx += w + 18;
-    }
-    yy += 14;
-    // what the pointed-at setting means (START's summary is the tiles themselves)
-    const hotItem = items[this.menuHot], note = hotItem && hotItem.id !== 'deploy' ? hotItem.note : '';
-    if (note) {
-      const w = Math.min(rw, 360), lines: string[] = []; let line = '';
-      for (const word of note.split(' ')) { const tt = line ? line + ' ' + word : word; if (textWidth(tt) > w - 16) { lines.push(line); line = word; } else line = tt; }
-      if (line) lines.push(line);
-      lines.forEach((l, i) => text(ctx, l, Math.round(rx + (rw - textWidth(l)) / 2), yy + i * 10, C.cream, 1, C.ink));
     }
   }
   menuHit() {
@@ -5870,7 +5904,6 @@ export class Game {
   told = new Set<string>();
   justInTime() {
     if (!this.hints) return;
-    const busy = Object.values(this.prod.queues).some((q) => q.length) || this.blds.some((b) => b.team === 0 && b.rise < 1 && b.dying < 0);
     this.idleCash = this.prod.credits >= 2500 && !this.R.endless && !this.R.auto && this.spend === 'hand' && this.owns('barracks') ? this.idleCash + 1 : 0; // seconds money has sat piling up while you spend by hand (once there's somewhere to spend it: before that, the steps say what to build). Queuing a rifleman used to hush it while $16,000 sat there
     const tell = (k: string, line: string) => { if (this.told.has(k)) return false; this.told.add(k); this.bark = { who: 'Tip', line, t: 6 }; return true; };
     if ((this.territory.area.get(0) ?? 0) > 0 && this.owns('fieldCommand') && tell('border', 'The blue line is your border. Land inside it earns money. Build outward and it follows: buildings link to any of yours a few squares away.')) return;

@@ -5,7 +5,7 @@
 import { VB, TEAM, TEAM_D, TEAM_L, ModelDef } from '../models';
 import { hash3 } from '../hash';
 import { tower } from '../art';
-import { animate, pose, swing } from './pose';
+import { animate, pose, swing, line } from './pose';
 
 const SKIN = 0xa8704c, HAIR = 0x1c1612, BUCK = 0xa08058, BUCK_D = 0x7a5e3e, MOC = 0x5a4028, LEATHER = 0x4a3020;
 const HIDE = 0xe0d0ae, HIDE_L = 0xeee2c6, HIDE_D = 0xbca886; // rawhide, lodge covers
@@ -14,14 +14,6 @@ const FIRE = 0xff7a20, FLAME = 0xffd040, HOT = 0xfff4c8, EMBER = 0xc83a18, CLAY 
 const POLE = 0x8a6a44, POLE_D = 0x6a5034, POLE_L = 0xc8a676, HOOF = 0x2a2420;
 type V3 = [number, number, number];
 
-// A thick line of blocks from one point to another (poles, lances)
-function line(b: VB, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, col: (x: number, y: number, z: number, t: number) => number) {
-  const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0)) * 1.5) || 1;
-  for (let i = 0; i <= n; i++) {
-    const t = i / n, x = Math.round(x0 + (x1 - x0) * t), y = Math.round(y0 + (y1 - y0) * t), z = Math.round(z0 + (z1 - z0) * t);
-    for (let a = -r; a <= r; a++) for (let c = -r; c <= r; c++) for (let e = -r; e <= r; e++) b.set(x + a, y + c, z + e, col(x + a, y + c, z + e, t));
-  }
-}
 // Another model's blocks copied in, raised by dy (archers standing on a platform)
 function lift(b: VB, src: VB, dy: number) { src.each((x, y, z, c) => b.set(x, y + dy, z, c)); }
 
@@ -124,7 +116,6 @@ interface Mount { T: number; rx: number; c: number; hw: number; x1: number; nt: 
 const BAY: Coat = { body: () => 0x7a4a28, d: 0x5a341c, l: 0x94603a, mane: 0x2a1e16 };
 const PAINT: Coat = { body: (x, y, z) => (hash3(x >> 1, y >> 1, z >> 1) < 0.42 ? 0x7a4a2c : 0xe8e0d0), d: 0x8a6a50, l: 0xf0e8da, mane: 0x2a1e16 }; // a painted pony, white with brown patches
 const DUN: Coat = { body: () => 0xb08a5a, d: 0x7a5a3a, l: 0xc4a070, mane: 0x2a1e16 };
-const DARK: Coat = { body: () => 0x4a3020, d: 0x342218, l: 0x5e3e2a, mane: 0x1a1410 };
 function horse(b: VB, ox: number, oz: number, size: number, coat: Coat, walk = false, ph = 0): Mount {
   const lt = 3 + size, hw = size === 2 ? 3 : size ? 2 : 1, c = oz + hw + 1, T = lt + 4 + size, x1 = ox + 11 + size * 2;
   for (const [lx, dz, p] of [[ox + 3 + size, -1, 0.5], [ox + 3 + size, 1, 0], [x1 - 1 - (size >> 1), -1, 0], [x1 - 1 - (size >> 1), 1, 0.5]]) {
