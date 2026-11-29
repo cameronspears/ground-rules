@@ -233,7 +233,7 @@ const CALLS: Record<string, { name: string; cost: number; note: string }> = {
   orbital: { name: 'ORBITAL STRIKE', cost: 4000, note: 'CLICK IT, THEN CLICK THE MAP: A HUGE BLAST FROM ORBIT A FEW SECONDS LATER. IT ONLY DENTS A FIELD COMMAND.' },
 };
 const MODES: Record<string, Rules> = {
-  standard: { name: 'STANDARD', tag: 'THE FULL WAR', icon: 'fieldCommand', note: 'THE GAME AS DESIGNED. SUGGESTED.', goal: '' },
+  standard: { name: 'STANDARD', tag: 'THE FULL WAR', icon: 'fieldCommand', note: 'THE GAME AS DESIGNED. SUGGESTED.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
   sandbox: { name: 'SANDBOX', tag: 'BUILD ANYTHING', icon: 'builder', note: 'EASY FUN: ENDLESS MONEY, INSTANT BUILDING, EVERY BUILDING UNLOCKED AND THE WHOLE MAP IN VIEW. BUILD ANYTHING.', goal: 'ENDLESS MONEY. BUILD ANYTHING.', build: 20, endless: true, see: true, unlock: true },
   blitz: { name: 'BLITZ', tag: '10-MINUTE WAR', icon: 'scout', note: 'A 10-MINUTE WAR: EVERYTHING RUNS THREE TIMES AS FAST FOR EVERY SIDE, AND WHOEVER HOLDS THE MOST GROUND WHEN THE CLOCK RUNS OUT WINS.', goal: 'MOST GROUND IN 10 MINUTES WINS', pace: 3, clock: 600 },
   autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS, STRIKES AND DAMS ONLY YOU CAN USE.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
@@ -556,7 +556,7 @@ export class Game {
   FW = 640; FH = 360; k = 3; zoomStep = Number(this.setting('zoom', '0')) || 0;
   vx = 0; vy = 0; goalX = 0; goalY = 0;
   state: 'loading' | 'title' | 'play' | 'paused' | 'won' | 'lost' = 'loading';
-  level: Level = (() => { try { return (localStorage.getItem('conquer-level') as Level) || 'normal'; } catch { return 'normal'; } })();
+  level: Level = (() => { try { return (localStorage.getItem('conquer-level') as Level) || 'easy'; } catch { return 'easy'; } })(); // (until you pick one: a first game is against easy, as tenet 2 promises a beginner can win)
   // skirmish settings, kept between games
   setting(k: string, d: string) { try { return localStorage.getItem('conquer-' + k) ?? d; } catch { return d; } }
   store(k: string, v: string) { try { localStorage.setItem('conquer-' + k, v); } catch {} }
@@ -1217,6 +1217,12 @@ export class Game {
       if (this.state !== 'play') return;
       if (e.button === 1) { M.mid = true; e.preventDefault(); return; }
       if (this.uiClick(e.button)) return;
+      const arrow = !this.placing && !this.aiming ? this.arrowHit() : null;
+      if (arrow) { // an edge arrow: a click looks there; a right-click sends what's selected (soldiers take the site it points at)
+        const [sx, sy] = toScreen(arrow.at[0], arrow.at[1]);
+        if (e.button === 2 && this.selected().length) { this.command(sx, sy, false, undefined, this.bldAtScreen(sx, sy)); this.markers.push({ x: arrow.at[0], y: arrow.at[1], t: 0 }); } else if (e.button === 0) this.centre(arrow.at[0], arrow.at[1]);
+        audio.click(); return;
+      }
       if (this.placing) { if (e.button === 0) { if (this.placing.key === 'derrick') this.orderBlock([this.placeAt(this.placing)]); else this.planFrom = this.groundAt(M.x + this.vx, M.y + this.vy); } else if (this.planFrom) this.planFrom = null; else this.placing = null; return; } // press, drag to plan a line of wall or a block of buildings, let go to order it (a click is one)
       if (this.aiming === 'attack') { if (e.button === 0) this.command(M.x + this.vx, M.y + this.vy, true, undefined, this.bldAtScreen(M.x + this.vx, M.y + this.vy)); this.aiming = null; return; }
       if (this.aiming === 'barrage' || this.aiming === 'orbital') { if (e.button === 0) this.callIn(0, this.aiming, ...this.groundAt(M.x + this.vx, M.y + this.vy)); this.aiming = null; return; } // (AUTOPILOT's call-ins)
@@ -1304,7 +1310,7 @@ export class Game {
       for (const t of this.sides) this.prods[t].credits = this.money * (this.hostile(0, t) ? this.R.start ?? 1 : 1);
       if (!this.lesson) this.readyBase(); // (the lesson teaches putting these up)
       { const [bx, by] = this.terrain.bases[0]; this.centre(bx * CELL, by * CELL); this.vx = this.goalX; this.vy = this.goalY; } // back home: the title screen drifts the camera across the map, and a few minutes on it left you staring at fog
-      if (this.R.goal) this.banner = { title: this.R.name, sub: this.R.goal, t: 6, c: C.gold }; // (a mode game starts with its goal)
+      if (this.R.goal && !this.lesson) this.banner = { title: this.R.name, sub: this.R.goal, t: 6, c: C.gold }; // (every game starts with its goal; the lesson has its own words)
       this.say(this.units[0], 'select');
     }
     if (id === 'plan') { const order = ['random', 'armour', 'air', 'siege', 'colossus']; this.plan = order[(order.indexOf(this.plan) + 1) % order.length]; this.store('plan', this.plan); }
@@ -5032,8 +5038,10 @@ export class Game {
   }
 
   // Run drawing code against the interface layer: its own context, size and mouse position.
+  view: [number, number] = [0, 0]; // the battlefield's view in map pixels, kept for the radar's box (FW and FH are the panel's while the panel draws)
   withHud(fn: () => void) {
     const M = this.mouse, keep = [this.ctx, this.FW, this.FH, M.x, M.y] as const;
+    this.view = [this.worldW(), this.worldH()];
     this.ctx = this.hctx; this.FW = this.HW; this.FH = this.HH; M.x = M.hx; M.y = M.hy;
     try { fn(); } finally { [this.ctx, this.FW, this.FH, M.x, M.y] = keep as unknown as [CanvasRenderingContext2D, number, number, number, number]; }
   }
@@ -5277,8 +5285,9 @@ export class Game {
       text(ctx, m.label, Math.round(x + (bw - textWidth(m.label, sc)) / 2), yy + Math.round((bh - 2 - 7 * sc) / 2), red || hot ? C.gold : C.cream, sc, C.ink);
       if (hot) { const bob = Math.floor(t * 4) % 2; text(ctx, '>', x + 8 + bob, yy + Math.round((bh - 9) / 2), C.gold, 1, C.ink); text(ctx, '<', x + bw - 13 - bob, yy + Math.round((bh - 9) / 2), C.gold, 1, C.ink); }
     };
-    if (alt) bigButton(alt, rx, false);
-    bigButton(go, bx, true);
+    const newHere = alt?.id === 'learn'; // new here: the lesson is the big red button, START the plain one
+    if (alt) bigButton(alt, rx, newHere);
+    bigButton(go, bx, !newHere);
     yy += bh + 8;
     // the small things, as links
     const links = items.filter((m) => ['loadsave', 'learn', 'hints', 'newmap', 'sound', 'brightness'].includes(m.id) && m !== alt), lw = links.reduce((a, m) => a + textWidth(m.label), 0) + (links.length - 1) * 18;
@@ -5353,7 +5362,7 @@ export class Game {
     panel(ctx, x0, 0, SB, H);
     ctx.fillStyle = C.redD; ctx.fillRect(x0, 0, 3, H); ctx.fillStyle = C.red; ctx.fillRect(x0, 0, 2, H);
     for (let y = 8; y < H; y += 24) { ctx.fillStyle = C.gold; ctx.fillRect(x0, y, 2, 2); }
-    this.buttons = []; this.hudTips = [];
+    this.buttons = []; this.hudTips = []; this.arrows = [];
     // header: name and a pause button
     ctx.fillStyle = C.red; ctx.fillRect(x0 + 7, 4, 6, 6); ctx.fillStyle = C.gold; ctx.fillRect(x0 + 9, 6, 2, 2);
     if (this.rules === 'standard') text(ctx, 'GROUND RULES', x0 + 16, 4, C.gold, 1, C.ink);
@@ -5450,8 +5459,8 @@ export class Game {
     }
     const raid = this.raided.get(0) ?? 0, land = Math.round(Math.max(0, (this.territory.area.get(0) ?? 0) - raid) * this.landRate());
     if (land || raid) this.hudTips.push({ x: mx + 2, y: my + mm - 11, w: mm - 4, h: 10, title: 'LAND', body: 'THE GROUND INSIDE YOUR BORDER (THE BLUE LINE) EARNS MONEY EVERY SECOND. YOUR BORDER GROWS AROUND YOUR FIELD COMMANDS AND EVERY BUILDING LINKED TO THEM: BUILD OUTWARD TO STRETCH IT.' });
-    { // your view: the screen's corners on the ground, so a slightly turned box on the squared-up map
-      const W = this.worldW(), Hh = this.worldH(), cs = [[0, 0], [W, 0], [W, Hh], [0, Hh]].map(([a, b]) => { return [mx + 1 + (this.vx + a - VIEW.x0) * sc, my + 1 + ((this.vy + b - VIEW.y0) / SQ) * sc]; });
+    { // your view: the screen's corners on the ground, so a slightly turned box on the squared-up map (the battlefield's size, not the panel's: zoomed out, the panel's size drew the box a quarter of the size, stopping halfway down the map)
+      const [W, Hh] = this.view, cs = [[0, 0], [W, 0], [W, Hh], [0, Hh]].map(([a, b]) => { return [mx + 1 + (this.vx + a - VIEW.x0) * sc, my + 1 + ((this.vy + b - VIEW.y0) / SQ) * sc]; });
       ctx.fillStyle = C.cream;
       for (let k = 0; k < 4; k++) { const [ax, ay] = cs[k], [bx, by] = cs[(k + 1) % 4], n = Math.max(1, Math.ceil(dm.hypot(bx - ax, by - ay))); for (let j = 0; j <= n; j++) ctx.fillRect(Math.round(ax + ((bx - ax) * j) / n), Math.round(ay + ((by - ay) * j) / n), 1, 1); }
     }
@@ -5686,11 +5695,11 @@ export class Game {
   justInTime() {
     if (!this.hints) return;
     const busy = Object.values(this.prod.queues).some((q) => q.length) || this.blds.some((b) => b.team === 0 && b.rise < 1 && b.dying < 0);
-    this.idleCash = this.prod.credits >= 2500 && !this.R.endless && !busy && this.owns('barracks') ? this.idleCash + 1 : 0; // seconds money has sat unspent with nothing being made (once there's somewhere to spend it: before that, the steps say what to build)
+    this.idleCash = this.prod.credits >= 2500 && !this.R.endless && !this.R.auto && this.spend === 'hand' && this.owns('barracks') ? this.idleCash + 1 : 0; // seconds money has sat piling up while you spend by hand (once there's somewhere to spend it: before that, the steps say what to build). Queuing a rifleman used to hush it while $16,000 sat there
     const tell = (k: string, line: string) => { if (this.told.has(k)) return false; this.told.add(k); this.bark = { who: 'Tip', line, t: 6 }; return true; };
     if ((this.territory.area.get(0) ?? 0) > 0 && this.owns('fieldCommand') && tell('border', 'The blue line is your border. Land inside it earns money. Build outward and it follows: buildings link to any of yours a few squares away.')) return;
     if (this.power.made > 0 && this.power.used >= this.power.made * 0.8 && tell('power', 'Power is getting tight. Build another generator before everything slows.')) return;
-    if (this.idleCash > 15 && tell('cash', 'Money does nothing in the bank. Spend it on troops or buildings.')) return;
+    if (this.idleCash > 15 && tell('cash', 'Money is piling up faster than you can click. Click SMART at the top right and a general spends it for you; the army stays yours.')) return;
   }
 
   // The starter checklist: the next few things to do, ticked off as you go.
@@ -5698,13 +5707,13 @@ export class Game {
     ['BUILD A FIELD COMMAND (YOUR HEART)', () => this.owns('fieldCommand')],
     ['BUILD A GENERATOR', () => this.barred('generator', 0) || this.owns('generator')], // (WILD WEST: the Nations need neither)
     ['BUILD A SCRAPYARD (MONEY)', () => this.barred('scrapyard', 0) || this.owns('scrapyard')],
-    ['BUILD A BARRACKS, TRAIN SOLDIERS', () => this.owns('barracks') && this.units.some((u) => u.team === 0 && !u.def.vehicle)],
-    ['BUILD A VEHICLE DEPOT', () => this.owns('depot')],
-    ['CAPTURE A SITE WITH INFANTRY', () => this.blds.some((b) => b.team === 0 && !!CAPTURE[b.type]), () => { // the nearest one still free
+    ['CAPTURE A SITE WITH YOUR SOLDIERS', () => this.blds.some((b) => b.team === 0 && !!CAPTURE[b.type]), () => { // the nearest one still free
       const [hx, hy] = this.terrain.bases[0]; let best: Bld | null = null, bd = 1e9;
       for (const b of this.blds) if (b.team === 2 && CAPTURE[b.type] && b.dying < 0 && b.type !== 'uplink') { const d = dm.hypot(b.cx - hx, b.cy - hy); if (d < bd) { bd = d; best = b; } }
       return best ? [(best.cx + best.w / 2) * CELL, (best.cy + best.h / 2) * CELL] : null;
-    }],
+    }], // (first: the squad at the door can do it in the first minute, while the Barracks waits on money)
+    ['BUILD A BARRACKS, TRAIN SOLDIERS', () => this.owns('barracks') && this.units.some((u) => u.team === 0 && !u.def.vehicle)],
+    ['BUILD A VEHICLE DEPOT', () => this.owns('depot')],
     ['TAKE THE ORBITAL UPLINK', () => this.blds.some((b) => b.team === 0 && b.type === 'uplink' && Math.abs(b.cx - N / 2) < 3 && Math.abs(b.cy - N / 2) < 3), () => [(N / 2) * CELL, (N / 2) * CELL]],
   ];
   goalDone: boolean[] = [];
@@ -5713,7 +5722,7 @@ export class Game {
     this.goals.forEach(([, check], i) => { if (!this.goalDone[i] && check()) { this.goalDone[i] = true; audio.click(); } });
     const open = this.goals.map((g, i) => [g[0], i] as [string, number]).filter(([, i]) => !this.goalDone[i]).slice(0, 3);
     // money piling up with nothing being made: say so, first
-    if (this.idleCash > 15) open.unshift(['MONEY PILING UP: TRAIN AN ARMY', -1]);
+    if (this.idleCash > 15) { open.unshift(['MONEY PILING UP: CLICK SMART (TOP RIGHT)', -1]); this.glowAt(this.buttons.find((b) => b.id === 'spend:smart')); }
     if (!open.length) return;
     const ctx = this.ctx, w = Math.max(...open.map(([l]) => textWidth(l))) + 26, h = 14 + open.length * 10;
     panel(ctx, 6, 6, w, h);
@@ -5726,6 +5735,8 @@ export class Game {
     this.pointAt(at, first[0].includes('UPLINK') ? 'UPLINK' : 'SITE');
   }
   // Point the way to a place: a chevron bobbing over it when it's in view, else a gold arrow at the edge of the view.
+  arrows: { x: number; y: number; wx: number; wy: number; ww: number; at: [number, number] }[] = []; // the edge arrows drawn this frame: a click looks there, a right-click sends what's selected
+  arrowHit() { const M = this.mouse; return this.arrows.find((r) => dm.hypot(M.hx - r.x, M.hy - r.y) < 14 || (M.hx > r.wx - 3 && M.hx < r.wx + r.ww + 3 && M.hy > r.wy - 3 && M.hy < r.wy + 10)) ?? null; }
   pointAt(at: [number, number], word: string) {
     const ctx = this.ctx, f = this.k / this.kH, W = this.FW - SB, H = this.FH, [sx, sy] = toScreen(at[0], at[1]), x = (sx - Math.round(this.vx)) * f, y = (sy - Math.round(this.vy)) * f, glow = Math.floor(this.time * 3) % 2 ? C.gold : C.goldD;
     if (x > 20 && x < W - 20 && y > 30 && y < H - 20) { // in view: a chevron bobbing over it
@@ -5742,6 +5753,7 @@ export class Game {
     }
     const lx = Math.round(Math.max(4, Math.min(W - textWidth(word) - 4, ax - dm.cos(a) * 14 - textWidth(word) / 2))), ly = Math.round(Math.max(4, Math.min(H - 10, ay - dm.sin(a) * 14 - 3)));
     text(ctx, word, lx, ly, C.gold, 1, C.ink);
+    this.arrows.push({ x: ax, y: ay, wx: lx, wy: ly, ww: textWidth(word), at });
   }
   // oil you can build on: while a Derrick is being placed, every strike is pointed out (struck oil is easy to lose track of)
   oilSpots() { return this.terrain.oil.filter((o) => o.found && !o.tapped).map((o) => [(o.cx + 0.5) * CELL, (o.cy + 0.5) * CELL] as [number, number]); }
@@ -5792,14 +5804,19 @@ export class Game {
     const skip = { id: 'skipLesson', x: x + w - 42, y: y + 4, w: 36, h: 11, label: 'SKIP' };
     this.buttons.push(skip); button(ctx, skip, this.mouse.x > skip.x && this.mouse.x < skip.x + skip.w && this.mouse.y > skip.y && this.mouse.y < skip.y + skip.h, false);
     const show = step.show?.(); if (!show) return;
-    const glow = (r?: { x: number; y: number; w: number; h: number }) => { if (!r) return; const on = Math.floor(this.time * 3) % 2, c = on ? C.gold : C.goldD; ctx.fillStyle = c; for (const k of [-2, -1]) { ctx.fillRect(r.x + k, r.y + k, r.w - 2 * k, 1); ctx.fillRect(r.x + k, r.y + r.h - 1 - k, r.w - 2 * k, 1); ctx.fillRect(r.x + k, r.y + k, 1, r.h - 2 * k); ctx.fillRect(r.x + r.w - 1 - k, r.y + k, 1, r.h - 2 * k); } };
+    const glow = (r?: { x: number; y: number; w: number; h: number }) => this.glowAt(r);
     const tabOpen = !show.tab || this.buildTab === show.tab || (show.tab === 'unit' && this.selBld && this.prod.queues[this.selBld.type]);
     if (show.tab && !tabOpen) glow(this.tabs.find((t) => t.id === show.tab)); // open the right tab first
     else if (show.slot) glow(this.slots.find((sl) => sl.def.key === show.slot));
     if (show.button) glow(this.buttons.find((b) => b.id === show.button));
     if (show.at) this.pointAt(show.at, 'HERE');
   }
-  idleCash = 0; // how long money has sat unspent with nothing being made
+  // a gold frame blinking round something on the panel: what to click (the lesson's steps, and SMART when money piles up)
+  glowAt(r?: { x: number; y: number; w: number; h: number }) {
+    if (!r) return; const ctx = this.ctx; ctx.fillStyle = Math.floor(this.time * 3) % 2 ? C.gold : C.goldD;
+    for (const k of [-2, -1]) { ctx.fillRect(r.x + k, r.y + k, r.w - 2 * k, 1); ctx.fillRect(r.x + k, r.y + r.h - 1 - k, r.w - 2 * k, 1); ctx.fillRect(r.x + k, r.y + k, 1, r.h - 2 * k); ctx.fillRect(r.x + r.w - 1 - k, r.y + k, 1, r.h - 2 * k); }
+  }
+  idleCash = 0; // how long money has piled up while you spend by hand
   goalAt: [number, number] | null = null; // where the first step of the checklist is (marked on the radar too)
 
   // A card beside the build panel: what the item is called, what it costs, what it's for.
