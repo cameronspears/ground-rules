@@ -13,7 +13,7 @@ export { fingerprint };
 
 // opts: seed (the map), rseed (Math.random; leave out for a fresh match each time), size (272, 362 or 452),
 // rules ('standard', 'autopilot', ...), level ('easy' .. 'brutal'), players (2 to 4), money, side and foe (blue's and red's: 'army' or 'swarm'; in WILD WEST,
-// 'army' (the Settlers) or 'nations'), pictures (see core), screen: the window it pretends to have, [width, height, pixel ratio]
+// 'army' (the Settlers) or 'nations'), pictures (see core), mind (a file in the project holding another computer, served as /tools/out/...: tools/sim.mjs --vs), screen: the window it pretends to have, [width, height, pixel ratio]
 export async function boot(opts = {}) {
   const { seed = 777, rseed, size = 362, rules = 'standard', level = 'normal', players = 2, money = 6000, side = 'army', foe = 'army', screen = [1280, 720, 1] } = opts;
   // settings the game reads at load (the map's size is fixed when the terrain module loads)
@@ -23,7 +23,7 @@ export async function boot(opts = {}) {
   // Vite's dev loader instead, every name one file takes from another (CELL, N, T.ROAD ...) was looked up through a small
   // function at every use, which made a match about a fifth slower. The code is the same, so the match is the same.
   const root = fileURLToPath(new URL('..', import.meta.url)), entry = '\0headless-entry';
-  const code = ['game', 'audio', 'art', 'terrain', 'territory'].map((m) => `export * as ${m} from '/src/${m}.ts';`).join('\n') + "\nexport * as match from '/tools/match.js';"; // (match: the same recorder the browser runs use)
+  const code = ['game', 'audio', 'art', 'terrain', 'territory'].map((m) => `export * as ${m} from '/src/${m}.ts';`).join('\n') + "\nexport * as match from '/tools/match.js';" + (opts.mind ? `\nexport * as mind from '${opts.mind}';` : ''); // (mind: another copy of the computer, for --vs) // (match: the same recorder the browser runs use)
   const out = await build({ root, configFile: false, logLevel: 'error', plugins: [{ name: 'headless-entry', resolveId: (id) => (id === entry ? id : null), load: (id) => (id === entry ? code : null) }], build: { ssr: true, write: false, minify: false, target: 'node22', rollupOptions: { input: entry, output: { format: 'es' } } } });
   const file = `${root}tools/out/headless-${process.pid}-${Date.now()}.mjs`; // (in the project, so it finds three; one per match, as several run at once)
   mkdirSync(`${root}tools/out`, { recursive: true }); writeFileSync(file, (Array.isArray(out) ? out[0] : out).output[0].code);
@@ -34,5 +34,5 @@ export async function boot(opts = {}) {
   // seeds play different matches
   const game = make(mods.game.Game, document.body, rseed);
   match.bind(game);
-  return { game, match, close: async () => {} };
+  return { game, match, mind: mods.mind?.AI, close: async () => {} };
 }
