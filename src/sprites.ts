@@ -37,7 +37,7 @@ void main() {
 // srcA.w: how far to blend to picture B (0..1), or -1 for a solid colour, -2 for a white silhouette
 const FS = `#version 300 es
 precision highp float; precision highp sampler2DArray;
-uniform sampler2DArray sheets;
+uniform sampler2DArray sheets; uniform vec3 rim; // rim light: x, y the step toward the light, z how much a picture's edge facing it brightens (0: none)
 in vec2 vScreen; flat in vec4 vInv; flat in vec4 vOrg; flat in vec4 vA; flat in vec4 vB; flat in vec4 vCol;
 out vec4 o;
 void main() {
@@ -49,6 +49,11 @@ void main() {
   vec4 a = texelFetch(sheets, ivec3(int(vA.y + p.x), int(vA.z + p.y), int(vA.x)), 0);
   if (vA.w > 0.0) { vec4 b = texelFetch(sheets, ivec3(int(vB.y + p.x), int(vB.z + p.y), int(vB.x)), 0); a = b * vA.w + a * (1.0 - vA.w * b.a); }
   if (vA.w == -2.0) a = vec4(a.a);
+  else if (rim.z > 0.0 && a.a > 0.5 && vInv == vec4(1, 0, 0, 1)) { // (a picture drawn as it is: not a stretched glow)
+    float e = 0.0; // open air on the light's side: the edge pixel, and more softly the one inside it (a unit's outermost pixels are deepened as an outline, see LOOK.edge, so the light shows on the paint within)
+    for (int k = 1; k <= 2; k++) { vec2 q = p + rim.xy * float(k); float n = q.x >= 0.0 && q.y >= 0.0 && q.x < size.x && q.y < size.y ? texelFetch(sheets, ivec3(int(vA.y + q.x), int(vA.z + q.y), int(vA.x)), 0).a : 0.0; e = max(e, (1.0 - n) * (k == 1 ? 1.0 : 0.7)); }
+    a.rgb *= 1.0 + rim.z * e; // the light catches it, in its own colour
+  }
   o = a * vCol.a;
 }`;
 

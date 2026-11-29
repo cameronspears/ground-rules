@@ -147,6 +147,7 @@ const FOREST = [0x39472a, 0x404c2c, 0x47432e], NEEDLE = 0x5e4c32;
 const SOIL = [0x6e5a40, 0x76624a, 0x665238], SOIL_HI = 0x9c8664, SOIL_LO = 0x463a29;
 const SCRAPBED = [0x524434, 0x5a4a38];
 const SCRAP = WEST ? [0x7a6a58, 0x8c7c66, 0x5e5044, 0x9a8a72, 0x6a5a4a, 0xb08a3a] : [0x8a5030, 0x9c5e36, 0x6c4028, 0x7a7c80, 0x5a5e64, 0x8e6a3c]; // (WILD WEST: the diggings, broken rock with a fleck of gold)
+export const WATER_A = 248; // the alpha open water is painted with (the rest of the ground is 255): the battlefield's tag for it
 const DEEP = 0x26445a, MID = 0x2e5266, SHAL = 0x46706e, RIPPLE = 0x6a909a, FOAM = 0xd2dacc, SAND = 0xa69872, SAND_LO = 0x857858;
 const ROCK = [0x7c786c, 0x868276, 0x6e6a60], ROCK_HI = 0xaaa494, ROCK_LO = 0x4c4a44, CRACK = 0x3a3832, MOSS = 0x5c6a3a;
 const PLANK = [0x7a6040, 0x6c5438], PLANK_HI = 0x9c8058, RAIL = 0x3c2e20;
@@ -360,7 +361,6 @@ export class Terrain {
   cw = Math.ceil(SW / CH); chh = Math.ceil((SH - OY) / CH);
   minimap: HTMLCanvasElement;
   trees: P[] = [];
-  glints: number[][] = []; // per chunk: x, y pairs of open-water pixels that sparkle
   bases: P[] = [];
   roadLines: P[][] = []; // dirt roads: the loop between the towns, their streets and the citadel drives (cell coordinates)
   villages: P[] = [];
@@ -383,8 +383,8 @@ export class Terrain {
   constructor(public seed = 1, public players = 2) { this.generate(); }
   // The made map as plain data, to hand to the paint workers (making it again in each costs seconds,
   // and a few touches use true randomness, so a remade map can differ in small ways).
-  toData() { const skip = new Set(['chunks', 'minimap', 'pixel', 'ground', 'wE', 'wT', 'dotCtx', 'pending', 'streamIdx', 'glints', 'worn']); return Object.fromEntries(Object.entries(this).filter(([k, v]) => !skip.has(k) && typeof v !== 'function')); }
-  static fromData(d: Record<string, unknown>): Terrain { const t = Object.create(Terrain.prototype) as Terrain; Object.assign(t, { chunks: [], glints: [], pending: new Map(), streamIdx: null, dotCtx: [], pixel: null, ground: null, aim: null }, d); t.orbit = orbitFor(t.players); return t; }
+  toData() { const skip = new Set(['chunks', 'minimap', 'pixel', 'ground', 'wE', 'wT', 'dotCtx', 'pending', 'streamIdx', 'worn']); return Object.fromEntries(Object.entries(this).filter(([k, v]) => !skip.has(k) && typeof v !== 'function')); }
+  static fromData(d: Record<string, unknown>): Terrain { const t = Object.create(Terrain.prototype) as Terrain; Object.assign(t, { chunks: [], pending: new Map(), streamIdx: null, dotCtx: [], pixel: null, ground: null, aim: null }, d); t.orbit = orbitFor(t.players); return t; }
 
   idx(cx: number, cy: number) { return cy * N + cx; }
   cellOf(px: number) { return Math.floor(px / CELL); }
@@ -1579,7 +1579,7 @@ export class Terrain {
   chunkPixels(i: number) {
     const cx = i % this.cw, cy = Math.floor(i / this.cw), pixel = this.pixel!;
     this.aim!(i);
-    const d = new Uint8ClampedArray(CH * CH * 4), glints: number[] = [];
+    const d = new Uint8ClampedArray(CH * CH * 4);
     for (let y = 0; y < CH; y++) {
       const py = cy * CH + y + OY;
       for (let x = 0; x < CH; x++) {
@@ -1587,20 +1587,18 @@ export class Terrain {
         const raw = pixel(px, py), k = (y * CH + x) * 4;
         if (raw < 0) continue; // a layer: this pixel isn't part of it
         const col = WEST ? frontier(raw, ...toGround(px, py)) : raw;
-        if ((raw === DEEP || raw === MID) && hash3(px, 11, py) < 0.02 && !this.paintMode) glints.push(px, py);
-        d[k] = col >> 16; d[k + 1] = (col >> 8) & 255; d[k + 2] = col & 255; d[k + 3] = 255;
+        d[k] = col >> 16; d[k + 1] = (col >> 8) & 255; d[k + 2] = col & 255; d[k + 3] = raw === DEEP || raw === MID || raw === SHAL || raw === RIPPLE ? WATER_A : 255; // (open water is tagged, all but invisibly, in its alpha: the battlefield ripples it and shows the sky in it, see Surface.water)
       }
     }
-    return { d, glints };
+    return { d };
   }
 
   // Back on the main thread: turn painted pixels into a chunk canvas.
-  putChunk(i: number, d: Uint8ClampedArray, glints: number[]) {
+  putChunk(i: number, d: Uint8ClampedArray) {
     const c = document.createElement('canvas');
     c.width = CH; c.height = CH;
     c.getContext('2d', { willReadFrequently: true })!.putImageData(new ImageData(d as Uint8ClampedArray<ArrayBuffer>, CH, CH), 0, 0); // (kept in plain memory: the battlefield copies a tile to the graphics card again each time it's marked, and reading one back off the card is slow)
     this.chunks[i] = c;
-    if (glints.length) this.glints[i] = glints;
     const later = this.pending.get(i); // anything drawn here before it was painted
     if (later) { this.pending.delete(i); const ctx = c.getContext('2d')!; for (const f of later) f(ctx); }
   }
@@ -1608,7 +1606,7 @@ export class Terrain {
   private later(k: number, f: (ctx: CanvasRenderingContext2D) => void) { const q = this.pending.get(k); if (q) q.push(f); else this.pending.set(k, [f]); }
 
   // Fallback when workers aren't available.
-  paintChunk(i: number) { const { d, glints } = this.chunkPixels(i); this.putChunk(i, d, glints); }
+  paintChunk(i: number) { this.putChunk(i, this.chunkPixels(i).d); }
 
   finish() { this.pixel = null; this.ground = null; this.aim = null; this.paintMinimap(); } // drop the painting tables (tens of MB)
 

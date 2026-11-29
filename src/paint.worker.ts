@@ -18,7 +18,7 @@ self.onmessage = (e: MessageEvent<{ seed: number; players: number; chunks: numbe
     if (e.data.keep) kept = t;
   }
   for (const i of e.data.chunks) {
-    const { d, glints } = t.chunkPixels(i);
-    (self as unknown as Worker).postMessage({ i, d, glints, mode: e.data.mode }, [d.buffer]);
+    const { d } = t.chunkPixels(i);
+    (self as unknown as Worker).postMessage({ i, d, mode: e.data.mode }, [d.buffer]);
   }
 };

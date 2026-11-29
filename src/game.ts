@@ -1,7 +1,7 @@
 // The game: a big painted map, pre-rendered pixel sprites, and the pixel-art interface,
 // all drawn into one small frame that is blown up with hard square pixels.
 import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
-import { Terrain, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask } from './terrain';
+import { Terrain, SIZES, T, CELL, N, WEST, PAINTER, prairieAt, frontier, LIFT, YAW, YC, YS, SQ, SW, SH, MAP as MAPSIZE, CH, toScreen, toGround, shadeHex, MINI, VIEW, CAM, fromMini, insideMask, WATER_A } from './terrain';
 import { hash3 } from './hash';
 const vnoise2 = (x: number, y: number) => (dm.sin(x * 0.11 + dm.sin(y * 0.07) * 2) + dm.sin(y * 0.09 + dm.sin(x * 0.05) * 2)) * 0.25 + 0.5; // a cheap wavy pattern for new water
 import { bake, facing, Sprite, LIT_FALL, SUNS, bakeFrames, turned } from './bake';
@@ -221,11 +221,23 @@ const DAY_LEN = 720, DAY_START = 0.32, SUN_STEPS = 200; // a full day and night:
 // the day's three suns (bake.ts SUNS) on the turned ground: toward the sun along the ground x and y, and up
 const SUN_GROUND = SUNS.map((v) => [YC * v.x + YS * v.z, -YS * v.x + YC * v.z, v.y]);
 const BAKED = [1 / 1.7, (0.9 / 1.7) * SQ]; // where the art's baked shadows fall: screen pixels right and down per pixel of height (see bake.ts SUN; down only SQ as far, as the ground is drawn squashed)
-// The light at each time of day, as a colour the world is multiplied by (white = untouched). Night
-// stays bright enough to read every unit: it shifts blue more than it darkens.
-const SKY: [number, number, number, number][] = [
-  [0.0, 112, 128, 186], [0.2, 116, 130, 188], [0.25, 196, 168, 196], [0.3, 236, 222, 226], [0.36, 252, 250, 255],
-  [0.62, 255, 254, 250], [0.7, 255, 230, 190], [0.75, 252, 204, 178], [0.785, 200, 140, 172], [0.83, 124, 132, 190], [1.0, 112, 128, 186],
+// The light at each time of day. sky: its overall colour (how dark it is, which says how strongly lamps burn); low and
+// high: the light the world's dark and bright parts get (1 = as painted), so shadows can go cool while the sun stays
+// warm, as film does; then saturation and contrast; water: the sky's colour as open water shows it. Night stays bright enough to read every unit: moonlit silver-blue,
+// with the lamps showing true colour.
+type Sky = [ph: number, sky: number[], low: number[], high: number[], sat: number, con: number, water: number[]];
+const SKY: Sky[] = [
+  [0.0, [112, 128, 186], [0.3, 0.37, 0.62], [0.56, 0.64, 0.86], 0.72, 1.06, [0.36, 0.46, 0.78]],
+  [0.2, [116, 130, 188], [0.31, 0.38, 0.63], [0.58, 0.65, 0.87], 0.74, 1.06, [0.38, 0.48, 0.8]],
+  [0.25, [196, 168, 196], [0.5, 0.48, 0.74], [1.12, 0.84, 0.82], 0.98, 1.06, [1.0, 0.7, 0.78]], // dawn: rose light, violet shade
+  [0.3, [236, 222, 226], [0.84, 0.84, 0.98], [1.12, 1.0, 0.92], 1.08, 1.06, [0.84, 0.86, 1.0]], // morning
+  [0.36, [252, 250, 255], [0.92, 0.97, 1.05], [1.06, 1.03, 0.96], 1.14, 1.06, [0.66, 0.84, 1.0]], // day: clean, the shade a touch teal, the sun a touch warm
+  [0.62, [255, 254, 250], [0.92, 0.96, 1.04], [1.07, 1.03, 0.95], 1.14, 1.06, [0.68, 0.85, 1.0]],
+  [0.7, [255, 230, 190], [0.8, 0.82, 1.0], [1.2, 1.02, 0.8], 1.2, 1.09, [1.0, 0.86, 0.62]], // golden hour
+  [0.75, [252, 204, 178], [0.62, 0.55, 0.84], [1.28, 0.9, 0.62], 1.22, 1.1, [1.0, 0.6, 0.42]], // sunset: gold on the land, purple in the shade
+  [0.785, [200, 140, 172], [0.44, 0.42, 0.72], [1.0, 0.66, 0.68], 1.02, 1.08, [0.8, 0.5, 0.72]], // dusk: rose
+  [0.83, [124, 132, 190], [0.32, 0.38, 0.64], [0.6, 0.66, 0.9], 0.8, 1.06, [0.38, 0.46, 0.82]], // blue hour
+  [1.0, [112, 128, 186], [0.3, 0.37, 0.62], [0.56, 0.64, 0.86], 0.72, 1.06, [0.36, 0.46, 0.78]],
 ];
 const LAST_STAND = 60; // seconds to raise or take a Field Command after losing the last one
 // Game modes, picked on New Game: STANDARD is the game as designed (and the only one the computer's fair-play promise covers);
@@ -851,7 +863,7 @@ export class Game {
           const more = () => { while (queue.length && busy < (first.has(queue[0]) ? 1 : 2)) { busy++; worker.postMessage({ chunks: [queue.shift()!], keep: true }); } };
           worker.onmessage = (e) => {
             if (this.workerFirst[w] === undefined) this.workerFirst[w] = Math.round(performance.now() - born); // (for the load report)
-            t.putChunk(e.data.i, e.data.d, e.data.glints);
+            t.putChunk(e.data.i, e.data.d);
             if (first.has(e.data.i)) { this.loadStep++; if (--left === 0 && !started) { started = true; done(); } }
             busy--; more();
             if (!busy) worker.terminate();
@@ -2408,14 +2420,12 @@ export class Game {
     const q = this.shakeAt, shx = q > 0 ? Math.round((fx() - 0.5) * q * 10) : 0, shy = q > 0 ? Math.round((fx() - 0.5) * q * 7) : 0; // blasts shake the view (see quake)
     // the battlefield on one WebGL surface (see surface.ts; it paints like the canvas it replaced), up to the fog; what's
     // drawn over it after (routes, selection, words, placing a building) on a clear 2D canvas laid over it (see over)
-    const S = (this.surface ??= new Surface(this.canvas)); S.begin(this.FW, this.FH); this.ctx = S as unknown as CanvasRenderingContext2D;
+    const S = (this.surface ??= new Surface(this.canvas)); S.begin(this.FW, this.FH, C.ink); this.ctx = S as unknown as CanvasRenderingContext2D;
     let ctx = this.ctx; const vx = Math.round(this.vx) + shx, vy = Math.round(this.vy) + shy, M = this.mouse;
-    ctx.fillStyle = C.ink; ctx.fillRect(0, 0, this.FW, this.FH);
     if (this.state === 'loading') { S.end(); this.hctx.clearRect(0, 0, this.HW, this.HH); this.withHud(() => this.drawLoading()); return; }
     this.terrain.draw(ctx, vx, vy, this.FW, this.FH);
     const day = this.sunNow();
     if (this.state !== 'title') { this.updateHillShade(day); this.drawHillShade(vx, vy, day); } // the land's own shadows: hills and mountains darken the ground away from the sun
-    this.drawGlints(vx, vy);
     if (this.state !== 'title') this.drawBorders(vx, vy);
     for (const f of this.floods) { // floodwater rushing down the valley: streaks racing downstream, foam on the front
       const n = Math.min(Math.floor(f.at), f.cells.length), fade = Math.max(0, 1 - f.t / 40), C2 = CELL;
@@ -2637,7 +2647,9 @@ export class Game {
       if (it.shadow) it.shadow(); else if (it.u) { if (!it.u.ride) shadow(it.body!, it.sx!, it.gy!); } else shadow(it.sp!, it.sx!, it.sy!);
     });
     W.layShadows(day.alpha);
+    this.rimLight(S);
     merged((it) => { if (it.draw) it.draw(); else if (it.u) drawUnit(it); else sprite(it.sp!, it.sx!, it.sy!); });
+    S.rim(0);
     // dust and smoke: pixel puffs that thin out as they rise (in the batch too: a big battle raises tens of thousands)
     if (this.puffs instanceof Puffs) {
       const P = this.puffs;
@@ -2654,12 +2666,13 @@ export class Game {
     for (let y = (oy > 0 ? oy - cw : oy); y < this.FH; y += cw) for (let x = (ox > 0 ? ox - cw : ox); x < this.FW; x += cw) ctx.drawImage(this.clouds, x, y);
     this.drawBirds(vx, vy);
     if (WEST) this.drawVultures(vx, vy);
+    { const L = this.lightAt(this.state === 'title' ? 0.4 : this.dayPhase()); S.water(L.water, L.water.map((v) => v + (1 - v) * 0.7), WATER_A, vx, vy, this.time); } // open water ripples and holds the sky
     if (this.state !== 'title') this.drawDaylight(vx, vy, trees.length ? items.concat(trees) : items); // the time of day: one tint over the world, then lights glowing through the dark
     const X = S; // (shots and blasts: a big battle has thousands at once, each dozens of pixels)
     for (const tr of this.tracers) if (this.seenAt(tr.x1, tr.y1)) drawTracer(X, tr, vx, vy);
     for (const s of this.shells) if (s.t >= 0 && this.seenAt(s.tx, s.ty)) drawShell(X, s, vx, vy); // (bombs in a stick wait their turn)
     for (const b of this.blasts) if (this.seenAt(b.x, b.y)) drawBlast(X, b, vx, vy, LOOK.ring);
-    if (this.state !== 'title') { this.drawGlows(vx, vy, LOOK.glow * (1 - this.darkness())); grade(S, this.FW, this.FH, this.worldW(), this.darkness(), exposure(BRIGHTS[this.brightness][1]), this.over); } // (by night, drawDaylight already lit these)
+    if (this.state !== 'title') { grade(S, this.FW, this.FH, this.worldW(), this.darkness(), exposure(BRIGHTS[this.brightness][1]), this.over); } // (by night, drawDaylight already lit these)
     this.drawDamage(vx, vy);
     if (this.state !== 'title') { this.drawFog(vx, vy); this.drawBlips(vx, vy); }
     S.end(); // the battlefield on screen; the rest goes on the clear canvas over it
@@ -3998,12 +4011,12 @@ export class Game {
       ctx.globalAlpha = Math.min(1, F.burn * dark * 0.8); ctx.drawImage(this.flareGlow, Math.round(fx - 7), Math.round(fy - 7), 14, 14);
     }
   }
-  darkness() { const [r, g, b] = this.skyAt(this.dayPhase()); return Math.max(0, Math.min(1, (210 - (r + g + b) / 3) / 70)); } // 0 by day, 1 at full night
+  darkness() { const [r, g, b] = this.lightAt(this.dayPhase()).sky; return Math.max(0, Math.min(1, (210 - (r + g + b) / 3) / 70)); } // 0 by day, 1 at full night
   dayPhase() { return (this.time / DAY_LEN + DAY_START) % 1; }
-  skyAt(ph: number): [number, number, number] {
+  lightAt(ph: number) { // the SKY row for this moment, blended between the two nearest
     let k = 0; while (SKY[k + 1][0] < ph) k++;
-    const a = SKY[k], b = SKY[k + 1], f = (ph - a[0]) / (b[0] - a[0]);
-    return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f];
+    const a = SKY[k], b = SKY[k + 1], f = (ph - a[0]) / (b[0] - a[0]), mix = (p: number[], q: number[]) => p.map((v, i) => v + (q[i] - v) * f);
+    return { sky: mix(a[1], b[1]), low: mix(a[2], b[2]), high: mix(a[3], b[3]), sat: a[4] + (b[4] - a[4]) * f, con: a[5] + (b[5] - a[5]) * f, water: mix(a[6], b[6]) };
   }
   // Where the sun is. a runs 0 at sunrise to 1 at sunset. Buildings and trees were baked under three
   // suns (morning, noon, evening: see bake.ts SUNS) and show a blend of the two nearest; by night the
@@ -4026,6 +4039,12 @@ export class Game {
     const [bx, by] = from, wx = -by, wy = bx, det = bx * wy - by * wx;
     const i00 = wy / det, i01 = -wx / det, i10 = -by / det, i11 = bx / det; // inverse of [b w]
     return [day.ux * i00 + wx * i10, day.uy * i00 + wy * i10, day.ux * i01 + wx * i11, day.uy * i01 + wy * i11];
+  }
+  // The edges of everything standing catch the light on the side it comes from: strongest when the sun is low (from the
+  // left in the morning, the right in the evening), lighter at noon, and from above, silver, by the moon.
+  rimLight(S: Surface) {
+    const ph = this.state === 'title' ? 0.4 : this.dayPhase(), dark = this.darkness(), low = Math.min(1, Math.abs(ph - 0.5) / 0.22);
+    S.rim(0.08 + 0.22 * low * (1 - dark) + 0.12 * dark, dark < 0.5 && low > 0.4 ? (ph < 0.5 ? -1 : 1) : 0, -1);
   }
   // ---- the land's own shadows ----
   // Raised ground and mountains shade the ground away from the sun: a small map (two texels a square)
@@ -4099,34 +4118,36 @@ export class Game {
     r.addColorStop(0, 'rgba(255,214,150,1)'); r.addColorStop(0.35, 'rgba(255,150,70,0.45)'); r.addColorStop(1, 'rgba(255,120,40,0)');
     g.fillStyle = r; g.fillRect(0, 0, 64, 64); return c;
   })();
-  // The whole world is tinted by the time of day in one fill; after dark, fires, blasts, muzzle flashes
-  // and lit buildings glow through it. (Health bars, selection and the fog are drawn after, untouched.)
+  // The world lit by the time of day in one pass (see SKY and Surface.daylight); after dark, fires, blasts,
+  // muzzle flashes, headlights and lit buildings are drawn as a light map first, so they light the ground under
+  // them in its true colours. (Health bars, selection and the fog are drawn after, untouched.)
   drawDaylight(vx: number, vy: number, items: { sp?: Sprite; sx?: number; sy?: number }[] = []) {
-    const ctx = this.ctx, [r, g, b] = this.skyAt(this.dayPhase()).map((c) => c + (255 - c) * LOOK.night); // (the look may lift the dark: lights still burn as at full night)
-    if (r > 253 && g > 253 && b > 253) return; // midday: nothing to do
+    const S = this.surface; if (!S) return;
+    const ctx = this.ctx, day = this.lightAt(this.dayPhase()), lift = (c: number[]) => c.map((v) => (v < 1 ? v + (1 - v) * LOOK.night : v)); // (the look may lift the dark: lights still burn as at full night)
     ctx.save(); ctx.beginPath(); // only the land is lit: the dark beyond the map's edge stays black
     for (const [gx, gy] of [[0, 0], [MAPSIZE, 0], [MAPSIZE, MAPSIZE], [0, MAPSIZE]]) { const [sx, sy] = toScreen(gx, gy); ctx.lineTo(sx - vx, sy - vy); }
     ctx.clip();
-    ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`; ctx.fillRect(0, 0, this.FW, this.FH);
-    const ph = this.dayPhase(), sun = Math.max(0, 1 - Math.abs(ph - 0.735) / 0.05), dawn = Math.max(0, 1 - Math.abs(ph - 0.28) / 0.04);
-    if (sun > 0 || dawn > 0) { // low sun: a warm wash that lifts the light sides instead of just darkening
-      ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = sun > 0 ? `rgba(255,160,70,${sun * 0.32})` : `rgba(255,170,190,${dawn * 0.4})`; ctx.fillRect(0, 0, this.FW, this.FH);
-    }
-    const dark = this.darkness();
-    if (dark <= 0) { ctx.restore(); return; }
-    ctx.globalCompositeOperation = 'lighter';
-    const lamp = (x: number, y: number, rad: number, a: number) => {
-      if (x < -rad || y < -rad || x > this.FW + rad || y > this.FH + rad) return;
-      ctx.globalAlpha = Math.min(1, a * dark); ctx.drawImage(this.glow, Math.round(x - rad), Math.round(y - rad * 0.75), rad * 2, Math.round(rad * 1.5));
+    S.lightsOn(); this.drawLamps(vx, vy, this.darkness(), items); S.lightsOff();
+    S.daylight(lift(day.low), lift(day.high), day.sat, day.con, 1.7, 0.35);
+    ctx.restore();
+  }
+  // the lights, drawn (as light, added up) on the surface's light map: fire, blasts and muzzle flashes light what's round
+  // them by day as well (what's violent catches the eye first), the rest only after dark
+  drawLamps(vx: number, vy: number, dark: number, items: { sp?: Sprite; sx?: number; sy?: number }[]) {
+    const ctx = this.ctx, fire = Math.max(dark, LOOK.glow);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const lamp = (x: number, y: number, rad: number, a: number, k = dark) => {
+      if (x < -rad || y < -rad || x > this.FW + rad || y > this.FH + rad || a * k <= 0) return;
+      ctx.globalAlpha = Math.min(1, a * k); ctx.drawImage(this.glow, Math.round(x - rad), Math.round(y - rad * 0.75), rad * 2, Math.round(rad * 1.5));
     };
     for (const bl of this.blds) { // windows and yard lights: every working building is a pool of warm light
       if (bl.rise < 1 || bl.dying >= 0 || bl.type === 'wall' || bl.type === 'bridge' || (!this.friendly(bl.team) && bl.team !== 2 && !bl.seen)) continue;
       const [sx, sy] = toScreen((bl.cx + bl.w / 2) * CELL, (bl.cy + bl.h / 2) * CELL), f = bl.max > 0 ? bl.hp / bl.max : 1;
-      lamp(sx - vx, sy - vy - 4, 10 + bl.w * 7, 0.22);
-      if (f < 0.3) lamp(sx - vx, sy - vy - 10, 12 + bl.w * 4, 0.35 + 0.15 * dm.sin(this.time * 9 + bl.cx)); // burning
+      lamp(sx - vx, sy - vy - 4, 12 + bl.w * 9, 0.42);
+      if (f < 0.3) lamp(sx - vx, sy - vy - 10, 12 + bl.w * 4, 0.35 + 0.15 * dm.sin(this.time * 9 + bl.cx), fire); // burning
       if (bl.type === 'derrick' && !WEST) lamp(sx - vx - 16 * YC - 16 * YS, sy - vy - 23, 10, 0.5 + 0.2 * dm.sin(this.time * 12));
     }
-    if (WEST) for (const [cx, cy] of this.campfires()) { // WILD WEST: campfires burning in the towns and camps at night, flickering
+    if (dark > 0 && WEST) for (const [cx, cy] of this.campfires()) { // WILD WEST: campfires burning in the towns and camps at night, flickering
       const [sx, sy] = toScreen(cx, cy), x = sx - vx, y = sy - vy; if (!this.seenAt(cx, cy)) continue;
       lamp(x, y - 2, 16, 0.6 + 0.2 * dm.sin(this.time * 11 + cx));
       ctx.globalAlpha = Math.min(1, dark * 1.5); const f = Math.floor(this.time * 10 + cx) % 3;
@@ -4141,7 +4162,7 @@ export class Game {
       ctx.drawImage(this.beam, 0, -wide / 2, len, wide); ctx.setTransform(1, 0, 0, 1, 0, 0);
     };
     const dot = (x: number, y: number, col: string) => { ctx.fillStyle = col; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); };
-    for (const u of this.units) {
+    if (dark > 0) for (const u of this.units) {
       if (!u.def.vehicle) continue;
       const [ux, uy] = this.scr(u), x = ux - vx, y = uy - vy, a = u.heading + YAW, r = u.def.radius, c = dm.cos(a), s = dm.sin(a);
       if (x < -60 || y < -60 || x > this.FW + 60 || y > this.FH + 60 || !this.spot(u)) continue;
@@ -4155,41 +4176,26 @@ export class Game {
       if (u.target) continue; // in a fight, lights off: a lit vehicle is a target (as real armies drove blacked out)
       const L = this.vehicleLights(r, a); ctx.globalAlpha = Math.min(1, dark * 0.6); ctx.drawImage(L.c, Math.round(x - L.o), Math.round(y - L.o)); // headlight throw and tail lights, one picture
     }
-    for (const ag of this.agents) { // cars on the village roads
+    if (dark > 0) for (const ag of this.agents) { // cars on the village roads
       if ((ag.kind !== 'car' && ag.kind !== 'pickup') || ag.hidden || !this.vis[this.terrain.idx(Math.max(0, Math.min(N - 1, this.terrain.cellOf(ag.x))), Math.max(0, Math.min(N - 1, this.terrain.cellOf(ag.y))))]) continue;
       const [ax, ay] = this.scr(ag), a = ag.heading + YAW;
       if (WEST) lamp(ax - vx + dm.cos(a) * 4, ay - vy - 4 + dm.sin(a) * 4, 5, 0.5); // a buggy's lantern
       else beam(ax - vx + dm.cos(a) * 5, ay - vy - 2 + dm.sin(a) * 5, a, 14, 6, 0.22);
     }
     ctx.lineCap = 'round'; ctx.lineWidth = 2; ctx.strokeStyle = '#ff9a40'; ctx.globalAlpha = Math.min(1, dark * 0.45);
-    for (const tr of this.tracers) if (!tr.arrow && this.seenAt(tr.x1, tr.y1)) { // tracers glow as they streak across the dark (arrows don't)
+    if (dark > 0) for (const tr of this.tracers) if (!tr.arrow && this.seenAt(tr.x1, tr.y1)) { // tracers glow as they streak across the dark (arrows don't)
       const f = Math.min(1, tr.t / 0.07), b = Math.max(0, f - 0.5);
       ctx.beginPath(); ctx.moveTo(tr.x0 + (tr.x1 - tr.x0) * b - vx, tr.y0 + (tr.y1 - tr.y0) * b - vy); ctx.lineTo(tr.x0 + (tr.x1 - tr.x0) * f - vx, tr.y0 + (tr.y1 - tr.y0) * f - vy); ctx.stroke();
     }
-    this.drawFlares(vx, vy, dark, items);
-    this.flashes((x, y, s, short) => lamp(x - vx, y - vy, short ? 9 + s * 3 : 5, 0.7)); // muzzle flashes and sparks
-    for (const bl of this.blasts) if (bl.t >= 0 && this.seenAt(bl.x, bl.y)) lamp(bl.x - vx, bl.y - vy, bl.size * 3, 1 - bl.t / 0.55);
+    if (dark > 0) this.drawFlares(vx, vy, dark, items);
+    this.flashes((x, y, s, short) => lamp(x - vx, y - vy, short ? 9 + s * 3 : 5, 0.7, fire)); // muzzle flashes and sparks
+    for (const bl of this.blasts) if (bl.t >= 0 && this.seenAt(bl.x, bl.y)) lamp(bl.x - vx, bl.y - vy, bl.size * 3, 1 - bl.t / 0.55, fire);
     ctx.restore();
   }
   // each muzzle flash and spark in the air that you can see (short: a flash, not a spark)
   flashes(f: (x: number, y: number, s: number, short: boolean) => void) {
     const P = this.puffs; if (!(P instanceof Puffs)) return;
     for (let i = 0; i < P.n; i++) if (P.glow[i] && this.seenAt(P.x[i], P.y[i] + 10)) f(P.x[i], P.y[i], P.s[i], P.life[i] <= 0.06);
-  }
-  // Fire, blasts and muzzle flashes glow by day as well (s: how strongly), with the same warm light they
-  // throw at night: what's violent catches the eye first.
-  drawGlows(vx: number, vy: number, s: number) {
-    if (s <= 0.02) return;
-    const ctx = this.ctx;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    const lamp = (x: number, y: number, rad: number, a: number) => {
-      if (x < -rad || y < -rad || x > this.FW + rad || y > this.FH + rad) return;
-      ctx.globalAlpha = Math.min(1, a * s); ctx.drawImage(this.glow, Math.round(x - rad), Math.round(y - rad * 0.75), rad * 2, Math.round(rad * 1.5));
-    };
-    for (const bl of this.blds) if (bl.rise >= 1 && bl.dying < 0 && bl.max > 0 && bl.hp / bl.max < 0.3 && (this.friendly(bl.team) || bl.seen)) { const [sx, sy] = toScreen((bl.cx + bl.w / 2) * CELL, (bl.cy + bl.h / 2) * CELL); lamp(sx - vx, sy - vy - 10, 10 + bl.w * 4, 0.3 + 0.12 * dm.sin(this.time * 9 + bl.cx)); }
-    this.flashes((x, y, s, short) => lamp(x - vx, y - vy, short ? 7 + s * 2 : 4, 0.5));
-    for (const bl of this.blasts) if (bl.t >= 0 && this.seenAt(bl.x, bl.y)) lamp(bl.x - vx, bl.y - vy, bl.size * 2.6, 0.9 * (1 - bl.t / 0.55));
-    ctx.restore();
   }
   // ---- divisions ----
   // Command groups, not soldiers: divisions form themselves. Each card on the side panel picks the whole
@@ -5025,7 +5031,6 @@ export class Game {
     }
   }
 
-  // Open water sparkles: a few pixels catch the sun and twinkle.
   // A little broken chain over a building of yours too far from the rest to link to your network.
   drawCut(x: number, y: number, ctx: Paint = this.ctx) {
     const on = Math.floor(this.time * 2) % 2 === 0;
@@ -5136,26 +5141,6 @@ export class Game {
     if (ctx) touch(cv!); // (redrawn: the battlefield copies it to the card again)
     return ctx ? cv : null;
   }
-  drawGlints(vx: number, vy: number) {
-    const ctx = this.ctx, t = this.terrain;
-    const c0 = Math.max(0, Math.floor(vx / CH)), c1 = Math.min(t.cw - 1, Math.floor((vx + this.FW) / CH));
-    const r0 = Math.max(0, Math.floor((vy + 24) / CH)), r1 = Math.min(t.chh - 1, Math.floor((vy + this.FH + 24) / CH));
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-      const g = t.glints[r * t.cw + c];
-      if (!g) continue;
-      for (let i = 0; i < g.length; i += 2) {
-        const x = g[i] - vx, y = g[i + 1] - vy;
-        if (x < 0 || y < 0 || x >= this.FW || y >= this.FH) continue;
-        const ph = this.time * 2.3 + ((g[i] * 7 + g[i + 1] * 13) % 97), r = ph - Math.floor(ph / TAU) * TAU;
-        if (r < 1.1 || r > 2.04) continue; // (only near the top of its wave can it catch the light: sin is 0.9 at 1.1198 and 2.0218, so these are certainly dark)
-        const s = dm.sin(ph);
-        if (s < 0.9) continue;
-        ctx.fillStyle = s > 0.985 ? '#f4f8f0' : '#8eb0b4';
-        ctx.fillRect(x, y, s > 0.97 ? 2 : 1, 1);
-      }
-    }
-  }
-
   // Run drawing code against the interface layer: its own context, size and mouse position.
   view: [number, number] = [0, 0]; // the battlefield's view in map pixels, kept for the radar's box (FW and FH are the panel's while the panel draws)
   withHud(fn: () => void) {
