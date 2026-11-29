@@ -291,9 +291,9 @@ MODE_CAST.armourySmall = MODE_CAST.armoury;
 const MODE_FIT: Record<string, [number, number]> = { armoury: [120, 70], armourySmall: [96, 40], standard: [400, 46], sandbox: [400, 46], blitz: [92, 42], autopilot: [400, 44], nightmare: [400, 58] }, FIT: [number, number] = [80, 44]; // (most fit by height and may run off both sides)
 // AUTOPILOT: the big calls you can give your general
 const STANCE: Record<'hold' | 'own' | 'attack', { label: string; tip: string; said: string }> = {
-  hold: { label: 'BUILD', tip: 'BUILD UP: YOUR GENERAL GROWS THE BASE AND THE ARMY AND SENDS NO ATTACKS (ONE UNDER WAY COMES HOME). IT STILL DEFENDS.', said: 'Understood. We dig in and build up.' },
+  hold: { label: 'BUILD', tip: 'BUILD UP: YOUR GENERAL EXPANDS AS FAST AS IT CAN: NEW FIELD COMMANDS SOONER, MORE BUILDERS AND SALVAGERS, AND THE ARMY GUARDS ALL YOUR LAND AND BUILDERS. NO ATTACKS ON THEIR BASE (ONE UNDER WAY COMES HOME).', said: 'Understood. We grow, and hold what\'s ours.' },
   own: { label: 'AUTO', tip: 'YOUR GENERAL DECIDES WHEN TO ATTACK, THE WAY THE ENEMY\'S DOES.', said: 'Leave it with me.' },
-  attack: { label: 'ATTACK', tip: 'ATTACK NOW: EVERYTHING READY GOES IN, AND EVERY NEW WAVE FOLLOWS AS SOON AS IT\'S READY, WHATEVER THE ODDS.', said: 'All units, attack!' },
+  attack: { label: 'ATTACK', tip: 'ATTACK NOW: EVERYTHING READY GOES IN AT ONCE, AND EVERY NEW WAVE FOLLOWS AS SOON AS IT\'S READY. A BEATEN WAVE STILL PULLS BACK TO REPAIR, THEN GOES STRAIGHT BACK IN.', said: 'All units, attack!' },
 };
 // How your money gets spent (the row over the build cards)
 type Spend = 'hand' | 'smart';
