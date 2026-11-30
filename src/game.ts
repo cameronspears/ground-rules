@@ -76,7 +76,7 @@ const ROLE: Record<string, string> = {
   flakTower: 'AN ANTI-AIRCRAFT GUN THAT FIRES ON ITS OWN. IT CANNOT HIT ANYTHING ON THE GROUND. UNDER YOUR RADAR IT REACHES MUCH FURTHER, SO A FEW COVER A WHOLE BASE AND BOMBERS FALL BEFORE THEY DROP, AND IT HOLDS AN INTERCEPTOR THAT SHOOTS DOWN AN ORBITAL STRIKE OR EMP PULSE AIMED NEAR IT (IT RELOADS IN 2 MINUTES). THREE DEFENCES CLOSE TOGETHER TAKE 25% LESS DAMAGE.',
   radar: 'SHOWS EVERY ENEMY IN A WIDE CIRCLE AS A DOT ON YOUR RADAR (BUT NOT WHAT IT IS). FIELD GUNS CAN FIRE AT THOSE DOTS, YOUR CANNONS IN ITS CIRCLE REACH FAR ENOUGH TO HIT ENEMY FIELD GUNS SHELLING YOUR BASE, AND YOUR FLAK TOWERS IN IT REACH FURTHER TOO. SPOTS HIDING SOLDIERS NEARBY. NEEDS POWER.',
   provingGround: 'BUILDS THE COLOSSUS, A GIANT SUPER-UNIT.',
-  empCannon: 'EVERY 4 MINUTES IT FIRES A PULSE: SELECT IT, THEN RIGHT-CLICK A TARGET. FOR 20 SECONDS EVERY VEHICLE, AIRCRAFT, DEFENCE AND RADAR THERE STOPS DEAD, YOURS TOO. SOLDIERS DON\'T NOTICE. OPEN A FORTRESS, THEN GO IN.',
+  empCannon: 'EVERY 4 MINUTES IT FIRES A PULSE: SELECT IT, THEN CLICK A TARGET. FOR 20 SECONDS EVERY VEHICLE, AIRCRAFT, DEFENCE AND RADAR THERE STOPS DEAD, YOURS TOO. SOLDIERS DON\'T NOTICE. OPEN A FORTRESS, THEN GO IN.',
   builder: 'PUTS UP YOUR BUILDINGS AND REPAIRS DAMAGE. A SMALL GUN KEEPS A LONE SOLDIER OFF IT.',
   rifle: 'A CHEAP SOLDIER. THE ONE TO CAPTURE BUILDINGS AND GO INTO BUNKERS. HIDES WHEN STANDING STILL IN WOODS.',
   rocket: 'A SOLDIER WITH ROCKETS: KILLS TANKS AND AIRCRAFT, BUT LOSES TO RIFLEMEN.',
@@ -202,7 +202,7 @@ const NATION_ROLE: Record<string, string> = { // WILD WEST: what's different abo
   grenadier: 'SHIELD WARRIORS: BREAK CROWDS AND STORM BLOCKHOUSES. HIDE STANDING STILL IN OPEN SCRUB.',
   scout: 'MOUNTED ARCHERS: THE FASTEST THING ON THE PLAINS, QUICKER THAN THE SETTLERS\' RIDERS. HUNTS FOOT TROOPS.',
   tank: 'LANCERS: ALL-ROUND RIDERS, QUICKER THAN WAR WAGONS. WEAK AGAINST FIRE ARCHERS AND GATLINGS.',
-  empCannon: 'STAMPEDE GROUNDS: THE HERD GATHERS FOR 4 MINUTES. THEN SELECT THE GROUNDS AND RIGHT-CLICK A SPOT: THE HERD RUNS FROM HERE TO THERE AND ON PAST IT, TRAMPLING EVERYONE IN ITS PATH, FRIEND OR FOE. A BARRICADE, TOWER, REDOUBT OR FORT IN THE WAY BREAKS IT.',
+  empCannon: 'STAMPEDE GROUNDS: THE HERD GATHERS FOR 4 MINUTES. THEN SELECT THE GROUNDS AND CLICK A SPOT: THE HERD RUNS FROM HERE TO THERE AND ON PAST IT, TRAMPLING EVERYONE IN ITS PATH, FRIEND OR FOE. A BARRICADE, TOWER, REDOUBT OR FORT IN THE WAY BREAKS IT.',
   flakTower: 'SKY PERCH: THE ONE TOWER THE NATIONS BUILD. ITS ARCHERS SHOOT DOWN AIRSHIPS, AND UNDER YOUR SIGNAL FIRES IT HOLDS ONE FIRE ARROW FOR A LIGHTNING STRIKE COMING DOWN. IT CANNOT HIT ANYTHING ON THE GROUND.',
   fieldCommand: 'COUNCIL CAMP: CLAIMS THE LAND ROUND IT. PACK IT UP TO MOVE THE WHOLE CAMP SOMEWHERE SAFER OR RICHER, THEN SET IT UP AGAIN (10 SECONDS EACH WAY; IT CLAIMS NOTHING WHILE IT TRAVELS). THE PLAINS FEED THE NATIONS: NO POWER NEEDED, AND OPEN LAND PAYS A QUARTER MORE. NO FORTS (ONLY THE SKY PERCH) AND NO GOLD DIGGING.',
   barracks: 'WARRIOR LODGE: TRAINS FOOT WARRIORS. LODGES GO UP QUICKER AND CHEAPER THAN SETTLERS\' BUILDINGS.',
@@ -371,7 +371,7 @@ const CAPTURE: Record<string, { name: string; tip: string; garrison?: number }> 
   recruitOffice: { name: 'Recruiting Office', tip: 'CAPTURE IT WITH SOLDIERS: IT HANDS YOU 3 RIFLEMEN, THEN 2 MORE EVERY MINUTE.' },
   bunker: { name: 'Bunker', tip: 'SEND UP TO 3 SOLDIERS INSIDE AND THEY SHOOT FROM COVER.', garrison: 3 },
   fuelDepot: { name: 'Fuel Depot', tip: 'CAPTURE IT WITH SOLDIERS: IT PAYS YOU $8 A SECOND WHILE YOU HOLD IT.' },
-  uplink: { name: 'Orbital Uplink', tip: 'CAPTURE AND HOLD IT WITH SOLDIERS: IT CHARGES AN ORBITAL STRIKE EVERY 3 MINUTES. THEN SELECT IT AND RIGHT-CLICK A TARGET.' },
+  uplink: { name: 'Orbital Uplink', tip: 'CAPTURE AND HOLD IT WITH SOLDIERS: IT CHARGES AN ORBITAL STRIKE EVERY 3 MINUTES. THEN SELECT IT AND CLICK A TARGET.' },
   townHall: { name: 'Town Hall', tip: 'CAPTURE IT WITH SOLDIERS: THE TOWN TRADES WITH YOU, $5 A SECOND.' },
   powerPlant: { name: 'Power Plant', tip: 'CAPTURE IT WITH SOLDIERS: +250 FREE POWER WHILE YOU HOLD IT.' },
   commTower: { name: 'Comm Tower', tip: 'CAPTURE IT WITH SOLDIERS: YOU SEE FAR ACROSS THE MAP.' },
@@ -685,7 +685,7 @@ export class Game {
 
   gushers: { x: number; y: number; t: number; big: boolean }[] = [];
   shells: Shell[] = []; blasts: Blast[] = []; tracers: Tracer[] = []; fires: { x: number; y: number; t: number; s: number }[] = [];
-  aiming: null | 'attack' | 'guard' | 'barrage' | 'orbital' | 'strike' = null; // a click on the map is waited for: where to attack-move, what to guard, or where a call-in or strike lands (strike: the picked uplink or EMP, on a touch screen)
+  aiming: null | 'attack' | 'guard' | 'barrage' | 'orbital' | 'strike' = null; // a click on the map is waited for: where to attack-move, what to guard, or where a call-in or strike lands (strike: the picked uplink or EMP)
   guardFrom: [number, number] | null = null; // guard aiming: where the press was (a drag is a patrol line)
   endCheck = 1;
   vis = new Uint8Array(N * N); // your side's view: 0 never seen, 1 seen before, 2 in sight now
@@ -1370,7 +1370,7 @@ export class Game {
       if (finger) { T.mode = 'tap'; T.t0 = T.last = performance.now(); T.vx = T.vy = 0; T.x0 = e.clientX; T.y0 = e.clientY; return; } // a finger on the battlefield: wait to see if it taps or drags
       if (this.placing) { if (e.button === 0) { if (this.placing.key === 'derrick') this.orderBlock([this.placeAt(this.placing)]); else this.planFrom = this.groundAt(M.x + this.vx, M.y + this.vy); } else if (this.planFrom) this.planFrom = null; else this.placing = null; return; } // press, drag to plan a line of wall or a block of buildings, let go to order it (a click is one)
       if (this.aiming === 'attack') { if (e.button === 0) this.command(M.x + this.vx, M.y + this.vy, true, undefined, this.bldAtScreen(M.x + this.vx, M.y + this.vy)); this.aiming = null; return; }
-      if (this.aiming === 'barrage' || this.aiming === 'orbital') { if (e.button === 0) this.callIn(0, this.aiming, ...this.groundAt(M.x + this.vx, M.y + this.vy)); this.aiming = null; return; } // (AUTOPILOT's call-ins)
+      if (this.aiming === 'barrage' || this.aiming === 'orbital' || this.aiming === 'strike') { if (e.button === 0) this.landAim(); else this.back(); return; } // a call-in or a charged uplink or EMP: a click lands it, any other button puts it away
       if (this.aiming === 'guard') { if (e.button === 0) this.guardFrom = this.groundAt(M.x + this.vx, M.y + this.vy); else this.aiming = null; return; } // press: a click guards, a drag patrols
       if (e.button === 0) { M.down = true; M.sx = M.x; M.sy = M.y; M.drag = false; }
       if (e.button === 2) {
@@ -1417,7 +1417,7 @@ export class Game {
         if (mode === 'none') return;
         if (mode === 'pan') { if (performance.now() - T.last < 80 && dm.hypot(T.vx, T.vy) > 60) this.fling = [T.vx, T.vy]; return; }
         [M.x, M.y] = this.framePos(e);
-        if (mode === 'tap') { this.tapAt(); return; }
+        if (mode === 'tap') { this.landAim(); return; }
         // 'mouse' (on the interface, or the radar): the mouse's own release below
       }
       if (e.button === 0 && this.planFrom && this.placing) { const d = this.placing, from = this.planFrom; if (d.key === 'line') this.orderLine(); /* (while the drag is still known) */ this.planFrom = null; if (d.key === 'line') return; if (d.key === 'wall') { const [ax, ay] = this.placeAt(d, from); this.orderWall([ax, ay], this.placeAt(d)); } else this.orderBlock(this.blockAt(d, from)); }
@@ -1461,17 +1461,17 @@ export class Game {
       const b = this.bldAtScreen(M.x + this.vx, M.y + this.vy);
       this.selBld = b && b.team === 0 && (!CAPTURE[b.type] || b.garrison > 0 || b.type === 'uplink') ? b : null; // (the uplink, held, can be aimed even empty)
       if (this.selBld) audio.click();
+      if (this.selBld && CHARGE[this.selBld.type] && (this.selBld.timer ?? 0) >= CHARGE[this.selBld.type]) this.pickStrike(this.selBld); // a charged one is aimed at once: the next click lands it
     }
     M.last = now; M.lx = M.x; M.ly = M.y;
   }
-  // a right-click at this map point, short of a drag: a selected building aims its strike or sets where its units gather; units take the order
+  // a right-click at this map point, short of a drag: a selected building sets where its units gather (a strike building is aimed, like a call-in: a left-click lands it); units take the order
   rightClick(px: number, py: number) {
     const b = this.selBld;
     if (b && b.team === 0 && !this.selected().length) {
       const [gx, gy] = this.groundAt(px, py);
       if (!CHARGE[b.type]) { this.setRally(b, gx, gy); this.markers.push({ x: gx, y: gy, t: 0 }); audio.click(); }
-      else if (!this.launch(b, gx, gy)) this.bark = { who: b.name, line: `Not ready yet: ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}% charged.`, t: 2.5 };
-      else this.markers.push({ x: gx, y: gy, t: 0 });
+      else this.pickStrike(b); // (an old habit: arm it, and say a left-click lands it)
     } else this.command(px, py, false, undefined, this.bldAtScreen(px, py));
   }
 
@@ -1481,13 +1481,14 @@ export class Game {
   // orbital strike, a charged uplink or EMP). Two fingers pinch to zoom. Touching the map takes the camera from FOLLOW.
   tch = { moved: 0, r: 1, k0: 2, mode: 'none' as 'none' | 'mouse' | 'tap' | 'pan' | 'pinch', at: new Map<number, [number, number]>(), t0: 0, x0: 0, y0: 0, last: 0, vx: 0, vy: 0, d0: 0, mx: 0, my: 0 };
   fling: [number, number] | null = null; // the map still sliding after a flick (map pixels a second)
-  tapAt() {
+  landAim() { // a click or a tap on the map while a call-in or strike is aimed: it lands there
     const px = this.mouse.x + this.vx, py = this.mouse.y + this.vy, [gx, gy] = this.groundAt(px, py), a = this.aiming;
     if (!a) return;
     const b = this.selBld, ok = a === 'strike' ? !!b && this.launch(b, gx, gy) : (a === 'barrage' || a === 'orbital') && this.callIn(0, a, gx, gy);
     this.aiming = null; if (a === 'strike') this.selBld = null;
     if (!ok) return;
-    this.taps.push({ x: px, y: py, t: performance.now(), c: C.bad }); this.markers.push({ x: gx, y: gy, t: 0 }); this.buzz(18); audio.click();
+    if (this.phone) this.taps.push({ x: px, y: py, t: performance.now(), c: C.bad });
+    this.markers.push({ x: gx, y: gy, t: 0 }); this.buzz(18); audio.click();
   }
   // Two fingers: the map follows them, and pinching scales the picture smoothly under them (stretched for the moment); let go
   // and it settles on the nearest whole zoom (part pixels would make the art shimmer), the ground between them staying put. A
@@ -1923,17 +1924,17 @@ export class Game {
     return smooth(t, u.x, u.y, out, cr); // (straightened: the shifted points and the route's own can zigzag, and a Colossus turning on each lost a quarter of a minute)
   }
   army() { return this.units.filter((u) => u.team === 0 && u.def.weapon && !u.enter && !u.mother && u.type !== 'builder'); } // your fighting units
-  pickStrike(b: Bld | undefined) { // a touch screen's strike button: ready, it's aimed with a tap on the map (again: put away)
+  pickStrike(b: Bld | undefined) { // a strike building picked (its button, or itself on the map): ready, it's aimed like a call-in, and a click or tap on the map lands it (again: put away)
     if (!b || b.team !== 0) return;
     if (this.aiming === 'strike' && this.selBld === b) { this.aiming = null; this.selBld = null; return; }
     const f = (b.timer ?? 0) / CHARGE[b.type];
     if (f < 1) { this.bark = { who: b.name, line: `Still charging: ${Math.floor(f * 100)}%.`, t: 2.5, pri: 1 }; return; }
-    this.selBld = b; this.aiming = 'strike'; this.buzz(8);
+    this.select([], false); this.selBld = b; this.aiming = 'strike'; this.buzz(8);
+    if (!this.phone) this.bark = { who: b.name, line: b.type === 'empCannon' && this.nations(0) ? 'Ready. Click where to run the herd. Right-click to cancel.' : 'Ready. Click where it should land. Right-click to cancel.', t: 3, pri: 1 };
   }
   idle(u: Unit) { return !u.goal && !u.path.length && !u.target; }
   order(id: string) {
     if (id === 'deselect') { this.select([], false); this.selBld = null; return; }
-    if (id.startsWith('pick:')) { const b = this.blds[+id.slice(5)]; if (b && b.team === 0) { this.select([], false); this.selBld = b; this.bark = { who: b.name, line: (b.timer ?? 0) >= CHARGE[b.type] ? 'Ready. Right-click where it should land.' : 'Still charging.', t: 3, pri: 1 }; } return; }
     if (id.startsWith('radio:')) { this.answer(+id.slice(6)); return; }
     if (id.startsWith('stance:') && this.general) { const st = id.slice(7) as 'hold' | 'own' | 'attack'; this.general.setStance(st); this.bark = { who: 'General', line: STANCE[st].said, t: 3, pri: 1 }; return; }
     if (id === 'genPlan' && this.general) { this.general.nextPlan(); this.bark = { who: 'General', line: `Understood: we'll go for ${this.general.planName}.`, t: 3, pri: 1 }; return; }
@@ -3637,9 +3638,9 @@ export class Game {
         const before = b.timer ?? 0; b.timer = Math.min(UPLINK_TIME, before + dt);
         const who = this.friendly(b.team) ? 'Our' : 'The enemy';
         if (before < UPLINK_TIME - 60 && b.timer >= UPLINK_TIME - 60) this.warn(`${who} uplink will be charged in one minute.`, this.posOf(b));
-        if (before < UPLINK_TIME && b.timer >= UPLINK_TIME) { this.warn(`${who} uplink is charged: an orbital strike is ready!`, this.posOf(b)); this.banner = { title: 'ORBITAL STRIKE READY', sub: (this.friendly(b.team) ? 'SELECT THE UPLINK AND RIGHT-CLICK A TARGET' : 'TAKE THE UPLINK OR GET UNDER AN INTERCEPTOR'), t: 4, c: C.bad }; }
+        if (before < UPLINK_TIME && b.timer >= UPLINK_TIME) { this.warn(`${who} uplink is charged: an orbital strike is ready!`, this.posOf(b)); this.banner = { title: 'ORBITAL STRIKE READY', sub: (this.friendly(b.team) ? 'SELECT THE UPLINK, THEN CLICK A TARGET' : 'TAKE THE UPLINK OR GET UNDER AN INTERCEPTOR'), t: 4, c: C.bad }; }
       }
-      if (b.type === 'empCannon') { const before = b.timer ?? 0; b.timer = Math.min(CHARGE.empCannon, before + dt * rate); if (before < CHARGE.empCannon && b.timer >= CHARGE.empCannon && b.team === 0) { if (this.nations(0)) { this.warn('The herd is ready: select the Stampede Grounds and right-click where to run them.', this.posOf(b)); this.banner = { title: 'STAMPEDE READY', sub: 'SELECT THE STAMPEDE GROUNDS, THEN RIGHT-CLICK WHERE TO RUN THE HERD', t: 4, c: C.gold }; } else this.warn('Our EMP Cannon is charged: select it and right-click a target.', this.posOf(b)); } }
+      if (b.type === 'empCannon') { const before = b.timer ?? 0; b.timer = Math.min(CHARGE.empCannon, before + dt * rate); if (before < CHARGE.empCannon && b.timer >= CHARGE.empCannon && b.team === 0) { if (this.nations(0)) { this.warn('The herd is ready: select the Stampede Grounds, then click where to run them.', this.posOf(b)); this.banner = { title: 'STAMPEDE READY', sub: 'SELECT THE STAMPEDE GROUNDS, THEN CLICK WHERE TO RUN THE HERD', t: 4, c: C.gold }; } else this.warn('Our EMP Cannon is charged: select it, then click a target.', this.posOf(b)); } }
       if (b.type === 'flakTower' && b.rise >= 1 && this.onRadar(b.team, ...this.posOf(b))) { b.ammo = b.ammo ?? 0; if (b.ammo < 1) { b.timer = (b.timer ?? 0) + dt * rate; if (b.timer >= INTERCEPT_RELOAD) { b.timer = 0; b.ammo++; } } }
     }
     for (const m of this.strikes) {
@@ -6332,14 +6333,14 @@ export class Game {
       const cost = ready ? 'READY' : c.cost.toLocaleString('en-US'); text(ctx, cost, x + Math.round((bw - textWidth(cost)) / 2), y + 23, ready ? C.ok : C.muted);
     });
     y += 38;
-    // the big guns you hold: each one's charge, and a click picks it, ready to aim with a right-click
+    // the big guns you hold: each one's charge, and a click aims it, like a call-in: the next click on the map lands it
     const guns = this.blds.filter((b) => b.team === 0 && CHARGE[b.type] && b.rise >= 1 && b.dying < 0);
     if (guns.length) {
       head('YOUR STRIKES', y); y += 13;
       for (const b of guns.slice(0, 2)) {
-        const f = Math.min(1, (b.timer ?? 0) / CHARGE[b.type]), name = b.type === 'empCannon' ? 'EMP' : 'ORBITAL', label = f >= 1 ? `${name}: READY, CLICK` : `${name}: ${Math.floor(f * 100)}%`;
+        const f = Math.min(1, (b.timer ?? 0) / CHARGE[b.type]), name = b.type === 'empCannon' ? 'EMP' : 'ORBITAL', label = this.aiming === 'strike' && this.selBld === b ? `${name}: CLICK MAP` : f >= 1 ? `${name}: READY, CLICK` : `${name}: ${Math.floor(f * 100)}%`;
         this.buttons.push({ id: 'pick:' + this.blds.indexOf(b), x: L, y, w: W, h: 15, label, on: f >= 1 });
-        this.hudTips.push({ x: L, y, w: W, h: 13, title: b.name.toUpperCase(), body: f >= 1 ? 'CHARGED. CLICK HERE TO PICK IT, THEN RIGHT-CLICK THE MAP WHERE IT SHOULD LAND.' : 'CHARGING. YOUR GENERAL NEVER FIRES IT: WHEN IT\'S READY, CLICK HERE, THEN RIGHT-CLICK A TARGET.' });
+        this.hudTips.push({ x: L, y, w: W, h: 13, title: b.name.toUpperCase(), body: f >= 1 ? 'CHARGED. CLICK HERE, THEN CLICK THE MAP WHERE IT SHOULD LAND (RIGHT-CLICK TO CANCEL), JUST LIKE A CALL-IN.' : 'CHARGING. YOUR GENERAL NEVER FIRES IT: WHEN IT\'S READY, CLICK HERE, THEN CLICK A TARGET.' });
         y += 18;
       }
     }
@@ -6714,7 +6715,7 @@ export class Game {
       text(ctx, b.name.toUpperCase(), x, y, C.gold);
       if (b.max > 0) bar(ctx, x, y + 10, w, b.hp / b.max);
       text(ctx, b.camp ? (b.camp === 'packing' ? 'PACKING UP ' : 'SETTING UP ') + Math.round((b.camp === 'packing' ? 1 - b.rise : b.rise) * 100) + '%' : b.rise < 1 ? 'UNDER CONSTRUCTION' : pw ? `POWER ${pw > 0 ? '+' : ''}${pw}` : CAPTURE[b.type]?.garrison ? `${b.garrison} INSIDE` : '', x, y + 15, pw > 0 ? C.ok : C.cream);
-      const ready = CHARGE[b.type] && (b.timer ?? 0) >= CHARGE[b.type], herd = b.type === 'empCannon' && this.nations(0), special = CHARGE[b.type] && b.team === 0 ? (ready ? (herd ? 'READY: RIGHT-CLICK A SPOT' : 'READY: RIGHT-CLICK A TARGET') : herd ? `HERD GATHERING ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}%` : `${b.type === 'empCannon' ? 'PULSE' : 'STRIKE'} ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}% CHARGED`)
+      const ready = CHARGE[b.type] && (b.timer ?? 0) >= CHARGE[b.type], herd = b.type === 'empCannon' && this.nations(0), special = CHARGE[b.type] && b.team === 0 ? (ready ? (herd ? 'READY: CLICK A SPOT' : 'READY: CLICK A TARGET') : herd ? `HERD GATHERING ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}%` : `${b.type === 'empCannon' ? 'PULSE' : 'STRIKE'} ${Math.floor(((b.timer ?? 0) / CHARGE[b.type]) * 100)}% CHARGED`)
         : b.type === 'flakTower' && this.onRadar(b.team, ...this.posOf(b)) ? (b.ammo ? 'INTERCEPTOR READY' : 'INTERCEPTOR RELOADING') : '';
       if (special && b.rise >= 1) { text(ctx, special, x, y + 25, ready ? C.bad : C.ok); return 32; }
       const mine = q && this.lineQueue(b.type), head = mine?.[0], info = mine ? (head ? `${head.def.name.toUpperCase()} ${head === q[0] ? Math.floor(this.prod.progress(head) * 100) + '%' : 'WAITING'}  +${mine.length - 1}` : 'CHOOSE UNITS BELOW') : b.type === 'scrapyard' ? 'SALVAGERS UNLOAD HERE' : '';
@@ -7569,7 +7570,7 @@ export class Game {
     if (btn === 0 && this.minimapHit(hx, hy)) { this.follow = false; this.minimapJump(); M.down = true; M.sx = M.x; M.sy = M.y; M.onMap = true; return true; }
     if (btn === 2 && this.minimapHit(hx, hy)) { const [x, y] = this.minimapPoint(); this.command(x, y); return true; }
     const hit = (r: { x: number; y: number; w: number; h: number }) => { const on = hx > r.x && hx < r.x + r.w && hy > r.y && hy < r.y + r.h; if (on && TOUCH) { this.flash = { x: r.x, y: r.y, w: r.w, h: r.h, t: performance.now() }; this.buzz(8); } return on; };
-    for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else if (b.id === 'follow') { this.follow = !this.follow; this.followOn = null; this.followT = 99; } else if (this.phone && b.id.startsWith('pick:')) this.pickStrike(this.blds[+b.id.slice(5)]); else this.order(b.id); /* (FOLLOW and a touch screen's strike aiming are the page's own: the rules hear only the launch) */ audio.click(); return true; } // (the sheet's locked tile is the page's own)
+    for (const b of this.buttons) if (hit(b)) { if (b.id === 'pause') { this.state = 'paused'; this.menuHot = 0; } else if (b.id === 'follow') { this.follow = !this.follow; this.followOn = null; this.followT = 99; } else if (b.id.startsWith('pick:')) this.pickStrike(this.blds[+b.id.slice(5)]); else this.order(b.id); /* (FOLLOW and a touch screen's strike aiming are the page's own: the rules hear only the launch) */ audio.click(); return true; } // (the sheet's locked tile is the page's own)
     for (const c of this.chips) if (hit(c) && c.all) { this.select(this.army().filter((u) => u.type === c.type), false); return true; } // nothing selected: pick every one of this kind
     for (const c of this.chips) if (hit(c)) { const keep = this.selected().filter((u) => u.type === c.type); this.select(keep, false); if (keep.length) this.centre(keep.reduce((a, u) => a + u.x, 0) / keep.length, keep.reduce((a, u) => a + u.y, 0) / keep.length); return true; } // keep only this type, and go to them
     for (const tb of this.tabs) if (hit(tb)) { this.buildTab = tb.id as 'structure' | 'unit'; if (this.selBld && this.prod.queues[this.selBld.type]) this.selBld = null; audio.click(); return true; }
