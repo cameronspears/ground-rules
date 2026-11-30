@@ -5957,7 +5957,16 @@ export class Game {
       ...this.ais.filter((a) => this.hostile(0, a.me)).map((a) => [`${['', 'RED', '', 'GREEN', 'GOLD'][a.me]} STRATEGY`, a.planName.toUpperCase()] as [string, string]),
       ...(CHALLENGE[this.challenge] ? [[CHALLENGE[this.challenge].rival ? 'RIVAL' : 'CHALLENGE', this.challengeResult()]] as [string, string][] : []),
       ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : []), ['MAP', this.terrain.kind.name], ['MAP NAME', this.seedName]]; // (the map and its name: to play a good one again, or share it)
-    const phone = this.phone, FW = this.FW - SB, W = Math.min(FW - 12, 580), x0 = Math.round((FW - W) / 2), wide = !phone && W >= 440, half = Math.ceil(rows.length / 2), ph = phone ? half * 11 + 10 : Math.max(rows.length * 11 + 10, 104), top = phone ? 38 : 50, tall = top + ph + 6 + 62 + 8 + (phone ? 34 : this.menuItems.length * 16 + 16); // (centred over the battlefield, clear of the side panel) (a phone: the numbers in two columns, no chart, big buttons)
+    const phone = this.phone, FW = this.FW - SB, W = Math.min(FW - 12, 580), x0 = Math.round((FW - W) / 2), wide = !phone && W >= 440, half = Math.ceil(rows.length / 2), ph = phone ? half * 11 + 10 : Math.max(rows.length * 11 + 10, 104), top = phone ? 38 : 50; // (centred over the battlefield, clear of the side panel) (a phone: the numbers in two columns, no chart, big buttons)
+    // what the battle did for your record, in words: worked out ahead so the card is tall enough for all of it (wrapped
+    // to fit; sized for the whole line, so it doesn't grow as the promotion fills in)
+    const endLine = (f: number) => {
+      if (!rep) return { now: 0, line: '' };
+      const now = rankOf(S.career.xp - rep.battle.xp * (1 - f)), opened = [...CHALLENGES, ...RIVALS].filter((ch) => rep.battle.medals.includes(ch.unlock) || (ch.unlock === this.challenge && rep.battle.chal?.first)); // (a new challenge, or the next rival)
+      const gift = [...rep.battle.medals.flatMap((id) => rewardsOf(id)), ...RANKS.map((_, i) => i).filter((i) => i > rep.rankWas && i <= now).flatMap((i) => rewardsOf(undefined, i)), ...opened.map((ch) => ({ name: (ch.rival ? 'RIVAL ' : 'CHALLENGE ') + ch.name }))];
+      return { now, line: now > rep.rankWas ? `PROMOTED TO ${RANKS[now]}!${gift.length ? '  NEW: ' + gift.map((g) => g.name).join(', ') : ''}` : gift.length ? `UNLOCKED: ${gift.map((g) => g.name).join(', ')} (SERVICE RECORD, ARMOURY)` : rep.battle.xp ? `+${num(rep.battle.xp * f)} XP` : 'SANDBOX: NO EXPERIENCE OR MEDALS' };
+    };
+    const lw = W - 16, rh = 52 + wrapTo(endLine(1).line, lw).length * 10, tall = top + ph + 6 + rh + 8 + (phone ? 34 : this.menuItems.length * 16 + 16);
     const y = Math.max(phone ? 4 : 6, Math.round((this.FH - tall) / 2) - (phone ? 0 : 6)), title = won ? 'VICTORY' : 'DEFEAT', s = phone ? 3 : 4, x = Math.round((FW - textWidth(title, s)) / 2);
     if (won) this.sunburst(Math.round(FW / 2), y + 14, Math.round(Math.min(FW, this.FH) * 0.24));
     text(ctx, title, x + 3, y + 3, C.ink, s); text(ctx, title, x, y, won ? C.gold : C.bad, s);
@@ -5972,25 +5981,24 @@ export class Game {
     if (wide) { const cx = px + pw + 6, cw = W - pw - 6; panel(ctx, cx, py, cw, ph); chart(ctx, st.chart, cx + 4, py + 4, cw - 8, ph - 18); text(ctx, 'YOU', cx + 8, py + ph - 11, '#7aa6e8', 1, C.ink); text(ctx, 'STRONGEST ENEMY', cx + 32, py + ph - 11, C.bad, 1, C.ink); }
     // your service record: experience filling in, medals, a promotion, what's new
     const sy = py + ph + 6, H = this.host();
-    panel(ctx, x0, sy, W, 62); rivets(ctx, x0, sy, W, 62);
+    panel(ctx, x0, sy, W, rh); rivets(ctx, x0, sy, W, rh);
     if (rep) {
-      const f = Math.min(1, Math.max(0, (this.time - rep.at - 0.6) / 1.6)), cwid = Math.round(W * 0.56), now = rankOf(S.career.xp - rep.battle.xp * (1 - f));
+      const f = Math.min(1, Math.max(0, (this.time - rep.at - 0.6) / 1.6)), cwid = Math.round(W * 0.56), { now, line } = endLine(f), news = line.startsWith('UNLOCKED');
       commander(H, S.career, x0 + 6, sy + 5, cwid - 20, rep.battle.xp, f); // (a gap before the medals column)
-      const opened = [...CHALLENGES, ...RIVALS].filter((ch) => rep.battle.medals.includes(ch.unlock) || (ch.unlock === this.challenge && rep.battle.chal?.first)); // (a new challenge, or the next rival)
-      const gift = [...rep.battle.medals.flatMap((id) => rewardsOf(id)), ...RANKS.map((_, i) => i).filter((i) => i > rep.rankWas && i <= now).flatMap((i) => rewardsOf(undefined, i)), ...opened.map((ch) => ({ name: (ch.rival ? 'RIVAL ' : 'CHALLENGE ') + ch.name }))];
-      const line = now > rep.rankWas ? `PROMOTED TO ${RANKS[now]}!${gift.length ? '  NEW: ' + gift.map((g) => g.name).join(', ') : ''}` : gift.length ? `UNLOCKED: ${gift.map((g) => g.name).join(', ')} (SERVICE RECORD, ARMOURY)` : rep.battle.xp ? `+${num(rep.battle.xp * f)} XP` : 'SANDBOX: NO EXPERIENCE OR MEDALS';
-      text(ctx, line, x0 + 8, sy + 49, now > rep.rankWas || gift.length ? (Math.floor(this.time * 3) % 2 ? C.gold : C.cream) : C.gold, 1, C.ink);
+      wrapTo(line, lw).forEach((l, i) => text(ctx, l, x0 + 8, sy + 49 + i * 10, now > rep.rankWas || news ? (Math.floor(this.time * 3) % 2 ? C.gold : C.cream) : C.gold, 1, C.ink));
       const mx = x0 + cwid + 4, mw = W - cwid - 10;
       text(ctx, rep.battle.medals.length ? `MEDALS EARNED: ${rep.battle.medals.length}` : 'NO NEW MEDALS', mx, sy + 6, C.muted, 1, C.ink);
-      rep.battle.medals.forEach((id, i) => { const m = MEDAL[id], at = mx + i * 20; if (!m || at + 18 > mx + mw) return; if (this.time - rep.at > 0.4 + i * 0.25) { medalIcon(ctx, m, at, sy + 17, true, this.time); if (this.mouse.hx >= at && this.mouse.hx < at + 18 && this.mouse.hy >= sy + 17 && this.mouse.hy < sy + 43) this.endNote(m.name, m.how, at + 9, sy + 17); } });
+      const fit = Math.floor((mw + 2) / 20), shown = rep.battle.medals.length > fit ? fit - 1 : fit; // (more than fit: the last slot says how many more)
+      if (shown < rep.battle.medals.length) text(ctx, `+${rep.battle.medals.length - shown}`, mx + shown * 20 + 2, sy + 26, C.cream, 1, C.ink);
+      rep.battle.medals.forEach((id, i) => { const m = MEDAL[id], at = mx + i * 20; if (!m || i >= shown) return; if (this.time - rep.at > 0.4 + i * 0.25) { medalIcon(ctx, m, at, sy + 17, true, this.time); if (this.mouse.hx >= at && this.mouse.hx < at + 18 && this.mouse.hy >= sy + 17 && this.mouse.hy < sy + 43) this.endNote(m.name, m.how, at + 9, sy + 17); } });
       if (!rep.battle.medals.length) { // the medal you're closest to, and how close
         const k = { st: this.blank, info: this.battleInfo(), c: S.career, end: null, real: 0 }, near = MEDALS.filter((m) => !S.career.medals[m.id]).map((m) => ({ m, p: m.test(k) })).filter((q) => q.p[1] > 1 && q.p[0] < q.p[1]).sort((a, b) => b.p[0] / b.p[1] - a.p[0] / a.p[1])[0];
         if (near) { text(ctx, 'CLOSEST TO EARNING:', mx, sy + 20, C.muted, 1, C.ink); text(ctx, near.m.name, mx, sy + 30, C.cream, 1, C.ink); text(ctx, `${num(near.p[0])} / ${num(near.p[1])}`, mx, sy + 40, C.gold, 1, C.ink); }
       }
     }
-    if (!phone) { this.drawMenu(Math.round(FW / 2), sy + 70); return; }
+    if (!phone) { this.drawMenu(Math.round(FW / 2), sy + rh + 8); return; }
     this.menuRects = []; // (a phone: the ways on as big buttons, PLAY AGAIN red)
-    const items = this.menuItems, n = items.length, gap = 4, bw = Math.floor((W - (n - 1) * gap) / n), yy = sy + 62 + 6;
+    const items = this.menuItems, n = items.length, gap = 4, bw = Math.floor((W - (n - 1) * gap) / n), yy = sy + rh + 6;
     items.forEach((m, i) => this.bigButton(m, x0 + i * (bw + gap), yy, i === n - 1 ? W - (n - 1) * (bw + gap) : bw, 34, i === 0));
   }
   endNote(title: string, body: string, x: number, y: number) { const ctx = this.ctx, w = Math.max(textWidth(title), textWidth(body)) + 12; const nx = Math.round(Math.max(4, Math.min(this.FW - w - 4, x - w / 2))); panel(ctx, nx, y - 30, w, 26); text(ctx, title, nx + 6, y - 26, C.gold, 1, C.ink); text(ctx, body, nx + 6, y - 16, C.cream, 1, C.ink); }
