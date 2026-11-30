@@ -73,6 +73,7 @@ export class AI {
 
   // me: which side it plays (1 normally; 0 too, for computer-vs-computer tests)
   constructor(private g: Game, level: Level, public me = 1, plan?: Plan) {
+    this.t = g.stats.time; // (its clock is the battle's: one made mid-battle, by SMART SPEND, started at 0 and ran minutes behind)
     this.cfg = LEVELS[level];
     this.foe = this.pickFoe();
     this.nextWave = this.cfg.tactics ? Math.min(this.cfg.first, 90) : this.cfg.first; this.think = (me % 6) * this.cfg.think / 18; // each side thinks at its own moment
@@ -104,7 +105,8 @@ export class AI {
   told = new Set<any>(); // (and their aim stays theirs: it picks no targets for them)
   release(units: any[]) {
     for (const u of units) { this.raiders.delete(u); this.guards.delete(u); this.told.add(u); }
-    if (this.wave) this.wave.units = this.wave.units.filter((u) => !units.includes(u));
+    if (this.wave) { const w = this.wave; w.units = w.units.filter((u) => !units.includes(u)); for (const gp of w.groups ?? []) gp.units = gp.units.filter((u) => !units.includes(u)); if (w.guns) w.guns = w.guns.filter((u) => !units.includes(u)); } // (its groups and guns too: they were marched back into the attack)
+    if (this.raid) this.raid.units = this.raid.units.filter((u: any) => !units.includes(u));
     if (this.clearing) this.clearing.units = this.clearing.units.filter((u) => !units.includes(u));
   }
   // hit from the air: count it straight away (raids are over before a scout report would see them)
@@ -160,7 +162,8 @@ export class AI {
     }
   }
   private needs(key: string) { return this.g.needsOf(key, this.me); } // what has to stand first (the Plains Nations' differ)
-  private count(key: string) { return this.g.barred(key, this.me) ? 1e9 : this.g.blds.filter((b) => b.team === this.me && b.type === key && b.dying < 0).length; } // (what its side can't build counts as plenty, so it never sets out to)
+  private count(key: string) { return this.g.barred(key, this.me) ? 1e9 : this.have(key); } // (what its side can't build counts as plenty, so it never sets out to)
+  private have(key: string) { return this.g.blds.filter((b) => b.team === this.me && b.type === key && b.dying < 0).length; } // how many it really has (for sums: the stand-in above hired 9 builders in place of 4)
   private get D() { return this.g.catalog(this.me); } // its side's pieces and prices (SWARM: a third cheaper)
   private mine(k: string) { return this.g.units.filter((u) => u.team === this.me && u.type === k).length + Object.values(this.g.prods[this.me].queues).reduce((n, q) => n + q.filter((j) => j.def.key === k).length, 0); } // on the field or on order
   private depth(k: string) { return this.cfg.depth || Math.min(8, 1 + this.count(k)); } // keep every factory busy between thoughts (easy: one at a time)
@@ -172,7 +175,7 @@ export class AI {
   // How the fight around a wave is going: the worth of the enemy fighting it against the wave's own worth
   private odds(w: { units: any[] }) {
     const g = this.g, foes = new Set<any>(), step = Math.max(1, Math.floor(w.units.length / 16));
-    for (let k = 0; k < w.units.length; k += step) { const u = w.units[k]; g.near(u.x, u.y, 10 * CELL, (o: any) => { if (this.rival(o.team) && o.def.weapon && !o.def.air) foes.add(o); }); }
+    for (let k = 0; k < w.units.length; k += step) { const u = w.units[k]; g.near(u.x, u.y, 10 * CELL, (o: any) => { if (this.rival(o.team) && o.def.weapon && !o.def.air && g.seenBy(this.me, o.x, o.y) && !g.hid(o, this.me)) foes.add(o); }); } // (only what it can see: it plays by your rules)
     let them = 0, us = 0; for (const o of foes) them += g.costOf(o.type) * (1 + o.rank * 0.2); for (const u of w.units) us += g.costOf(u.type) * (1 + u.rank * 0.2); // a veteran counts for more
     return them / Math.max(1, us);
   }
@@ -227,6 +230,7 @@ export class AI {
 
   private economy() {
     const g = this.g, p = g.prods[this.me], grow = this.stance === 'hold'; // (AUTOPILOT: told to build up, it grows the empire)
+    for (const b of g.blds.filter((o) => o.team === this.me && o.rise <= 0 && o.blocked! > g.time && o.type !== 'wall' && !o.camp)) g.cancelSite(b, true); // (a site its builders can't reach, nothing laid: given up, not left at 0% for good, counted as a heart)
     const sites = g.blds.filter((b) => b.team === this.me && b.rise < 1 && b.dying < 0 && !b.camp && b.type !== 'wall' && !(b.blocked! > g.time)); // (not one its builders found no way to just now) // wall lines are laid by idle builders, block by block
     const crew = g.builders(this.me);
     // every site gets a builder; spare builders help out
@@ -248,16 +252,16 @@ export class AI {
     // land grab: a forward Field Command at the edge of its territory starts a new heart, as often as it can
     // pay for one (no more than one every so often: its level sets how often, hubEvery)
     const hubs = this.count('fieldCommand'), hubDue = this.t >= this.nextHub && hubs >= 1 && hubs < Math.round(PLAY / 16) && !sites.some((b) => b.type === 'fieldCommand');
-    if (hubDue && p.credits > this.D.fieldCommand.cost + 500) {
+    if (hubDue && p.credits > this.D.fieldCommand.cost + 500 && this.t >= this.nextBuild) { // (easy's one building at a time counts its new hearts too)
       this.nextHub = this.t + this.cfg.hubEvery * (grow ? 0.15 : 0.3) * (g.nations(this.me) ? this.landPace : 1);
       const spot = this.frontier();
-      if (spot && g.autoPlace('fieldCommand', this.me, spot[0], spot[1], true)) g.startSite(g.blds[g.blds.length - 1]);
+      if (spot && g.autoPlace('fieldCommand', this.me, spot[0], spot[1], true)) { g.startSite(g.blds[g.blds.length - 1]); this.nextBuild = this.t + this.cfg.buildEvery; }
     }
     // while the army is small, soldiers come first and buildings wait their turn
     const armySize = g.strength(g.units.filter((u) => u.team === this.me && u.def.weapon && !u.mother)), small = armySize < this.cfg.wave;
     const q = p.queues, saving = Math.min(1500, Math.min(sites.reduce((s, b) => s + (g.costOf(b.type) * (1 - b.rise)), 0), 500 + 250 * sites.length) * (small ? 0.3 : 1) + (small ? 0 : Math.min(1000, (next?.cost ?? 0) * 0.5))) + (hubDue && (!small || grow) ? this.D.fieldCommand.cost + 500 : 0); // sites draw money as they're built, so only a little is set aside for them, and never more than $1,500 however many are under way; a new heart that's due is saved for, so cheap soldiers never starve the land grab
     let spare = p.credits - saving; const mine = (k: string) => this.mine(k), i = this.intel;
-    if (g.owns('fieldCommand', this.me) && !q.fieldCommand.length && crew.length < Math.min(12, this.cfg.crew + (grow ? 2 : 0) + (this.cfg.salvagers > 2 ? 2 : 1) + Math.min(3, Math.ceil(sites.filter((b) => !crew.some((u) => u.buildSite === b)).length / 2)) + this.count('fieldCommand') - 1) && this.t >= this.nextBuilder) {
+    if (g.owns('fieldCommand', this.me) && !q.fieldCommand.length && crew.length < Math.min(12, this.cfg.crew + (grow ? 2 : 0) + (this.cfg.salvagers > 2 ? 2 : 1) + Math.min(3, Math.ceil(sites.filter((b) => !crew.some((u) => u.buildSite === b)).length / 2)) + this.have('fieldCommand') - 1) && this.t >= this.nextBuilder) {
       q.fieldCommand.push({ def: this.D.builder, spent: 0 }); this.nextBuilder = this.t + (grow ? 20 : 45); // (building up: lost builders are replaced sooner, or the sites waited on four builders) // lost one? wait before buying another (how many: its base crew, one more per Field Command, and one for every two sites nobody is building, up to three: builders follow the work, not the money in the bank, which it now spends)
     }
     if (g.owns('scrapyard', this.me) && !q.scrapyard.length && mine('harvester') < this.cfg.salvagers + (grow ? 2 : 0) + Math.max(0, this.count('scrapyard') - 2) && this.t >= this.nextSalvager) {
@@ -268,7 +272,7 @@ export class AI {
       const guns = this.plan === 'siege' ? 2 : 3; // a field gun for every two tanks on a siege (one for every tank was the weakest plan by far: 4 of 24 test matches won)
       const pick = mine('scout') < (this.cfg.anticipate ? 2 : 1) ? this.D.scout
         : mine('quad') < Math.min(32, Math.ceil(i.air * 2) + Math.floor(i.infantry / 12)) ? this.D.quad // quad guns answer aircraft (two for each it has seen: about their price, where one for every 1.5 was a third of it) and crowds of soldiers
-        : g.owns('workshop', this.me) && mine('artillery') < Math.max(Math.ceil(mine('tank') / guns), Math.min(this.cfg.guns, Math.floor(Math.max(i.defences, [...this.known].filter((b) => DEFENCES.includes(b.type)).length) / 4))) ? this.D.artillery : this.D.tank; // field guns to crack the defences it has seen
+        : g.owns('workshop', this.me) && mine('artillery') < Math.min(this.cfg.cap ? this.cfg.guns : Infinity, Math.max(Math.ceil(mine('tank') / guns), Math.min(this.cfg.guns, Math.floor(Math.max(i.defences, [...this.known].filter((b) => DEFENCES.includes(b.type)).length) / 4)))) ? this.D.artillery : this.D.tank; // field guns to crack the defences it has seen
       if (spare <= pick.cost + 100) break;
       q.depot.push({ def: pick, spent: 0 }); spare -= pick.cost;
     }
@@ -307,14 +311,14 @@ export class AI {
   // lay sandbags of its own, so its lines rarely appeared.)
   private planTowns() {
     const g = this.g, [ex, ey] = g.terrain.bases[g.baseOf(this.foe)], t = g.terrain;
-    if (!this.cfg.towers || !this.count('barracks') || this.t < 180 || g.barred('line', this.me)) return; // (WILD WEST: the Plains Nations lay no lines: it used to lay them towers and barricades they can't build)
+    if (!this.cfg.towers || !g.owns('barracks', this.me) || this.t < 180 || this.t < this.nextBuild || g.barred('line', this.me)) return; // (WILD WEST: the Plains Nations lay no lines: it used to lay them towers and barricades they can't build)
     for (const h of g.blds) {
       if (h.team !== this.me || h.type !== 'fieldCommand' || h.rise < 1 || h.dying >= 0 || this.planned.get(h)) continue;
       const face = dm.atan2(ey - h.cy, ex - h.cx), path: [number, number][] = [];
       for (let a = -0.9; a <= 0.9; a += 0.08) { const cx = Math.round(h.cx + 1 + dm.cos(face + a) * 11), cy = Math.round(h.cy + 1 + dm.sin(face + a) * 11); if (t.inside(cx, cy)) path.push([cx, cy]); }
       if (this.t < this.nextLine) return;
       const plan = g.linePlan(path, this.me, { air: this.intel.air, armour: this.intel.heavies });
-      if (plan.towers.length || plan.walls.some((w) => w[2])) g.layLine(plan, this.me); // (paid as the builders lay it: waiting for the money in hand meant it was almost never laid, as the army spends everything)
+      if (plan.towers.length || plan.walls.some((w) => w[2])) { g.layLine(plan, this.me); this.nextBuild = this.t + this.cfg.buildEvery * plan.towers.length; } // (easy's pace counts each tower: a line laid six at once) (paid as the builders lay it: waiting for the money in hand meant it was almost never laid, as the army spends everything)
       this.planned.set(h, 1); this.nextLine = this.t + 60; // one hub a minute, so the lines don't swallow every builder at once
       return;
     }
@@ -428,18 +432,18 @@ export class AI {
       }
     }
     { // factories keep pace with the empire: about one more for each hub, so a bigger empire fields a bigger army
-      const hubs = this.count('fieldCommand'), F: [string, number][] = [['depot', 1], ['barracks', 0.6], ['workshop', 0.25]];
+      const hubs = this.have('fieldCommand'), F: [string, number][] = [['depot', 1], ['barracks', 0.6], ['workshop', 0.25]];
       const f = F.filter(([k]) => this.needs(k).every((n) => g.owns(n, this.me))).sort((a, b) => this.count(a[0]) / a[1] - this.count(b[0]) / b[1])[0];
-      if (f && hubs >= 3 && cash > this.D[f[0]].cost && this.count('depot') + this.count('barracks') + this.count('workshop') < 1 + hubs) return this.D[f[0]]; // only once it has spread out: early on, money buildings come first
+      if (f && hubs >= 3 && cash > this.D[f[0]].cost && this.have('depot') + this.have('barracks') + this.have('workshop') < 1 + hubs) return this.D[f[0]]; // only once it has spread out: early on, money buildings come first
     }
-    if (cash > 1500 && this.count('barracks') && !g.nations(this.me)) { // each hub holds its ground (the Plains Nations build no forts): a line of the right towers facing the enemy
+    if (cash > 1500 && g.owns('barracks', this.me) && !g.nations(this.me)) { // each hub holds its ground (the Plains Nations build no forts): a line of the right towers facing the enemy
       const h = this.weakHub();
       if (h) {
         this.fortifyAt = h;
         const i = this.intel, n = this.defenceAt(h);
         const pick = i.air > 2 && n % 4 === 3 ? 'flakTower' : n % 2 || (i.heavies >= 3 && n % 4 === 2) ? 'emplacement' : 'guardTower'; // heavy armour seen: more emplacements
         const d = this.D[pick]; if (this.needs(d.key).every((k) => g.owns(k, this.me))) return d;
-        return this.D.guardTower;
+        if (this.needs('guardTower').every((k) => g.owns(k, this.me)) && !g.barred('guardTower', this.me)) return this.D.guardTower;
       }
     }
     if (cash > 4000) { // money truly piling up: more factories, so it turns into army (below that, the factories it has are kept busy)
@@ -466,7 +470,7 @@ export class AI {
   private place(d: BuildDef): boolean {
     const g = this.g, [hx, hy] = this.home();
     if (d.key === 'derrick') {
-      const o = g.terrain.oil.filter((x) => x.found && !x.tapped).sort((a, b) => dm.hypot(a.cx - hx, a.cy - hy) - dm.hypot(b.cx - hx, b.cy - hy))[0];
+      const o = g.terrain.oil.filter((x) => x.found && !x.tapped && !g.blds.some((b) => b.dying < 0 && b.cx < x.cx + 1 && b.cx + b.w > x.cx - 1 && b.cy < x.cy + 1 && b.cy + b.h > x.cy - 1)).sort((a, b) => dm.hypot(a.cx - hx, a.cy - hy) - dm.hypot(b.cx - hx, b.cy - hy))[0];
       if (!o) return false;
       g.tapSeep(o, this.me);
       return true;
@@ -701,6 +705,7 @@ export class AI {
     const g = this.g, [hx, hy] = this.home(), hp0Worth = (us: any[]) => us.reduce((n, u) => n + g.costOf(u.type, u.team), 0);
     if (this.wave) {
       const w = this.wave; w.units = w.units.filter((u) => !u.gone);
+      if (this.strikeAt) { w.target = this.strikeAt; this.strikeAt = null; if (w.state === 'attack') g.orderUnits(w.units, w.target[0], w.target[1], true, true); } // (AUTOPILOT: your call turns the wave under way; it waited for the wave to end)
       const hp = w.units.reduce((s, u) => s + u.hp, 0);
       if (!w.units.length) { this.wave = null; return; }
       if (w.state === 'gather') {
@@ -749,7 +754,7 @@ export class AI {
     let ground = idle.filter((u) => u.type !== 'scout' && !u.def.air);
     const forced = this.strikeAt; this.strikeAt = null;
     if (this.stance === 'hold' && !forced) return; // (AUTOPILOT: told to build up)
-    if (forced ? ground.length < 4 : this.stance === 'attack' ? ground.length < Math.min(want, 6) : this.t < this.nextWave || ground.length < want || this.behind()) return; // (told to attack: as soon as it has a few, whatever it thinks)
+    if (forced ? !ground.length : this.stance === 'attack' ? ground.length < Math.min(want, 6) : this.t < this.nextWave || ground.length < want || this.behind()) return; // (told to attack: as soon as it has a few, whatever it thinks)
     if (this.cfg.cap) ground = ground.slice(0, want); // easy: a wave of the planned size; the rest stay home
     const uplink = this.waves ? null : g.blds.find((b) => b.type === 'uplink' && b.team !== this.me && b.dying < 0);
     const target = forced ?? (uplink ? g.posOf(uplink) : this.pickTarget(undefined, ground.length)); // the first wave races for the citadel: the prize in the middle, the same distance from everyone
@@ -766,7 +771,7 @@ export class AI {
     const R = 13 * CELL, dx = ox - target[0], dy = oy - target[1], toUs = dm.atan2(dy, dx);
     const at = (a: number, r = R): [number, number] => [target[0] + dm.cos(a) * r, target[1] + dm.sin(a) * r];
     const guns = ground.filter((u) => u.type === 'artillery'), fast = ground.filter((u) => u.type === 'scout' || (u.type === 'tank' && u.id % 2 === 0)), rest = ground.filter((u) => !guns.includes(u));
-    const defs = g.blds.filter((b) => this.rival(b.team) && b.dying < 0 && DEFENCES.includes(b.type) && dm.hypot((b.cx + 1) * CELL - target[0], (b.cy + 1) * CELL - target[1]) < 12 * CELL);
+    const defs = g.blds.filter((b) => this.rival(b.team) && b.dying < 0 && DEFENCES.includes(b.type) && this.known.has(b) && dm.hypot((b.cx + 1) * CELL - target[0], (b.cy + 1) * CELL - target[1]) < 12 * CELL);
     const front = defs.length ? dm.atan2(defs.reduce((s, b) => s + (b.cy + 1) * CELL - target[1], 0), defs.reduce((s, b) => s + (b.cx + 1) * CELL - target[0], 0)) : toUs;
     let tactic = 'direct', groups: { units: any[]; stage: [number, number] }[];
     if (this.cfg.tactics && defs.length >= 3 && fast.length >= 4 && rest.length - fast.length >= 6) { // hammer and anvil

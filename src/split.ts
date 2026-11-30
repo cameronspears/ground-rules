@@ -30,13 +30,13 @@ export interface Internals { Unit: new (type: string, def: Any, team: number, x:
 // The page's own: the camera, input and selection, the menus and settings (both sides apply the same menu clicks), the
 // pictures and anything only drawing keeps. Never sent.
 // (radio: the general's question; its answers' actions stay here, and the page sends back which was picked)
-const PAGE = new Set(('canvas ctx hud hctx kH HW HH looks treeLooks stumpLook lifeLooks lifeWalk agents birds hoverBld FW FH k zoomStep vx vy goalX goalY ' +
+const PAGE = new Set(('turrets canvas ctx hud hctx kH HW HH looks treeLooks stumpLook lifeLooks lifeWalk agents birds hoverBld FW FH k zoomStep vx vy goalX goalY ' +
   'state level mode size money plan hints side foe rules menuRects loadStep loadTotal mouse keys linePath lineCache planFrom placeWhy sellArm sellT placing selBld ' +
   'icons buildTab slots tabs aiming guardFrom fogMini landMini buttons volume brightness menuHot menuOver loadReport workerFirst loadFirst clouds dotLayer ' +
   'over overCtx surface iconBatch repaintVer chunkVer loadNote saving resuming savedAt saveReport owed since spread ticking tickMs stepMs shownAt shotsAt ' +
   'frame drawLag lightLayer lctx objLayer octx hillR hillH hillMax shadeMap shadeImg shadeRow shadeWant shadeShown shadeD flareGlow lightCache beam glow ' +
   'borderVer borderHash borderSeen borderTiles modeArts cardRow titlePage hudTips hoverOn hoverT hoverSlot chips mm pickCtx stages depthBlocks mountains fogMask ' +
-  'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed players ground0 lessonSteps goals goalDone arrows view shadeWorker treeAt treeSort unitLooks service tch fling askedFull phone big hudRects tray trayFor trayNote hudFloor aimAt kBase taps flash capLine capT hudx frontsH bannerAt replied goalSeen goalAt0 alertSeen alertAt0').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
+  'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed seedName picker previews players ground0 lessonSteps goals goalDone arrows view shadeWorker treeAt treeSort unitLooks service tch fling askedFull phone look hudRects follow followOn followT radioSeen kBase taps flash capLine capT hudx frontsH bannerAt replied alertSeen alertAt0 newsAlert').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
 // The rules' own working tables (grids, route caches, the fog's bookkeeping): never needed on the page.
 const RULES = new Set(('grid gridUsed bgridUsed gx gy gid gair grad gveh gridAt slot gridTeams teamsOk gridR eyes eyesStale bgrid pathBudget lit litOf fogT ' +
   'fogAt fogWide fogMark treeCells fallingRows claimed claimMark wellNear wellsOf asked nextAuto sampleAt mapArea').split(' '));
@@ -181,7 +181,7 @@ export class WorkerSide {
   // A player's action from the page: what the page had selected and where it was looking, then the call
   call(name: string, args: Any[], ctx: Any) {
     this.calls++;
-    if (name === 'menu' && (RELOADS.has(args[0]) || String(args[0]).startsWith('rec'))) return; // (the page reloads, or it's the service record, the page's own: nothing for the rules to do)
+    if (name === 'menu' && (RELOADS.has(args[0]) || /^(rec|map:)/.test(String(args[0])))) return; // (the page reloads, or it's the service record or the map picker, the page's own: nothing for the rules to do)
     this.context(ctx);
     this.applying = true;
     try { return (this.g as Any)[name](...this.decoder()(args)); }
@@ -299,6 +299,7 @@ export class MainSide {
   boot(saved: Any) {
     const store: [string, string][] = [];
     try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; store.push([k, localStorage.getItem(k)!]); } } catch {}
+    store.push(['conquer-rules', (this.g as Any).rules], ['conquer-hints', (this.g as Any).hints ? 'on' : 'off']); // (what the page plays by, which a touch screen decides for itself: only AUTOPILOT, no hints, whatever was kept)
     this.send({ op: 'init', seed: (this.g as Any).seed, store, saved, screen: [innerWidth, innerHeight, devicePixelRatio] });
   }
   // Each frame: ask for the next step when one is due and the worker is free (one at a time: an action sent meanwhile
@@ -339,7 +340,7 @@ export class MainSide {
   }
   private async write(m: Any) {
     const G = this.g as Any;
-    try { const t0 = performance.now(), bytes = await writeSave(m.slot, m.meta, m.json); G.saveReport = { totalMs: Math.round(performance.now() - t0), jsonKB: Math.round(m.json.length / 1024), savedKB: Math.round(bytes / 1024) }; if (m.slot === 'save') G.savedAt = G.time; }
+    try { const t0 = performance.now(), bytes = await writeSave(m.slot, { ...m.meta, name: G.seedName }, m.json); G.saveReport = { totalMs: Math.round(performance.now() - t0), jsonKB: Math.round(m.json.length / 1024), savedKB: Math.round(bytes / 1024) }; if (m.slot === 'save') G.savedAt = G.time; }
     catch (err) { console.error(err); if (m.slot === 'save') G.bark = { who: 'Quartermaster', line: 'Could not save the game.', t: 3 }; }
     G.saving = false;
   }
@@ -362,6 +363,7 @@ export class MainSide {
     if (this.steps % 200 === 0) for (const [id, w] of this.ghosts) if (!w.deref()) this.ghosts.delete(id);
     G.units = us;
     this.code.read(us, m.a, m.c, (v: number) => (v > 0 ? this.unit(v) ?? null : v < 0 ? this.byBid[-v] ?? null : null));
+    for (let i = 0; i < m.born.length; i += 3) if (m.born[i + 1] === 'drone') { const u = this.byId[m.born[i]]; if (u) G.droneDef(u); } // (a Hive's drone: its numbers come from its carrier, known once read)
     for (let i = 0; i < m.rare.length; i += 3) { const u = this.unit(m.rare[i]); if (u) { const d = dec(m.rare[i + 2]); u[RARE[m.rare[i + 1]]] = d === GONE ? null : d; } }
     lap('units');
     for (let i = 0; i < m.bodies.length; i += 2) { const b = this.byBid[m.bodies[i]], body = m.bodies[i + 1]; for (const k of Object.keys(b)) if (!(k in body)) delete b[k]; for (const k of Object.keys(body)) { const d = dec(body[k]); b[k] = d === GONE ? null : d; } }

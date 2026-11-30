@@ -4,6 +4,7 @@ import { spawn, execSync } from 'node:child_process';
 import { cpus, totalmem } from 'node:os';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { seat } from './load.mjs';
 
 export const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
 export const secs = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60000)}m${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}s`);
@@ -30,13 +31,14 @@ export async function bundled(mind) {
 // nothing one leaves behind reaches the next). It prints `@n` lines as it goes (the progress readout) and its result as
 // the last line, in JSON.
 export const progress = new Map(); const running = new Set(); // how far each running game has got; their processes
-export function child(script, job) {
+export async function child(script, job) {
+  const up = await seat(); // (one of the seats shared by every batch on the machine, at low priority)
   return new Promise((done) => {
     const p = spawn(process.execPath, [script, '--one', JSON.stringify(job)], { stdio: ['ignore', 'pipe', 'pipe'] });
     running.add(p); p.on('exit', () => running.delete(p));
     let out = '', err = '';
     p.stdout.on('data', (d) => { out += d; const m = String(d).match(/@(\d+)\n(?![\s\S]*@\d)/); if (m) progress.set(job, Number(m[1])); }); p.stderr.on('data', (d) => (err += d));
-    p.on('close', (code) => { progress.delete(job); try { done(JSON.parse(out.trim().split('\n').pop())); } catch { done({ ...job, error: (err || out || `exit ${code}`).trim().split('\n').slice(-6).join('\n') }); } });
+    p.on('close', (code) => { up(); progress.delete(job); try { done(JSON.parse(out.trim().split('\n').pop())); } catch { done({ ...job, error: (err || out || `exit ${code}`).trim().split('\n').slice(-6).join('\n') }); } });
   });
 }
 

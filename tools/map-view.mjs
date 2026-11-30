@@ -6,7 +6,9 @@ import { load, png } from './load.mjs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
 if (process.env.SIZE) globalThis.localStorage = { getItem: () => process.env.SIZE }; // the map size, as the title screen would store it
-const seed = +(process.argv[2] ?? 7919), z = +(process.argv[3] ?? 5), players = +(process.argv[4] ?? 2);
+// seed=, zoom=, players= (or the same three in that order); a seed past 2^53 stays a string, as check-maps.mjs keeps it (a number lost its low digits and drew another map)
+const argv = process.argv.slice(2), opt = Object.fromEntries(argv.filter((a) => a.includes('=')).map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)])), pos = argv.filter((a) => !a.includes('=') && a !== 'lines');
+const raw = opt.seed ?? pos[0] ?? '7919', seed = Number.isSafeInteger(+raw) ? +raw : raw, z = +(opt.zoom ?? pos[1] ?? 5), players = +(opt.players ?? pos[2] ?? 2);
 const { mods: [TER], close } = await load('/src/terrain.ts');
 const { toScreen, CELL, SW, SH } = TER;
 const t = new TER.Terrain(seed, players); t.prepare();

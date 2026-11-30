@@ -67,6 +67,7 @@ export function prepare(mods, opts = {}) {
     if (skip) for (const k of ['puffs', 'blasts', 'tracers', 'fires', 'flares', 'bodies']) this[k] = none;
   };
   Game.prototype.render = () => {};
+  Game.prototype.bakeUnit = () => {}; // (no pictures here: a side changed in the menus re-baked its pieces, and threw with no screen to bake on)
   Game.prototype.saveGame = async () => {};
   // What the update makes only for the screen, skipped. Nothing in the rules reads any of it, and decoration draws its own
   // random numbers (fx in game.ts), so skipping it can't shift a dice roll: the fog's soft-edged image and the radar's pictures of
