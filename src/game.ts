@@ -3123,7 +3123,7 @@ export class Game {
   // gun tower, and a bomber's one bomb every few seconds misses anything that moves: on its own a unit doesn't pick that
   // fight, and when one opens up on it, it gets out of the way (underFire)
   hurts(w: Weapon, t: Unit | Bld) { if (w.drones) return true; const v = (w.dmg[this.armourOf(t)] ?? 0) * (w.spread ?? 1); return v >= 3 && v / w.reload >= 2; }
-  armed(t: Unit | Bld) { return this.isUnit(t) ? !!t.def.weapon : !!DEFENCE[t.type]; }
+  armed(t: Unit | Bld) { return this.isUnit(t) ? !!t.def.weapon : !!DEFENCE[t.type] || (t.garrison > 0 && t.team !== 2); } // (a building with soldiers in it shoots too)
   armourOf(t: Unit | Bld): Armour { return this.isUnit(t) ? (t.def.air ? 'air' : t.def.vehicle ? 'veh' : 'inf') : 'bld'; }
   // can this weapon hit that target at all? (cannons can't hit aircraft; flak hits nothing else)
   canHit(w: Weapon, t: Unit | Bld) { return this.isUnit(t) && t.def.air ? (w.dmg.air ?? 0) > 0 : !w.airOnly && (!w.footOnly || (this.isUnit(t) && !t.def.vehicle)) && (!w.bldOnly || !this.isUnit(t)); }
@@ -3355,6 +3355,7 @@ export class Game {
     }
     if (u.strike) { // marching on a target: once there (or as soon as it's in reach), it's the one to hit
       if (!this.alive(u.strike)) u.strike = null;
+      else if (this.armed(u.strike) && !this.hurts(w, u.strike)) { u.strike = null; u.wave = null; } // a gun tower its gun barely scratches: it doesn't lock on and stand under it, it fights what it can on the way (the scouts got there first and were picked off one by one)
       else {
         const there = !u.goal && !u.path.length, wv = u.wave, waits = wv && (u.team !== 0 || this.computerLeads); // (a computer, either side, still waits for its whole wave)
         if (wv && there && wv.first < 0) wv.first = this.time;
@@ -3437,9 +3438,10 @@ export class Game {
   underFire(t: Unit, src: Unit | Bld, fresh: boolean) {
     const flee: Unit[] = [], air = this.isUnit(src) && src.def.air;
     const one = (u: Unit) => {
-      if (u.fallBack || u.forced || u.ride || !u.def.weapon || u.type === 'builder') return;
-      const w = WEAPONS[u.def.weapon];
-      if (this.canHit(w, src) && this.hurts(w, src) && !(w.min && this.reach(u.x, u.y, src) < w.min)) { if (!u.target && !u.scouting && (!u.goal || u.amove)) { u.target = src; if (!u.goal) u.post ??= [u.x, u.y]; } return; } // (standing about, it goes after it on its leash, then comes back)
+      if (u.fallBack || u.ride || !u.def.weapon || u.type === 'builder') return;
+      const w = WEAPONS[u.def.weapon], can = this.canHit(w, src) && this.hurts(w, src) && !(w.min && this.reach(u.x, u.y, src) < w.min);
+      if (u.forced) { const tg = u.target; if (!tg || (this.canHit(w, tg) && this.hurts(w, tg))) return; u.forced = false; u.target = null; } // sent at something its gun barely scratches (a guard tower, while the cannon beside it shells it): it stops plinking at it and answers, or gets out of the way
+      if (can) { if (!u.target && !u.scouting && (!u.goal || u.amove)) { u.target = src; if (!u.goal) u.post ??= [u.x, u.y]; } return; } // (standing about, it goes after it on its leash, then comes back)
       if (u.goal && !u.scouting) return; // sent somewhere: it keeps going
       if (air && !u.def.air) flee.push(u); else this.backOff(u, src);
     };
@@ -3450,7 +3452,7 @@ export class Game {
   // Pull back from a shooter it can't answer to just past that shooter's reach, straight away from it (a little to either
   // side if that's blocked). A plain move: it doesn't stop to fight on the way. Scouting carries on from there.
   backOff(u: Unit, src: Unit | Bld) {
-    const [sx, sy] = this.posOf(src), ws = this.isUnit(src) ? src.def.weapon : DEFENCE[src.type], r = (ws ? WEAPONS[ws].range : 100) + 2 * CELL;
+    const [sx, sy] = this.posOf(src), r = (this.isUnit(src) ? (src.def.weapon ? WEAPONS[src.def.weapon].range : 100) : this.reachOf(src.type, src.team, sx, sy)) + 2 * CELL;
     const d = dm.hypot(u.x - sx, u.y - sy), a = dm.atan2(u.y - sy, u.x - sx), far = Math.max(r, d + 2 * CELL); // (shot from past its reach, a plateau's say: still further off)
     if (u.goal && dm.hypot(u.goal[0] - sx, u.goal[1] - sy) >= far - 1 && (u.goal[0] - u.x) * (u.x - sx) + (u.goal[1] - u.y) * (u.y - sy) > 0) return; // already on its way out of reach (headed away, not past it)
     const guns = this.blds.filter((b) => b !== src && b.dying < 0 && DEFENCE[b.type] && this.hostile(u.team, b.team) && this.reach(u.x, u.y, b) < far + 300);
