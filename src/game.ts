@@ -3987,7 +3987,7 @@ export class Game {
   // first hub stands, it's beaten only with no buildings and no builder left.)
   hadHub = new Set<number>(); lastStand = new Map<number, number>(); // when each side's last stand runs out
   endWhy = ''; // how the game ended, when it isn't the usual way (BLITZ's clock)
-  realTime() { return this.realTime(); } // seconds on a real clock (a quicker pace plays more game-seconds to each)
+  realTime() { return this.stats.time / (this.R.pace ?? 1); } // seconds on a real clock (a quicker pace plays more game-seconds to each)
   clockLeft() { return this.R.clock ? this.R.clock - this.realTime() : null; } // real seconds left on BLITZ's clock
   groundShares(): [number, number] { // the percent of the whole map your side holds, and the strongest enemy's (exact: rounded first, 23.4% against 23.2% came out a tie, and a tie lost)
     const all = this.playable(), pct = (t: number) => ((this.territory.area.get(t) ?? 0) / all) * 100;
