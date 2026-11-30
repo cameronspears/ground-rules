@@ -139,8 +139,20 @@ export class Audio {
   private wind: GainNode | null = null; private night!: GainNode;
   private next = { gust: 0, life: 0, night: 0 };
 
+  // Browsers allow sound only once the player does something: a key, a click, or on a touch screen a finger lifting (the
+  // touch itself doesn't count, and Safari, so every iPhone, goes by touchend and click). Each of them switches it on, or back
+  // on after a call or another app took it ('interrupted' on an iPhone), unless the SOUND setting is OFF. (Caught here, ahead
+  // of the game's own handlers, so the sound a press makes has somewhere to play.)
+  constructor() {
+    if (typeof document === 'undefined') return; // (the rules' worker and the simulator: no sound)
+    for (const e of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(e, () => this.wake(), { capture: true, passive: true });
+  }
+  wake() { if (this.level > 0 && this.ctx?.state !== 'running') this.start(); }
+
   start() {
-    if (this.ctx) { this.ctx.resume(); return; }
+    if (this.ctx) { void this.ctx.resume().catch(() => {}); return; }
+    // An iPhone's silent switch mutes web sound unless the page says it's playback, as a game or a video is (Safari 17+)
+    const session = (navigator as { audioSession?: { type: string } }).audioSession; if (session) session.type = 'playback';
     const ctx = (this.ctx = new AudioContext());
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -10; comp.ratio.value = 2.5; comp.knee.value = 10; comp.attack.value = 0.008; comp.release.value = 0.25; // (gentle: a big blast should be far louder than a rifle, not squashed level with it)

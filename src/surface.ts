@@ -70,6 +70,10 @@ void main() {
   } else if (k == 1) { // bloom's first half: the scene shrunk (one smoothed sample a pixel, as the canvas shrinks), only what's near white kept
     vec3 c = texture(scene, gl_FragCoord.xy / size).rgb;
     o = vec4(clamp((c * 0.5 - 0.5) * 4.0 + 0.5, 0.0, 1.0), 1.0);
+  } else if (k == 5) { // the BRIGHTNESS setting as the frame goes on screen: an exposure curve, (1 - e^(-a x)) / (1 - e^(-a)) with a = v.x. Black stays
+    // black, the darks and middles brighten (about 1.4 times at a = 0.7) and the brights ease into white instead of burning out
+    vec4 b = texelFetch(scene, ivec2(gl_FragCoord.xy), 0);
+    o = vec4((1.0 - exp(-v.x * b.rgb)) / (1.0 - exp(-v.x)), b.a);
   } else { // vignette: a radial fade from white to col.rgb (v: centre x, y and the two radii), laid on by multiplying
     vec2 p = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
     float t = clamp((length(p - v.xy) - v.z) / (v.w - v.z), 0.0, 1.0);
@@ -189,12 +193,20 @@ export class Surface extends SpriteBatch {
     });
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.enable(gl.BLEND); this.cur = 1 - this.cur;
   }
-  // puts the finished frame on screen
-  end(): HTMLCanvasElement {
+  // puts the finished frame on screen, brightened by lift (the BRIGHTNESS setting's a; 0 as it is). (Done here, not by the page:
+  // Safari, so every iPhone, ignored the SVG filter that did it on a WebGL canvas.)
+  end(lift = 0): HTMLCanvasElement {
     this.flush();
     const gl = this.gl, w = this.w, h = this.h;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.scene[this.cur].fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    if (lift > 0) {
+      const stencil = gl.isEnabled(gl.STENCIL_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.scene[this.cur].tex);
+      this.pass(5, (p) => { gl.uniform4f(this.u(p, 'v'), lift, 0, 0, 0); });
+      gl.activeTexture(gl.TEXTURE0); gl.enable(gl.BLEND); if (stencil) gl.enable(gl.STENCIL_TEST);
+    } else {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.scene[this.cur].fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.scene[this.cur].fbo); // (left bound: getImageData reads the frame from it)
     if (this.frameNo % 120 === 0) for (const [k, b] of this.bigs) if (this.frameNo - b.used > 240) { gl.deleteTexture(b.tex); this.bigs.delete(k); } // (textures not drawn for a few seconds go)
     return this.canvas;

@@ -22,7 +22,7 @@ import { text, textWidth, TOUCH } from './font';
 import { SpriteBatch, type Paint } from './sprites';
 import { Surface, touch } from './surface';
 import { setWords, ownWords } from './west/words';
-import { LOOK, grade, exposure, setFilter } from './look';
+import { LOOK, grade } from './look';
 import { WEAPONS, BLD_HP, DEFENCE, Shell, Blast, Tracer, Weapon, Armour, drawBlast, drawShell, drawTracer, ARROW_T } from './combat';
 import { C, panel, rivets, inset, button, Button, cursor, bar, glass, plate } from './ui';
 import { MainSide, type Internals } from './split';
@@ -247,9 +247,8 @@ interface Rules { name: string; tag: string; icon: string; note: string; goal: s
 // AUTOPILOT's call-ins, bought with points from the fighting: POINT_SHARE of a unit's price to your troops that destroy it, and the same to you when you lose it, so the worse it goes the more you can call in
 const POINT_SHARE = 0.06;
 const VOLUMES: [string, number][] = [['OFF', 0], ['QUIET', 0.35], ['NORMAL', 0.8], ['LOUD', 1.25]]; // (the sound's master level; NORMAL is what it always was)
-// (an exposure curve, see exposure in look.ts: black stays black, the rest brightens, the highlights ease off instead of
-// burning out. The browser applies it as it shows the battlefield, so it costs nothing to draw; the panel and menus stay as they
-// are. In play it rides on the colour grade's filter (grade in look.ts); on the title, with no grade, it is the filter)
+// (an exposure curve, see end in surface.ts: black stays black, the rest brightens, the highlights ease off instead of
+// burning out. The graphics card applies it as the battlefield goes on screen; the panel and menus stay as they are)
 const BRIGHTS: [string, number][] = [['NORMAL', 0], ['BRIGHT', 0.7], ['BRIGHTER', 1.4]];
 const AUTO_EARN = 1.05; // (AUTOPILOT: the enemy earns this much more than your general, and spends its call-in points as you can (ai.ts, callIns), so left alone it loses. Nov 2026, 4 maps, 20 minutes: left alone, the general's share of the armies averaged 41% on normal and 31% on hard; with a stand-in commander spending call-ins and aiming strikes the way the enemy does, 53% and 44%; 10% more made little odds against that stand-in. Before the enemy spent call-ins it earned 10% more)
 const RADIO_T = 20; // seconds to answer the general before it does the safe thing
@@ -767,7 +766,6 @@ export class Game {
   // two settings, a few fixed steps each (no sliders): how loud, and how bright the whole screen is
   volume = Math.max(0, Math.min(VOLUMES.length - 1, Math.round(Number(this.setting('volume', '2')) || 0)));
   brightness = Math.max(0, Math.min(BRIGHTS.length - 1, Math.round(Number(this.setting('brightness', '0')) || 0)));
-  get sound() { return this.volume > 0; }
   menuHot = 0; menuOver: string | null = null; time = 0; // menuOver: what the pointer is on, for the blip
   loadReport: Record<string, unknown> = {}; // how long loading took, for keeping it fast
   workerFirst: number[] = []; loadFirst = 0; // when each paint worker first answered; how many chunks the title waited for
@@ -1247,9 +1245,9 @@ export class Game {
     this.kBase = base; this.k = this.kFor(this.zoomStep); // the furthest zoom goes down to real pixels: a commander's view
     this.FW = Math.floor(dw / this.k); this.FH = Math.floor(dh / this.k);
     this.canvas.width = this.FW; this.canvas.height = this.FH;
-    this.canvas.style.width = (this.FW * this.k) / dpr + 'px'; setFilter(this.canvas, exposure(BRIGHTS[this.brightness][1])); audio.setLevel(VOLUMES[this.volume][1]);
+    this.canvas.style.width = (this.FW * this.k) / dpr + 'px'; audio.setLevel(VOLUMES[this.volume][1]);
     this.canvas.style.height = (this.FH * this.k) / dpr + 'px';
-    this.sizeOver(); setFilter(this.over, exposure(BRIGHTS[this.brightness][1]));
+    this.sizeOver();
     this.overCtx.imageSmoothingEnabled = false;
     this.kH = this.look === 'play' ? Math.max(2, Math.round(dpr * (innerHeight < 560 ? 2 : 1.5))) : this.look === 'menu' ? Math.max(2, Math.round(dpr * 4 / 3)) : this.look === 'record' ? Math.max(2, Math.round(dpr)) : Math.max(2, Math.round(dw / 720) - 1); // (a touch screen's battle: two points to the pixel on a phone, a point and a half on a tablet; its menus: a point and a third to the pixel, so their words read and their buttons take a thumb; see phoneTitle)
     this.HW = Math.floor(dw / this.kH); this.HH = Math.floor(dh / this.kH);
@@ -1288,7 +1286,6 @@ export class Game {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('keydown', (e) => {
       this.keys.add(e.code);
-      if (this.sound) audio.start(); // (browsers allow sound only after a click or a key: either one switches it on)
       const P = this.picker;
       if (P.typing !== null && this.state === 'title') { // typing a map's name: letters, numbers and spaces; Enter shows that map, Esc leaves it be
         e.preventDefault();
@@ -1351,7 +1348,6 @@ export class Game {
       }
       [M.x, M.y] = this.framePos(e);
       M.in = true;
-      if (this.sound) audio.start();
       if (this.inMenu()) { const hit = this.menuHit(); if (hit === 'map:prev' || hit === 'map:next') { this.picker.swipe = { x: e.clientX, id: hit }; return; } if (hit) { this.menuOver = hit.replace(/<$/, ''); if (finger) { const r = this.menuRects.find((q) => q.id === hit)!; this.flash = { ...r, t: performance.now() }; this.buzz(8); } this.menu(hit); } return; } // (menuOver: a finger has no hover, so what it last touched is what's explained)
       if (this.state !== 'play') return;
       if (e.button === 1) { M.mid = true; e.preventDefault(); return; }
@@ -1548,9 +1544,9 @@ export class Game {
   menu(id: string) {
     const back = id.endsWith('<'); if (back) id = id.slice(0, -1); // a setting turned back a step ('level<'), not on (a phone's tiles: their left end)
     const turn = <T,>(order: T[], now: T) => order[(order.indexOf(now) + (back ? order.length - 1 : 1)) % order.length];
-    if (id === 'records' || id.startsWith('rec:')) { audio.start(); audio.bloop(); this.serviceMenu(id); return; }
-    if (id.startsWith('map:')) { audio.start(); this.mapMenu(id); return; }
-    audio.start(); if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
+    if (id === 'records' || id.startsWith('rec:')) { audio.bloop(); this.serviceMenu(id); return; }
+    if (id.startsWith('map:')) { this.mapMenu(id); return; }
+    if (id === 'deploy' || id === 'continue' || id === 'loadsave' || id === 'learn') audio.fanfare(); else audio.bloop();
     this.picker.typing = null;
     if (id === 'learn' && WEST) { // the lesson is always Standard: the Wild West's map is its own, so a fresh Standard page first. Your own settings come back when you leave it (quit)
       try { if (!sessionStorage.getItem('conquer-restore')) sessionStorage.setItem('conquer-restore', JSON.stringify({ rules: this.setting('rules', 'standard'), players: String(storedPlayers()) })); sessionStorage.setItem('conquer-learn', '1'); } catch {}
@@ -1600,8 +1596,8 @@ export class Game {
       this.level = turn<Level>(['easy', 'normal', 'hard', 'brutal'], this.level);
       try { localStorage.setItem('conquer-level', this.level); } catch {}
     }
-    if (id === 'sound') { this.volume = turn(VOLUMES.map((_, i) => i), this.volume); this.store('volume', String(this.volume)); audio.setLevel(VOLUMES[this.volume][1]); }
-    if (id === 'brightness') { this.brightness = turn(BRIGHTS.map((_, i) => i), this.brightness); this.store('brightness', String(this.brightness)); setFilter(this.canvas, exposure(BRIGHTS[this.brightness][1])); setFilter(this.over, exposure(BRIGHTS[this.brightness][1])); }
+    if (id === 'sound') { this.volume = turn(VOLUMES.map((_, i) => i), this.volume); this.store('volume', String(this.volume)); audio.setLevel(VOLUMES[this.volume][1]); audio.wake(); }
+    if (id === 'brightness') { this.brightness = turn(BRIGHTS.map((_, i) => i), this.brightness); this.store('brightness', String(this.brightness)); }
     if (id === 'resume') this.state = 'play';
     if (id === 'save') void this.saveGame('save');
     if (id === 'continue' || id === 'loadsave') { // a save is loaded into a fresh page: its own map, made again from its seed
@@ -2944,10 +2940,10 @@ export class Game {
     for (const tr of this.tracers) if (this.seenAt(tr.x1, tr.y1)) drawTracer(X, tr, vx, vy);
     for (const s of this.shells) if (s.t >= 0 && this.seenAt(s.tx, s.ty)) drawShell(X, s, vx, vy); // (bombs in a stick wait their turn)
     for (const b of this.blasts) if (this.seenAt(b.x, b.y)) drawBlast(X, b, vx, vy, LOOK.ring);
-    if (this.state !== 'title') { grade(S, this.FW, this.FH, this.worldW(), this.darkness(), exposure(BRIGHTS[this.brightness][1]), this.over); } // (by night, drawDaylight already lit these)
+    if (this.state !== 'title') { grade(S, this.FW, this.FH, this.worldW(), this.darkness(), this.over); } // (by night, drawDaylight already lit these)
     this.drawDamage(vx, vy);
     if (this.state !== 'title') { this.drawFog(vx, vy); this.drawBlips(vx, vy); }
-    S.end(); // the battlefield on screen; the rest goes on the clear canvas over it
+    S.end(BRIGHTS[this.brightness][1]); // the battlefield on screen (brightened by the BRIGHTNESS setting); the rest goes on the clear canvas over it
     const o = this.overCtx; this.sizeOver(); o.clearRect(0, 0, this.FW, this.FH); this.ctx = ctx = o;
     // routes of selected units: a dotted line through each waypoint, with a small diamond at each stop
     for (const u of this.units) {
