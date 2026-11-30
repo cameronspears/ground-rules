@@ -1404,6 +1404,7 @@ export class Game {
     });
     addEventListener('pointerup', (e) => {
       const T = this.tch, sw = this.picker.swipe;
+      if (this.sound) audio.start(); // (a touch screen allows sound only when the finger lifts: the touch itself doesn't count)
       if (sw) { this.picker.swipe = null; const dx = e.clientX - sw.x; this.menu(Math.abs(dx) > 24 ? (dx < 0 ? 'map:next' : 'map:prev') : sw.id); } // (the map picker's picture: a tap on either half, or a swipe, flicks)
       if (e.pointerType === 'touch') {
         if (!T.at.delete(e.pointerId) || T.at.size) return; // (a pinch ends when the last finger lifts)
