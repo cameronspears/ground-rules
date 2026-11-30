@@ -24,7 +24,7 @@ import { NATION_ACK, NATION_BUILDER } from './west/nations-radio';
 // The recordings come in packs: a radio pack (radio.mp3, and clips.ts: where each line sits in it) and a sound pack (sfx.mp3,
 // and clips.ts: where each take sits). Only the packs in play are fetched, once the sound starts, the radio's line table with it.
 // WILD WEST has its own recordings (src/west/voice, src/west/nations-voice, src/west/sfx; tools/voices.md), picked up when
-// they're there. Until a side's voices are recorded its lines get just the radio click (the army's voices would say different
+// they're there. Until a side's voices are recorded its lines show as text only (the army's voices would say different
 // words), and until the frontier's effects are, it uses the army's.
 const FILES = import.meta.glob(['./voice/radio.*', './sfx/sfx.*', './west/*/*.mp3', './west/*/*.ogg'], { eager: true, import: 'default' }) as Record<string, string>;
 // Each recording comes as Opus (.ogg, half the size) and as MP3, for a browser that can't decode Opus (older Safari)
@@ -38,7 +38,7 @@ const SOUNDS = WEST && FILES['./west/sfx/sfx.mp3'] && TAKES['./west/sfx/clips.ts
 let VOICES = WEST ? './west/voice/' : './voice/', CLIPS: Record<string, [number, number]> = {};
 
 // Who speaks with which voice (the clips are made per voice: see tools/voices.md). A speaker not
-// here, or a line with no clip, gets just the radio click.
+// here, or a line with no clip, shows as text only: no empty crackle.
 const VOICE: Record<string, string> = {
   Rifleman: 'inf1', 'Rocket Soldier': 'inf2', Grenadier: 'inf3', 'Scout Buggy': 'inf3', Scout: 'inf3', Gunship: 'inf3', Bomber: 'inf3',
   'Battle Tank': 'tank', Colossus: 'tank', 'Field Gun': 'gun', 'Quad Gun': 'gun', Builder: 'builder', Salvager: 'salv', 'Council Camp': 'cmd',
@@ -51,7 +51,6 @@ const VOICE: Record<string, string> = {
 const SAY: [RegExp, string[] | null][] = [
   [/^We'll barely scratch that/, ["We'll barely scratch that!"]], [/^Mount up!/, ['Mount up!', 'Mount up! Everyone riding.']], [/^Guarding the /, ['Guarding it.']],
   [/Train a builder/, null], [/site cleared/, null], // (said when there's no builder to say it; a quiet housekeeping note)
-  [/^Reporting for duty|^Salvager reporting/, null], // (routine: a unit ready. The text and a soft sound say it; a voice every time wore thin)
   [/ complete\.$/, ['Construction complete.', 'Built to last. Unlike me.', "There. Ain't she pretty?", 'Done, and under budget.', "Finished. Where's my coffee?"]], // (only the first of each building: see voice)
   [/^Rebuilding the bridge/, ['Rebuilding the bridge.']], [/ in line\.$/, ['Hold your horses.', 'One thing at a time, sonny.', 'Get in line.']],
   [/blocks of sandbags/, ['Sandbags going up.', 'Stacking bags. My poor back.', 'Dirt in a bag. Classic.']],
@@ -60,17 +59,16 @@ const SAY: [RegExp, string[] | null][] = [
 // WILD WEST: the same moments in the frontier's words (west/radio.ts); the lines game.ts writes come through already swapped
 if (WEST) SAY.splice(0, SAY.length,
   [/^We'll barely scratch that/, ["We'll barely scratch that!"]], [/^Mount up!/, ['Mount up!', "Mount up! Everybody ridin'."]], [/^Guarding the /, ["Guardin' it."]],
-  [/Train a builder/, null], [/site cleared/, null], [/^Reportin'? for duty|^Salvager reporting|^Prospector reportin/, null],
+  [/Train a builder/, null], [/site cleared/, null],
   [/ complete\.$/, PIONEER.complete], [/^Rebuildin'? the bridge/, ["Rebuildin' the bridge."]], [/ in line\.$/, PIONEER.queued],
   [/blocks of sandbags/, PIONEER.logs], [/On it\.$|^Breaking ground\.$/, PIONEER.place]);
 // WILD WEST: playing the Plains Nations, your people speak with their own voices and words (west/nations-radio.ts; until their
-// recordings are made, their lines get just the click). Set once per game, before the sound starts.
+// recordings are made, their lines show as text only). Set once per game, before the sound starts.
 export function useSide(side: string) {
   if (!WEST || side !== 'nations') return;
   VOICES = './west/nations-voice/';
   for (const k of Object.keys(ACK)) delete ACK[k]; Object.assign(ACK, NATION_ACK);
   for (const [, set] of SAY) if (set === PIONEER.complete) set.splice(0, set.length, ...NATION_BUILDER.complete); else if (set === PIONEER.queued) set.splice(0, set.length, ...NATION_BUILDER.queued); else if (set === PIONEER.logs) set.splice(0, set.length, ...NATION_BUILDER.logs); else if (set === PIONEER.place) set.splice(0, set.length, ...NATION_BUILDER.place);
-  SAY.unshift([/^Ready for duty/, null]);
 }
 // Anything else gets one of the speaker's own plain acknowledgements, never the same one twice running.
 const ACK: Record<string, string[]> = WEST ? ACK_W : {
@@ -164,7 +162,7 @@ export class Audio {
     this.bed = ctx.createGain(); this.bed.connect(this.sfx); // everything but the big moments, which it dips under
     this.far = ctx.createBiquadFilter(); this.far.type = 'lowpass'; this.far.frequency.value = 700; this.far.connect(this.bed);
     this.amb = ctx.createGain(); this.amb.gain.value = 0; this.amb.connect(this.master);
-    const radio = FILES[VOICES + 'radio.mp3'], lines = LINES[VOICES + 'clips.ts']; // (until they're in, lines get just the click)
+    const radio = FILES[VOICES + 'radio.mp3'], lines = LINES[VOICES + 'clips.ts']; // (until they're in, lines show as text only)
     if (radio && lines) Promise.all([load(ctx, VOICES + 'radio'), lines()]).then(([b, c]) => { CLIPS = c; this.radio = b; }).catch(() => {});
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
@@ -303,42 +301,40 @@ export class Audio {
   // A line on screen comes over the radio: the click as they key the mic, the line in the speaker's
   // own voice through a crackly little speaker, the click as they let go. The battle dips under it.
   // So it doesn't wear on you, the radio is kept for what's worth a voice (the text always shows):
-  // a building done only the first of its kind; a unit ready never; a click on the same kind of unit gets an
+  // a building done only the first of its kind; a speaker with no recorded voice, never (no empty crackle); a click on the same kind of unit gets an
   // answer at most every 15 s, any click every 4 s; orders at most every 4 s, so a burst of
   // right-clicks is answered once; news at most every 12 s; the same words not twice within 6 s; the builder answers a
   // site placed at most every 15 s.
   voice(who: string, line: string, pri: Pri = 2) {
-    const ctx = this.ctx;
-    if (!ctx || who === 'Alert') return;
-    const v = VOICE[who];
-    const say = v ? SAY.find(([re]) => re.test(line)) : undefined, set = say?.[1];
+    const ctx = this.ctx, v = VOICE[who];
+    if (!ctx || !v || !this.radio) return; // no voice for them (or not loaded yet): the text alone. The radio never crackles with nobody on it
+    const say = SAY.find(([re]) => re.test(line)), set = say?.[1];
     if (say && !set) return;
     const built = / complete\.$/.test(line);
     if (built && this.builtOnce.has(line)) return;
-    if (v && ctx.currentTime < this.talkEnd && pri <= this.talkPri && (pri < 2 || this.talkPri === 2)) return; // someone as important is still talking
+    const own = (l: string) => CLIPS[v + '|' + l], has = (ls?: string[]) => !!ls?.some(own);
+    if (!has(set) && !own(line) && !has(ACK[v])) return; // nothing recorded to say it with
+    if (ctx.currentTime < this.talkEnd && pri <= this.talkPri && (pri < 2 || this.talkPri === 2)) return; // someone as important is still talking
     if (pri === 0 && (this.throttle('chat', 4000) || this.throttle('chat:' + v, 15000))) return;
     if (pri === 1 && this.throttle('order', 4000)) return;
     if (pri === 2 && this.throttle('news', 12000)) return;
     if (v === 'builder' && set && !built && this.throttle('builder:site', 15000)) return; // (a site placed or queued: answered aloud at most every 15 s, so laying out a town doesn't run through her lines)
     if (this.throttle('voice:' + (set?.[0] ?? line), 6000)) return;
-    const own = (l: string) => CLIPS[v + '|' + l], mine = (ls?: string[]) => ls?.some(own) ? own(pick(v + ls[0], ls.filter(own))) : undefined;
-    const clip = v && this.radio ? mine(set) ?? own(line) ?? mine(ACK[v]) : undefined;
+    const mine = (ls?: string[]) => has(ls) ? own(pick(v + ls![0], ls!.filter(own))) : undefined;
+    const clip = (mine(set) ?? own(line) ?? mine(ACK[v]))!;
     const o = { out: this.ui(0.5), t: ctx.currentTime };
     this.play('radio_on'); // the mic keyed: a click and a crackle
-    let end = o.t + 0.25;
-    if (clip) {
-      if (built) this.builtOnce.add(line); // (marked once heard, so a first that was talked over gets another chance)
-      this.talking?.stop(); // a new line cuts off the last
-      const src = (this.talking = ctx.createBufferSource()); src.buffer = this.radio;
-      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 380;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200;
-      const sh = ctx.createWaveShaper(), curve = new Float32Array(256); for (let i = 0; i < 256; i++) curve[i] = Math.tanh((i / 128 - 1) * 2.5); sh.curve = curve;
-      const g = ctx.createGain(); g.gain.value = 2.4; // (out of the shared 0.5: radios are loud)
-      src.connect(hp); hp.connect(lp); lp.connect(sh); sh.connect(g); g.connect(o.out);
-      src.start(o.t + 0.06, clip[0], clip[1]);
-      end = o.t + 0.06 + clip[1]; this.talkPri = pri; this.talkEnd = end;
-      this.sfx.gain.cancelScheduledValues(o.t); this.sfx.gain.setTargetAtTime(0.5, o.t, 0.05); this.sfx.gain.setTargetAtTime(1, end, 0.3);
-    }
+    if (built) this.builtOnce.add(line); // (marked once heard, so a first that was talked over gets another chance)
+    this.talking?.stop(); // a new line cuts off the last
+    const src = (this.talking = ctx.createBufferSource()); src.buffer = this.radio;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 380;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200;
+    const sh = ctx.createWaveShaper(), curve = new Float32Array(256); for (let i = 0; i < 256; i++) curve[i] = Math.tanh((i / 128 - 1) * 2.5); sh.curve = curve;
+    const g = ctx.createGain(); g.gain.value = 2.4; // (out of the shared 0.5: radios are loud)
+    src.connect(hp); hp.connect(lp); lp.connect(sh); sh.connect(g); g.connect(o.out);
+    src.start(o.t + 0.06, clip[0], clip[1]);
+    const end = o.t + 0.06 + clip[1]; this.talkPri = pri; this.talkEnd = end;
+    this.sfx.gain.cancelScheduledValues(o.t); this.sfx.gain.setTargetAtTime(0.5, o.t, 0.05); this.sfx.gain.setTargetAtTime(1, end, 0.3);
     this.play('radio_off', undefined, undefined, { after: end - ctx.currentTime }); // and let go: the squelch
   }
 

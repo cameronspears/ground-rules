@@ -591,15 +591,23 @@ export class AI {
     if (g.R.auto && g.general !== this) this.callIns();
     this.airRaid(idle);
     this.riderRaid(idle);
-    // capture squads: the best site anywhere on the map, worth against distance and danger
+    // capture squads: the best sites anywhere on the map, worth against distance and danger, as many at once as it has
+    // soldiers spare. The first one through the door takes a site, so a quiet empty one gets a lone soldier; one the
+    // enemy holds or watches gets three. (Three to every site left two of them standing at the door: it took a site
+    // every minute and a half and never got round to the bunkers.)
     if (this.cfg.capture) {
       const spare = idle.filter((u) => u.type === 'rifle' || u.type === 'grenadier');
-      const missions = g.units.filter((u) => u.team === this.me && u.enter && u.goal).length; // errands still under way
-      if (spare.length >= 3 && missions < 9) {
-        const site = g.blds.filter((b) => g.isCapturable(b) && (b.team === 2 || this.enemy(b.team)) && b.garrison === 0 && !g.units.some((u) => u.team === this.me && u.enter === b && u.goal))
-          .map((b) => ({ b, score: (WORTH[b.type] ?? 2) / (1 + dm.hypot(b.cx - hx, b.cy - hy) / 50) - this.danger(b.cx, b.cy) * 0.6 }))
-          .sort((a, b) => b.score - a.score)[0];
-        if (site && site.score > 0.5) for (const u of spare.slice(0, 3)) g.sendIn(u, site.b);
+      const going = new Set(g.units.filter((u) => u.team === this.me && u.enter && u.goal).map((u) => u.enter)); // sites with an errand under way
+      let missions = going.size;
+      const sites = g.blds.filter((b) => g.isCapturable(b) && (b.team === 2 || this.enemy(b.team)) && b.garrison === 0 && !going.has(b))
+        .map((b) => { const risk = this.danger(b.cx, b.cy); return { b, n: risk > 0 || b.team !== 2 ? 3 : 1, score: (WORTH[b.type] ?? 2) / (1 + dm.hypot(b.cx - hx, b.cy - hy) / 50) - risk * 0.6 }; })
+        .filter((s) => s.score > 0.5).sort((a, b) => b.score - a.score);
+      for (const s of sites) {
+        if (missions >= 16 || spare.length < 3) break; // (sixteen errands at once, counted by site: a walk across the map takes minutes. A few stay home)
+        const [sx, sy] = g.posOf(s.b);
+        spare.sort((a, b) => dm.hypot(a.x - sx, a.y - sy) - dm.hypot(b.x - sx, b.y - sy)); // the nearest go
+        for (const u of spare.splice(0, s.n)) g.sendIn(u, s.b);
+        missions++;
       }
     }
     // fast units go after supply crates and abandoned machines out on the map (everyone knows the first

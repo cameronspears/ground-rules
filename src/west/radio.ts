@@ -74,7 +74,7 @@ export const LINES_CUED: Record<string, L> = {
   'Moving up together.': ['Ridin\' up together.', ''], 'Forming up. We go in as one.': ['Formin\' up. We ride in as one.', ''], 'Advancing in formation.': ['Advancin\' in formation.', ''],
   'Falling back!': ['Fall back!', ''], 'Pulling out!': ['Pullin\' out!', ''], 'Back to base, go!': ['Back to the fort, go!', ''], 'Nowhere to fall back to.': ['Nowhere left to run.', ''],
   'Moving in.': ['Movin\' in.', ''], 'Under new management, coming up.': ['New sheriff in town, comin\' up.', ''], 'Mount up! Everyone riding.': ['Mount up! Everybody ridin\'.', ''],
-  'Walking the line.': ['Ridin\' the fence.', ''], 'Holding here. Nothing gets past.': ['Holdin\' here. Nothin\' gets past.', ''], 'Reporting for duty.': ['Reportin\' for duty.', ''],
+  'Walking the line.': ['Ridin\' the fence.', ''], 'Holding here. Nothing gets past.': ['Holdin\' here. Nothin\' gets past.', ''],
   'Abandoned machine claimed. Back in the fight.': ['Found it abandoned. Back in the fight.', ''], 'Another one inside. Cosy.': ['Another one inside. Cosy.', ''],
   'Captured. The previous owners left in a hurry.': ['Took it. The last owners left in a hurry.', ''], 'Promoted!': ['Promoted!', ''], 'Veteran now.': ['Old hand now.', ''], 'Elite!': ['Legend!', ''],
   "We can't get all the way there. Going as close as we can.": ["Can't get all the way there. Goin' as close as we can.", ''], "We'll barely scratch that!": ["We'll barely scratch that!", ''],
@@ -83,7 +83,6 @@ export const LINES_CUED: Record<string, L> = {
   "It can't go there.": ["Can't build it there.", 'folksy'], 'Nothing fits along there. Drag along open ground.': ['Nothin\' fits along there. Drag along open ground.', 'folksy'],
   'The bridge is back up.': ['Bridge is back up.', 'folksy'], 'Rebuilding the bridge.': ['Rebuildin\' the bridge.', 'folksy'], 'Everybody out.': ['Everybody out.', 'folksy'],
   // the prospector, the scout rider
-  'Salvager reporting. Show me the scrap.': ['Prospector reportin\'. Show me the gold.', 'proud'],
   "Heading out. I'll find them.": ["Ridin' out. I'll find 'em.", ''], 'Going looking.': ['Goin\' lookin\'.', ''], "Eyes out. Back when I'm hurt.": ["Eyes out. Back when I'm hurt.", ''], 'Taking fire, coming home!': ['Takin\' fire, comin\' home!', ''],
   // the marshal (Command)
   'Reinforcements on the way.': ['The posse is on its way.', 'calm'], 'We lost a veteran.': ['We lost an old hand.', 'calm'], 'We lost an elite crew.': ['We lost a legend.', 'calm'],

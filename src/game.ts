@@ -7186,7 +7186,7 @@ export class Game {
       if (next && next !== fed) { fed.feed = false; next.feed = true; fed = next; }
     }
     if (fed) { if (!fed.fresh.length) fed.since = this.time; fed.units.push(u); fed.fresh.push(u); this.joinCompany(fed, u); } // it joins the division once enough have gathered
-    if (team === 0) { audio.fx(audio.own('trained', this.nations(0)), u.x, u.y); this.bark = { who: d.name, line: d.key === 'harvester' ? 'Salvager reporting. Show me the scrap.' : 'Reporting for duty.', t: 2.5, pri: 0 }; } // (chatter: a busy factory turns these out by the dozen)
+    if (team === 0) audio.fx(audio.own('trained', this.nations(0)), u.x, u.y); // (a soft sound, no line: a busy factory turns them out by the dozen)
     return u;
   }
 
