@@ -69,7 +69,7 @@ export const UPLINK_TIME = 180, INTERCEPT_RANGE = 10, INTERCEPT_RELOAD = 120;
 // The EMP Cannon charges a pulse every EMP_TIME seconds (slower short of power); it switches off every vehicle, aircraft,
 // defence and radar within EMP_R squares for EMP_STUN seconds, friend or foe. Soldiers don't notice.
 export const EMP_TIME = 240, EMP_R = 6, EMP_STUN = 20;
-export const CHARGE: Record<string, number> = { uplink: UPLINK_TIME, empCannon: EMP_TIME }; // buildings you aim: select, then right-click a target
+export const CHARGE: Record<string, number> = { uplink: UPLINK_TIME, empCannon: EMP_TIME }; // buildings you aim: select, then click a target (like a call-in)
 export const SCRAP_LOAD = 700, HARVEST_RATE = 70, UNLOAD_RATE = 280; // per Salvager trip / per second
 
 export interface Job { def: BuildDef; spent: number; at?: object } // at: the factory it was ordered from (a selected Barracks): it comes out there
