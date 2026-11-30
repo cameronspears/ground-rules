@@ -2014,7 +2014,8 @@ export class Game {
         const x = (Math.random() * n) | 0, y = (Math.random() * n) | 0, v = this.vis[y * n + x], d = dm.hypot(x - cx, y - cy);
         if (v === 2 || d < 12 || !reachable(t, u.x, u.y, (x + 0.5) * CELL, (y + 0.5) * CELL, false)) continue; // (only ground it can get to: a cliff top it can't climb stays unseen, and it used to drive to the foot of it and stand there for good)
         const foe = Math.min(...foes.map(([fx, fy]) => dm.hypot(x - fx, y - fy)), 1e9);
-        const sc = (v === 0 ? 40 : 15) - d * 0.35 - foe * 0.12 - this.danger0(x, y) * 30;
+        let sc = (v === 0 ? 40 : 15) - d * 0.35 - foe * 0.12;
+        for (let f = 1; f <= 4 && sc > bs; f++) sc -= this.danger0(cx + (x - cx) * f / 4, cy + (y - cy) * f / 4) * 30; // the guns it knows of there and on the way (it used to drive back past the ones that had just shot at it)
         if (sc > bs) { bs = sc; best = [x, y]; }
       }
       if (best) this.orderUnits([u], (best[0] + 0.5) * CELL, (best[1] + 0.5) * CELL, false);
@@ -3126,6 +3127,11 @@ export class Game {
   }
   dropBld(b: Bld) { b.gone = true; this.blds = this.blds.filter((o) => o !== b); this.eyesStale = true; }
   posOf(t: Unit | Bld): [number, number] { return this.isUnit(t) ? [t.x, t.y] : [(t.cx + t.w / 2) * CELL, (t.cy + t.h / 2) * CELL]; }
+  // Can this gun really hurt that, and does that shoot back? A scout's machine gun or a rifle barely scratches armour or a
+  // gun tower, and a bomber's one bomb every few seconds misses anything that moves: on its own a unit doesn't pick that
+  // fight, and when one opens up on it, it gets out of the way (underFire)
+  hurts(w: Weapon, t: Unit | Bld) { if (w.drones) return true; const v = (w.dmg[this.armourOf(t)] ?? 0) * (w.spread ?? 1); return v >= 3 && v / w.reload >= 2; }
+  armed(t: Unit | Bld) { return this.isUnit(t) ? !!t.def.weapon : !!DEFENCE[t.type]; }
   armourOf(t: Unit | Bld): Armour { return this.isUnit(t) ? (t.def.air ? 'air' : t.def.vehicle ? 'veh' : 'inf') : 'bld'; }
   // can this weapon hit that target at all? (cannons can't hit aircraft; flak hits nothing else)
   canHit(w: Weapon, t: Unit | Bld) { return this.isUnit(t) && t.def.air ? (w.dmg.air ?? 0) > 0 : !w.airOnly && (!w.footOnly || (this.isUnit(t) && !t.def.vehicle)) && (!w.bldOnly || !this.isUnit(t)); }
@@ -3186,7 +3192,7 @@ export class Game {
     if (b && b.type === 'bridge' && b.team === 2 && b.rise >= 1 && b.dying < 0) return b; // anyone may blow a bridge: only ever on purpose
     return b && b.max > 0 && this.hostile(b.team, 0) && b.dying < 0 && b.seen ? b : null;
   }
-  nearestEnemy(team: number, x: number, y: number, range: number, min = 0, w?: Weapon): Unit | Bld | null {
+  nearestEnemy(team: number, x: number, y: number, range: number, min = 0, w?: Weapon, worth = false): Unit | Bld | null { // worth: skip anything armed it can't really hurt
     let best: Unit | Bld | null = null, bd = range, br = -Infinity;
     const far = range > 150; // long guns: only what that side can actually see, or has on radar (the computer plays by your rules)
     const foes = this.teamsOk ? this.teamsWhere((t) => this.hostile(team, t)) : -1, S = CELL * 4, ru = range + 12, ux0 = Math.max(0, Math.floor((x - ru) / S)), ux1 = Math.min(GB - 1, Math.floor((x + ru) / S)), uy0 = Math.max(0, Math.floor((y - ru) / S)), uy1 = Math.min(GB - 1, Math.floor((y + ru) / S));
@@ -3201,7 +3207,7 @@ export class Game {
         const u = list[j];
         if (!this.hostile(team, u.team)) continue;
         const d = this.reach(x, y, u), rank = r0 + j; if (!(d >= min) || !(d < bd || (d === bd && rank < br))) continue;
-        if (!this.hid(u, team) && (!w || this.canHit(w, u)) && ((far && this.onRadar(team, u.x, u.y)) || (this.friendly(team) ? this.sees(u.x, u.y) : !far || this.seenBy(team, u.x, u.y)))) { bd = d; best = u; br = rank; } // (nearer than the best so far before the costly can-they-see-it: the same answer, as none of it changes anything)
+        if (!this.hid(u, team) && (!w || (this.canHit(w, u) && (!worth || this.hurts(w, u) || !this.armed(u)))) && ((far && this.onRadar(team, u.x, u.y)) || (this.friendly(team) ? this.sees(u.x, u.y) : !far || this.seenBy(team, u.x, u.y)))) { bd = d; best = u; br = rank; } // (nearer than the best so far before the costly can-they-see-it: the same answer, as none of it changes anything)
       }
     };
     for (let k = 0; k <= rings && (k - 1) * S - this.gridR <= bd; k++) { // (ring k is at least k - 1 buckets off)
@@ -3210,7 +3216,7 @@ export class Game {
     }
     if (best || w?.airOnly) return best; // soldiers and vehicles first, buildings after (flak never shoots buildings)
     const r = range + 3 * CELL, x0 = Math.max(0, Math.floor((x - r) / S)), x1 = Math.min(GB - 1, Math.floor((x + r) / S)), y0 = Math.max(0, Math.floor((y - r) / S)), y1 = Math.min(GB - 1, Math.floor((y + r) / S));
-    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) for (const b of this.bgrid[gy * GB + gx]) if (b.dying < 0 && this.hostile(team, b.team)) { const d = this.reach(x, y, b); if (d < bd) { bd = d; best = b; } }
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) for (const b of this.bgrid[gy * GB + gx]) if (b.dying < 0 && this.hostile(team, b.team) && (!worth || this.hurts(w!, b) || !this.armed(b))) { const d = this.reach(x, y, b); if (d < bd) { bd = d; best = b; } }
     return best;
   }
 
@@ -3371,8 +3377,8 @@ export class Game {
       // idle units notice enemies a little beyond their reach (and step up to fight them)
       // long guns only fire at what someone can see: the enemy's guns stay within their own sight
       const idle = !u.goal && !u.path.length, reach = u.amove ? w.range + NOTICE * CELL : idle || u.post ? Math.max(w.range + 40, INTERCEPT * CELL) : w.range + 40; // standing about, it notices enemies it can plainly see a fair way off
-      if (!u.path.length || u.amove) u.target = this.nearestEnemy(u.team, u.x, u.y, reach, w.min ?? 0, w);
-      else if (moving) u.target = this.nearestEnemy(u.team, u.x, u.y, w.range, w.min ?? 0, w); // on the move: it fires at what's already in reach, without stopping or chasing (it used to drive straight past)
+      if (!u.path.length || u.amove) u.target = this.nearestEnemy(u.team, u.x, u.y, reach, w.min ?? 0, w, true) ?? (u.post && u.target && this.alive(u.target) ? u.target : null); // (out on its leash after what shot at it, beyond what it would notice: it doesn't forget it)
+      else if (moving) u.target = this.nearestEnemy(u.team, u.x, u.y, w.range, w.min ?? 0, w, true); // on the move: it fires at what's already in reach, without stopping or chasing (it used to drive straight past)
     }
     if (u.target && !this.canHit(w, u.target)) { u.target = null; u.forced = false; }
     if (!u.target) { if (u.post && !u.goal && !u.path.length) this.goHome(u); return; } // the fight's over: back to where it stood
@@ -3383,7 +3389,7 @@ export class Game {
       const close = d < Math.max(w.range + 46, INTERCEPT * CELL + 10); // an idle unit goes out to meet an enemy it can see, within reason
       if (close && !u.goal && !u.forced && !u.post) u.post = [u.x, u.y]; // (and remembers where it stood)
       if (u.post && dm.hypot(u.x - u.post[0], u.y - u.post[1]) > LEASH * CELL) { u.target = null; this.goHome(u); return; } // not off across the map: back to its spot
-      if (u.forced || (close && !u.goal) || (u.amove && d < w.range + NOTICE * CELL)) { // (attack-moving: it turns aside to fight what it notices, then picks its route up again)
+      if (u.forced || ((close || u.post) && !u.goal) || (u.amove && d < w.range + NOTICE * CELL)) { // (attack-moving: it turns aside to fight what it notices, then picks its route up again)
         if ((u.chase -= dt) <= 0) {
           const c = u.chaseTo;
           if (c && u.path.length && u.path[u.path.length - 1] === c[2] && dm.hypot(tx - c[0], ty - c[1]) < 2 * CELL) u.chase = 1; // its chase route still leads there (a building never moves): keep it rather than plan the same one again
@@ -3432,6 +3438,38 @@ export class Game {
       if (u.brood < 0) { u.nest = n.brood; u.brood = 0; continue; } // a new carrier comes with its drones
       if (u.nest + (out.get(u) ?? 0) < n.brood && u.stun <= this.time && (u.brood += dt) >= n.rebrood) { u.brood = 0; u.nest++; }
     }
+  }
+  // Shot at. Whoever can answer shoots back (unless you ordered it away); whoever can't, standing about or out scouting,
+  // gets out of the way: out of a gun's reach, or home towards the flak from an aircraft, which would only follow. On the
+  // first hit in a while the idle units close by do the same, so a group doesn't stand and watch its tanks picked off one by one.
+  underFire(t: Unit, src: Unit | Bld, fresh: boolean) {
+    const flee: Unit[] = [], air = this.isUnit(src) && src.def.air;
+    const one = (u: Unit) => {
+      if (u.fallBack || u.forced || u.ride || !u.def.weapon || u.type === 'builder') return;
+      const w = WEAPONS[u.def.weapon];
+      if (this.canHit(w, src) && this.hurts(w, src) && !(w.min && this.reach(u.x, u.y, src) < w.min)) { if (!u.target && !u.scouting && (!u.goal || u.amove)) { u.target = src; if (!u.goal) u.post ??= [u.x, u.y]; } return; } // (standing about, it goes after it on its leash, then comes back)
+      if (u.goal && !u.scouting) return; // sent somewhere: it keeps going
+      if (air && !u.def.air) flee.push(u); else this.backOff(u, src);
+    };
+    one(t);
+    if (fresh) this.near(t.x, t.y, 5 * CELL, (u) => { if (u !== t && u.team === t.team && !u.target && !u.goal && !u.path.length) one(u); });
+    if (flee.length && !this.fallBack(flee)) for (const u of flee) this.backOff(u, src); // (already home: just out of its reach)
+  }
+  // Pull back from a shooter it can't answer to just past that shooter's reach, straight away from it (a little to either
+  // side if that's blocked). A plain move: it doesn't stop to fight on the way. Scouting carries on from there.
+  backOff(u: Unit, src: Unit | Bld) {
+    const [sx, sy] = this.posOf(src), ws = this.isUnit(src) ? src.def.weapon : DEFENCE[src.type], r = (ws ? WEAPONS[ws].range : 100) + 2 * CELL;
+    const d = dm.hypot(u.x - sx, u.y - sy), a = dm.atan2(u.y - sy, u.x - sx), far = Math.max(r, d + 2 * CELL); // (shot from past its reach, a plateau's say: still further off)
+    if (u.goal && dm.hypot(u.goal[0] - sx, u.goal[1] - sy) >= far - 1 && (u.goal[0] - u.x) * (u.x - sx) + (u.goal[1] - u.y) * (u.y - sy) > 0) return; // already on its way out of reach (headed away, not past it)
+    const guns = this.blds.filter((b) => b !== src && b.dying < 0 && DEFENCE[b.type] && this.hostile(u.team, b.team) && this.reach(u.x, u.y, b) < far + 300);
+    let best: [number, number] | null = null, bk = Infinity;
+    for (const da of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) { // the open spot fewest other guns reach (not out of one tower's reach into the next one's)
+      const x = sx + dm.cos(a + da) * far, y = sy + dm.sin(a + da) * far;
+      if (!u.def.air && !this.terrain.open(Math.floor(x / CELL), Math.floor(y / CELL), false)) continue;
+      const k = guns.filter((b) => this.reach(x, y, b) < WEAPONS[DEFENCE[b.type]].range + CELL).length;
+      if (k < bk) { bk = k; best = [x, y]; if (!k) break; }
+    }
+    if (best) { u.target = null; u.post = null; u.amove = false; u.goal = best; u.path = this.route(u, best[0], best[1]); }
   }
   goHome(u: Unit) { const p = u.post!; u.post = null; u.chase = 0; u.goal = [p[0], p[1]]; u.amove = true; u.path = this.route(u, p[0], p[1]); }
   // Fire from a screen point at a target: bullets hit at once with a tracer; shells fly and explode.
@@ -3518,6 +3556,7 @@ export class Game {
     if (this.friendly(t.team) && this.hostile(team, t.team)) this.ping(...this.posOf(t), amt, src && this.alive(src) ? this.posOf(src) : undefined);
     const victim = this.ais.find((a) => a.me === t.team); if (victim) { victim.grudge[team] = (victim.grudge[team] ?? 0) + amt; if (this.isUnit(src) && src.def.air) victim.airHit(); } // remembered when it picks a target; air raids noticed at once
     if (!this.isUnit(t) && this.fort.has(t)) amt *= 0.75; // a fortified line shrugs off a quarter
+    const fresh = this.isUnit(t) && this.time - t.hitAt > 2; // the first hit in a while: the units round it hear it too
     if (this.isUnit(t)) t.hitAt = this.time;
     if (this.isUnit(t) && t.riders.length && amt > 0) { const rs = [...t.riders]; for (const r of rs) this.dismount(r); for (const r of rs) this.damage(r, amt * 0.35, team, src); } // riders are exposed: a hit hurts them and knocks them off
     if (src && this.isUnit(src) && this.hostile(src.team, t.team)) { // experience: the damage that landed (half for buildings)
@@ -3532,7 +3571,7 @@ export class Game {
       this.warn(this.isUnit(t) ? 'Our units are under attack!' : 'Our base is under attack!', this.posOf(t));
     }
     if (this.isUnit(t)) {
-      if (!t.target && !t.fallBack && !t.scouting && t.def.weapon && this.alive(src) && (!t.goal || t.amove)) t.target = src; // shoot back, unless you ordered it away
+      if (src && this.alive(src) && this.hostile(t.team, src.team)) this.underFire(t, src, fresh);
       if (t.hp <= 0 && this.R.auto && this.sides.includes(t.team)) { // (AUTOPILOT: points come from the fighting, to the troops that made the kill (not a call-in, which would pay for the next one) and to the side that lost it, so whoever is behind still gets help)
         const v = this.costOf(t.type, t.team) * POINT_SHARE;
         if (this.sides.includes(team) && this.hostile(team, t.team) && src && this.isUnit(src)) this.points[team] += v;
