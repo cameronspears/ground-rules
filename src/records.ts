@@ -6,7 +6,7 @@ import type { Backup } from './save';
 import { text, textWidth, TOUCH } from './font';
 import type { Stats } from './game';
 import { CHALLENGES, RIVALS, CHALLENGE, type Challenge } from './challenges';
-import { type Career, type Battle, type Medal, MEDALS, MEDAL, GROUPS, RANKS, rankOf, rankXp, PAINTS, TRIMS, ROSTER, LEVELS, unlocked, rewardHow, rewardsOf, ORDERS, weekOrders, weekEnds, weekNo, challengeOpen } from './career';
+import { type Career, type Battle, type Medal, MEDALS, MEDAL, GROUPS, RANKS, rankOf, rankXp, PAINTS, TRIMS, ROSTER, LEVELS, MODE_IDS, unlocked, rewardHow, rewardsOf, ORDERS, weekOrders, weekEnds, weekNo, challengeOpen } from './career';
 
 export interface Host {
   ctx: CanvasRenderingContext2D; FW: number; FH: number; time: number; mouse: { hx: number; hy: number }; blank: Stats; // blank: a battle with nothing in it (medal progress between battles)
@@ -218,7 +218,7 @@ function overview(H: Host, c: Career, a: Area) {
   };
   LEVELS.forEach((lv, i) => wl('level:' + lv, lv.toUpperCase(), y + 17 + i * 10, C.ok));
   head(ctx, 'IN EACH MODE', a.x + 6, y + 60, lw - 12);
-  ['standard', 'blitz', 'autopilot', 'west', 'nightmare'].forEach((m, i) => wl('mode:' + m, H.modeName(m), y + 72 + i * 10, C.gold)); // (Sandbox isn't counted)
+  MODE_IDS.forEach((m, i) => wl('mode:' + m, H.modeName(m), y + 72 + i * 10, C.gold));
   head(ctx, 'RECORDS', rx + 6, y + 5, rw - 12);
   const recs: [string, string][] = [
     ['FASTEST VICTORY', c.rec.fastestWin ? clock(c.rec.fastestWin) : '-'], ['LONGEST BATTLE', c.rec.longest ? clock(c.rec.longest) : '-'],
@@ -299,7 +299,7 @@ export function report(H: Host, b: Battle, a: Area) {
   panel(ctx, a.x, a.y, a.w, a.h); rivets(ctx, a.x, a.y, a.w, a.h);
   text(ctx, b.won ? 'VICTORY' : 'DEFEAT', a.x + 8, a.y + 6, b.won ? C.gold : C.bad, 2, C.ink);
   const sub = `${CHALLENGE[b.challenge ?? ''] ? CHALLENGE[b.challenge!].name : H.modeName(b.rules)}  ${b.level.toUpperCase()} ENEMY  ${b.players - 1} OPPONENT${b.players > 2 ? 'S' : ''}  ${clock(b.time)}`;
-  right(ctx, sub, a.x + a.w - 8, a.y + 6, C.cream); right(ctx, b.xp ? `+${num(b.xp)} XP` : 'SANDBOX: NO XP', a.x + a.w - 8, a.y + 16, C.gold);
+  right(ctx, sub, a.x + a.w - 8, a.y + 6, C.cream); if (b.xp) right(ctx, `+${num(b.xp)} XP`, a.x + a.w - 8, a.y + 16, C.gold);
   const ch = Math.max(70, Math.min(260, a.h - 128));
   chart(ctx, b.chart, a.x + 6, a.y + 28, a.w - 12, ch);
   text(ctx, 'YOU', a.x + 10, a.y + 28 + ch + 3, '#7aa6e8', 1, C.ink); text(ctx, 'STRONGEST ENEMY', a.x + 34, a.y + 28 + ch + 3, C.bad, 1, C.ink);

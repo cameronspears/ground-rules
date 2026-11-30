@@ -240,11 +240,10 @@ const SKY: Sky[] = [
 const LAST_STAND = 60; // seconds to raise or take a Field Command after losing the last one
 // Game modes, picked on New Game: STANDARD is the game as designed (and the only one the computer's fair-play promise covers);
 // the others are the player's own choice for easy fun or a brutal challenge, named at the top of the sidebar all game.
-// build: how much faster your side builds and trains; endless: your money never runs out; see: no fog; pace: the whole battle
-// runs this many times as fast; unlock: every building from the start; clock: real seconds
+// pace: the whole battle runs this many times as fast; clock: real seconds
 // until the game ends and whoever holds the most ground wins; survive: a survival clock, the best time kept; goal: the title card as a game starts;
 // earn/start/hit: enemy computers' income, starting money and damage, times this; sudden: no last stand for you.
-interface Rules { name: string; tag: string; icon: string; note: string; goal: string; auto?: boolean; unlock?: boolean; clock?: number; survive?: boolean; build?: number; endless?: boolean; see?: boolean; pace?: number; earn?: number; start?: number; hit?: number; sudden?: boolean }
+interface Rules { name: string; tag: string; icon: string; note: string; goal: string; auto?: boolean; clock?: number; survive?: boolean; pace?: number; earn?: number; start?: number; hit?: number; sudden?: boolean }
 // AUTOPILOT's call-ins, bought with points from the fighting: POINT_SHARE of a unit's price to your troops that destroy it, and the same to you when you lose it, so the worse it goes the more you can call in
 const POINT_SHARE = 0.06;
 const VOLUMES: [string, number][] = [['OFF', 0], ['QUIET', 0.35], ['NORMAL', 0.8], ['LOUD', 1.25]]; // (the sound's master level; NORMAL is what it always was)
@@ -297,7 +296,6 @@ const CALLS: Record<string, { name: string; cost: number; note: string }> = {
 };
 const MODES: Record<string, Rules> = {
   standard: { name: 'STANDARD', tag: 'THE FULL WAR', icon: 'fieldCommand', note: 'THE GAME AS DESIGNED. SUGGESTED.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
-  sandbox: { name: 'SANDBOX', tag: 'BUILD ANYTHING', icon: 'builder', note: 'EASY FUN: ENDLESS MONEY, INSTANT BUILDING, EVERY BUILDING UNLOCKED AND THE WHOLE MAP IN VIEW. BUILD ANYTHING.', goal: 'ENDLESS MONEY. BUILD ANYTHING.', build: 20, endless: true, see: true, unlock: true },
   blitz: { name: 'BLITZ', tag: '10-MINUTE WAR', icon: 'scout', note: 'A 10-MINUTE WAR: EVERYTHING RUNS THREE TIMES AS FAST FOR EVERY SIDE, AND WHOEVER HOLDS THE MOST GROUND WHEN THE CLOCK RUNS OUT WINS.', goal: 'MOST GROUND IN 10 MINUTES WINS', pace: 3, clock: 600 },
   autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS AND STRIKES ONLY YOU CAN USE.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
   west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
@@ -306,7 +304,6 @@ const MODES: Record<string, Rules> = {
 // How each mode's card looks on the New Game page: its sky (top band first), its ground (fill, top edge) and its colour
 const MODE_LOOK: Record<string, { sky: string[]; ground: [string, string]; glow: string; accent: string }> = {
   standard: { sky: ['#3a2c3c', '#6a3c3a', '#a0503a', '#c8703a'], ground: ['#3a3424', '#5a5034'], glow: 'rgba(255,210,110,0.55)', accent: '#f0c030' },
-  sandbox: { sky: ['#3a78b8', '#4a8ac8', '#62a0d4', '#82b8e0'], ground: ['#3c6a2c', '#5a8a3c'], glow: 'rgba(255,255,230,0.45)', accent: '#7ee08a' },
   blitz: { sky: ['#a03a18', '#c85820', '#e07c28', '#f0a038'], ground: ['#4a3420', '#6a4a2c'], glow: 'rgba(255,230,140,0.5)', accent: '#ffb030' },
   west: { sky: ['#4a2a3a', '#8a3a2a', '#c8602a', '#e8a048'], ground: ['#8a5a32', '#b8824a'], glow: 'rgba(255,200,120,0.55)', accent: '#e8a048' },
   autopilot: { sky: ['#14303a', '#1e4450', '#2e5e66', '#4a7e7a'], ground: ['#1c2a24', '#3e5446'], glow: 'rgba(170,255,230,0.35)', accent: '#5ae0c0' },
@@ -320,8 +317,6 @@ const cast = (m: string, x: number, y: number, haze?: number, o: Partial<Cast> =
 const MODE_CAST: Record<string, Cast[]> = {
   // the whole war: your field command with the base behind it and a tank in front
   standard: [cast('barracks', -50, -12, 0.25, { size: 0.6 }), cast('depot', 50, -12, 0.25, { size: 0.6 }), cast('fieldCommand', 0, -4), cast('tank', 26, 8, 0, { size: 1.2 })],
-  // a builder in front of a street of different buildings
-  sandbox: [cast('generator', -46, -14, 0.2, { size: 0.55 }), cast('barracks', -16, -16, 0.2, { size: 0.55 }), cast('radar', 16, -16, 0.2, { size: 0.55 }), cast('workshop', 46, -14, 0.2, { size: 0.55 }), cast('builder', 0, 6, 0, { size: 1.6 })],
   // horsemen riding in under a desert sunset, a gunslinger standing ready
   west: [cast('scout', -40, -10, 0.25, { size: 0.7 }), cast('scout', -12, -2, 0.1, { size: 1 }), cast('scout', 22, 4, 0, { size: 1.35 }), cast('rifle', 46, 8, 0, { size: 2 })],
   // scouts racing in, one after another
@@ -333,7 +328,7 @@ const MODE_CAST: Record<string, Cast[]> = {
 };
 MODE_CAST.armoury = [cast('generator', -10, -16, 0, { size: 0.55 }), cast('tank', -8, 2, 0, { size: 1.15 }), cast('scout', 24, 10, 0, { size: 1.1 })]; // (the ARMOURY's paint cards: your army in each paint)
 MODE_CAST.armourySmall = MODE_CAST.armoury;
-const MODE_FIT: Record<string, [number, number]> = { armoury: [120, 70], armourySmall: [96, 40], standard: [400, 46], sandbox: [400, 46], blitz: [92, 42], autopilot: [400, 44], nightmare: [400, 58] }, FIT: [number, number] = [80, 44]; // (most fit by height and may run off both sides)
+const MODE_FIT: Record<string, [number, number]> = { armoury: [120, 70], armourySmall: [96, 40], standard: [400, 46], blitz: [92, 42], autopilot: [400, 44], nightmare: [400, 58] }, FIT: [number, number] = [80, 44]; // (most fit by height and may run off both sides)
 // AUTOPILOT: the big calls you can give your general
 const STANCE: Record<'hold' | 'own' | 'attack', { label: string; tip: string; said: string }> = {
   hold: { label: 'BUILD', tip: 'BUILD UP: YOUR GENERAL EXPANDS AS FAST AS IT CAN: NEW FIELD COMMANDS SOONER, MORE BUILDERS AND SALVAGERS, AND THE ARMY GUARDS ALL YOUR LAND AND BUILDERS. NO ATTACKS ON THEIR BASE (ONE UNDER WAY COMES HOME).', said: 'Understood. We grow, and hold what\'s ours.' },
@@ -737,7 +732,7 @@ export class Game {
         { id: 'side', label: `YOUR SIDE: ${this.sideName(this.side)}`, note: this.sideNote(this.side) },
         { id: 'foe', label: `ENEMY SIDE: ${this.sideName(this.foe)}`, note: this.sideNote(this.foe) },
         { id: 'size', label: `MAP: ${this.sizeName()}`, note: 'A BIGGER MAP MEANS MORE ROOM AND MORE TIME BEFORE THE FIRST FIGHT. LARGE IS SUGGESTED.' },
-        ...(this.R.endless ? [] : [{ id: 'money', label: `MONEY: $${this.money}`, note: 'WHAT EVERY SIDE STARTS WITH. MORE MONEY MEANS A FASTER, BIGGER START FOR EVERYONE.' }]), // (SANDBOX never runs out)
+        { id: 'money', label: `MONEY: $${this.money}`, note: 'WHAT EVERY SIDE STARTS WITH. MORE MONEY MEANS A FASTER, BIGGER START FOR EVERYONE.' },
         ...(TOUCH ? [] : [{ id: 'hints', label: `HINTS: ${this.hints ? 'ON' : 'OFF'}`, note: 'THE NEXT-STEPS LIST AND TIPS WHILE YOU PLAY. SUGGESTED ON UNTIL YOU KNOW YOUR WAY ROUND.' }]), // (a touch screen: its tips are all about building, the general's job there)
         { id: 'map:open', label: `THE MAP: ${kindOfPick(this.chosen).name}`, note: `${this.chosen.name}: ${shines(kindOfPick(this.chosen)) ? kindOfPick(this.chosen).rare + '. ' : ''}${kindOfPick(this.chosen).note} CLICK TO SEE IT AND CHOOSE ANOTHER.` },
         sound, bright,
@@ -1617,7 +1612,7 @@ export class Game {
       location.reload(); return;
     }
     if (id === 'restart' || id === 'quit') {
-      if ((this.state === 'play' || this.state === 'paused') && this.stats.time > 180 && this.rules !== 'sandbox') { this.service.career.streak = 0; saveCareer(this.service.career); } // (walking away from a battle ends a winning streak, as losing it would)
+      if ((this.state === 'play' || this.state === 'paused') && this.stats.time > 180) { this.service.career.streak = 0; saveCareer(this.service.career); } // (walking away from a battle ends a winning streak, as losing it would)
       try {
         sessionStorage.setItem('conquer-skip', id === 'restart' ? '1' : '');
         if (id === 'restart') sessionStorage.setItem('conquer-seed', this.seedName); // (the same battle again: the same map)
@@ -3891,7 +3886,6 @@ export class Game {
     };
     for (const u of this.units) if (this.friendly(u.team)) reveal(u.x, u.y, Math.round(this.sightOf(u.type)));
     for (const b of this.blds) if (this.friendly(b.team) && b.dying < 0) { const r = this.bldSight(b); if (r) reveal((b.cx + b.w / 2) * CELL, (b.cy + b.h / 2) * CELL, Math.round(r)); }
-    if (this.R.see) { if (v.includes(0)) explored = true; v.fill(2); this.litOf = null; Object.assign(this.seen, { x0: 0, y0: 0, x1: N - 1, y1: N - 1 }); } // (SANDBOX: no fog)
     for (const b of this.blds) if (!b.seen) for (let y = b.cy; y < b.cy + b.h && !b.seen; y++) for (let x = b.cx; x < b.cx + b.w; x++) if (v[t.idx(x, y)] === 2) { b.seen = true; break; }
     this.fogPictures(explored);
   }
@@ -4988,7 +4982,7 @@ export class Game {
       }
       const team = b.team;
       const lodge = this.nations(team), cost = d.cost * (lodge ? LODGE_COST : 1); // (WILD WEST: a lodge goes up quicker and cheaper)
-      const rate = (Math.min(crew, 3) / d.time) * this.powerEff(team) * (team === 0 ? this.R.build ?? 1 : 1) * (lodge ? LODGE_SPEED : 1);
+      const rate = (Math.min(crew, 3) / d.time) * this.powerEff(team) * (lodge ? LODGE_SPEED : 1);
       const pay = Math.min(cost * rate * dt, this.prods[team].credits, cost * (1 - b.rise));
       if (pay > 0 && !b.cleared) { b.cleared = true; this.fell(b); }
       this.prods[team].credits -= pay;
@@ -5516,7 +5510,7 @@ export class Game {
       yy += bh + 8;
       // how the game is set up, in a line; it opens the settings
       const plan = this.plan === 'random' ? [] : [`${this.plan.toUpperCase()} PLAN`], teams = storedPlayers() === 4 ? (this.mode === 'teams' ? ', 2 V 2' : ', FREE FOR ALL') : '';
-      const sum = [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, this.terrain.kind.id === 'classic' ? `${this.sizeName()} MAP` : `${this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY' ? `${this.terrain.kind.rare}: ` : ''}${this.sizeName()} ${this.terrain.kind.name}`, ...(this.R.endless ? [] : [`$${this.money}`]), ...(this.hints ? [] : ['NO HINTS'])];
+      const sum = [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, this.terrain.kind.id === 'classic' ? `${this.sizeName()} MAP` : `${this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY' ? `${this.terrain.kind.rare}: ` : ''}${this.sizeName()} ${this.terrain.kind.name}`, `$${this.money}`,...(this.hints ? [] : ['NO HINTS'])];
       const on = hot?.id === 'setup' || this.under(L.x0, yy, L.rw, 16), cta = 'SETTINGS >';
       while (sum.length > 1 && textWidth(sum.join('  ·  ')) > L.rw - 32 - textWidth(cta)) sum.pop(); // (what doesn't fit is a click away)
       this.menuRects.push({ id: 'setup', x: L.x0, y: yy, w: L.rw, h: 16 });
@@ -5569,7 +5563,7 @@ export class Game {
   // how the game is set up, in words: the title's line that opens the settings
   setupLine() {
     const plan = this.plan === 'random' ? [] : [`${this.plan.toUpperCase()} PLAN`], teams = storedPlayers() === 4 ? (this.mode === 'teams' ? ', 2 V 2' : ', FREE FOR ALL') : '';
-    return [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, this.terrain.kind.id === 'classic' ? `${this.sizeName()} MAP` : `${this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY' ? `${this.terrain.kind.rare}: ` : ''}${this.sizeName()} ${this.terrain.kind.name}`, ...(this.R.endless ? [] : [`$${this.money}`]), ...(this.hints ? [] : ['NO HINTS'])];
+    return [`${this.level.toUpperCase()} ENEMY`, ...plan, `${storedPlayers() - 1} OPPONENT${storedPlayers() > 2 ? 'S' : ''}${teams}`, `${this.sideName(this.side)} V ${this.sideName(this.foe)}`, this.terrain.kind.id === 'classic' ? `${this.sizeName()} MAP` : `${this.terrain.kind.rare === 'RARE' || this.terrain.kind.rare === 'LEGENDARY' ? `${this.terrain.kind.rare}: ` : ''}${this.sizeName()} ${this.terrain.kind.name}`, `$${this.money}`,...(this.hints ? [] : ['NO HINTS'])];
   }
   // The map picker: the map START will play, as a picture made from its seed (off the page, so flicking stays smooth), its
   // type and how rare, and its name. < and > flick back through maps you've seen and on to new ones (the next is made
@@ -5876,7 +5870,7 @@ export class Game {
       ctx.fillStyle = 'rgba(240,192,48,0.16)';
       for (let a = 0; a < 12; a++) { const r0 = a / 12 * Math.PI - Math.PI, r1 = r0 + Math.PI / 24; ctx.beginPath(); ctx.moveTo(cx, gy); ctx.lineTo(cx + dm.cos(r0) * 80, gy + dm.sin(r0) * 80); ctx.lineTo(cx + dm.cos(r1) * 80, gy + dm.sin(r1) * 80); ctx.fill(); }
       disc('#f0b040', cx, gy, 14); disc('#f8d070', cx, gy, 10);
-    } else if (k === 'sandbox' || k === 'autopilot') { // a sunny day: sun and drifting clouds
+    } else if (k === 'autopilot') { // a sunny day: sun and drifting clouds
       disc('#fff0a0', x + w - 16, y + 10, 6); f('#fff8d0', x + w - 18, y + 8, 3, 2);
       for (const [o, cy2, cwid] of [[0, 9, 18], [44, 17, 14], [78, 6, 12]]) { const qx = x + ((o + t * 4) % (w + 30)) - 20; f('#f4f4f0', qx, y + cy2, cwid, 3); f('#f4f4f0', qx + 3, y + cy2 - 2, cwid - 8, 2); f('#c8d8e8', qx, y + cy2 + 3, cwid, 1); }
     } else if (k === 'blitz') { // speed: streaks racing across a hot sky
@@ -5953,7 +5947,7 @@ export class Game {
     ctx.fillStyle = won ? 'rgba(8,10,8,0.55)' : 'rgba(14,6,6,0.65)'; ctx.fillRect(0, 0, this.FW, this.FH);
     const st = this.stats, real = st.time / (this.R.pace ?? 1), kills = Object.values(st.slain).reduce((a, b) => a + b, 0); // (real minutes: BLITZ runs three to the minute)
     const rows: [string, string][] = [['BATTLE TIME', clockOf(real)], ['UNITS TRAINED', num(st.built[0])], ['UNITS LOST', num(st.lost[0])], ['ENEMIES DESTROYED', num(kills)], ['BUILDINGS RAZED', num(st.razed[0])], ['SITES CAPTURED', num(st.caps)],
-      ...(this.R.endless ? [] : [['MONEY EARNED', '$' + num(st.earned)]] as [string, string][]), ['BIGGEST ARMY', num(st.peakArmy)],
+      ['MONEY EARNED', '$' + num(st.earned)], ['BIGGEST ARMY', num(st.peakArmy)],
       ...this.ais.filter((a) => this.hostile(0, a.me)).map((a) => [`${['', 'RED', '', 'GREEN', 'GOLD'][a.me]} STRATEGY`, a.planName.toUpperCase()] as [string, string]),
       ...(CHALLENGE[this.challenge] ? [[CHALLENGE[this.challenge].rival ? 'RIVAL' : 'CHALLENGE', this.challengeResult()]] as [string, string][] : []),
       ...(this.R.survive ? [['YOUR BEST', clockOf(this.bestSurvival())]] as [string, string][] : []), ...(this.rules !== 'standard' ? [['MODE', this.R.name]] as [string, string][] : []), ['MAP', this.terrain.kind.name], ['MAP NAME', this.seedName]]; // (the map and its name: to play a good one again, or share it)
@@ -6028,7 +6022,7 @@ export class Game {
   // the battle into the record. (Never in the rules: they never draw.)
   serviceTick() {
     const S = this.service;
-    if (this.state === 'play' && this.time >= S.checkAt && this.rules !== 'sandbox') {
+    if (this.state === 'play' && this.time >= S.checkAt) {
       S.checkAt = this.time + 1;
       const info = this.battleInfo(), real = this.stats.time / (this.R.pace ?? 1), c = withBattle(S.career, this.stats, info, null, real), ids = earnedNow(S.career, { st: this.stats, info, c, end: null, real });
       if (ids.length) { award(S.career, ids); S.during.push(...ids); for (const id of ids) S.toasts.push({ id, t: this.time }); audio.medal(); }
@@ -6127,11 +6121,10 @@ export class Game {
     }
     this.buttons.push({ id: 'pause', x: x0 + SB - 20, y: 2, w: 16, h: 11, label: 'II' });
     // credits and power
-    const cr = this.R.endless ? '$ ENDLESS' : '$ ' + Math.floor(this.prod.credits).toLocaleString('en-US');
+    const cr = '$ ' + Math.floor(this.prod.credits).toLocaleString('en-US');
     inset(ctx, x0 + 6, 16, SB - 12, 12, C.screen);
     const raid = this.raided.get(0) ?? 0, land = Math.round(Math.max(0, (this.territory.area.get(0) ?? 0) - raid) * this.landRate()), rate = Math.round(this.hudx.rate);
-    if (this.R.endless) text(ctx, cr, Math.round(x0 + SB / 2 - textWidth(cr) / 2), 19, C.gold);
-    else { // your money on the left, what's coming in on the right (or that enemy soldiers are standing on your land)
+    { // your money on the left, what's coming in on the right (or that enemy soldiers are standing on your land)
       text(ctx, cr, x0 + 10, 19, C.gold);
       const inc = raid > 20 ? 'RAIDED' : rate > 0 ? `+$${rate}/S` : '';
       text(ctx, inc, x0 + SB - 10 - textWidth(inc), 19, raid > 20 ? (Math.floor(this.time * 2) % 2 ? C.bad : C.redD) : C.ok);
@@ -6385,7 +6378,7 @@ export class Game {
     // Top left: pause, with the money and what the land pays, and the power to spare as a line under it (and a clock where it counts)
     const raid = this.raided.get(0) ?? 0, land = Math.round(Math.max(0, (this.territory.area.get(0) ?? 0) - raid) * this.landRate()), low = this.power.used > this.power.made;
     const left = this.clockLeft(), clk = left !== null || this.R.survive ? (() => { const sec = Math.floor(left !== null ? Math.max(0, left) : this.stats.time); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; })() : '';
-    const cr = this.R.endless ? '$ ENDLESS' : '$' + Math.floor(this.prod.credits).toLocaleString('en-US'), inc = land ? `+${land}` : '';
+    const cr = '$' + Math.floor(this.prod.credits).toLocaleString('en-US'), inc = land ? `+${land}` : '';
     const pw = 15 + textWidth(cr) + (inc ? textWidth(inc) + 5 : 0) + (clk ? textWidth(clk) + 6 : 0) + 4, pb = { id: 'pause', x: 3, y: 3, w: pw, h: 20, label: '' };
     btn(pb); button(ctx, pb, false, press(pb));
     ctx.fillStyle = C.ink; ctx.fillRect(6, 8, 6, 8); ctx.fillStyle = C.muted; ctx.fillRect(6, 8, 2, 7); ctx.fillRect(9, 8, 2, 7); // (II: a tap pauses)
@@ -6531,7 +6524,7 @@ export class Game {
   told = new Set<string>();
   justInTime() {
     if (!this.hints) return;
-    this.idleCash = this.prod.credits >= 2500 && !this.R.endless && !this.R.auto && this.spend === 'hand' && this.owns('barracks') ? this.idleCash + 1 : 0; // seconds money has sat piling up while you spend by hand (once there's somewhere to spend it: before that, the steps say what to build). Queuing a rifleman used to hush it while $16,000 sat there
+    this.idleCash = this.prod.credits >= 2500 && !this.R.auto && this.spend === 'hand' && this.owns('barracks') ? this.idleCash + 1 : 0; // seconds money has sat piling up while you spend by hand (once there's somewhere to spend it: before that, the steps say what to build). Queuing a rifleman used to hush it while $16,000 sat there
     const tell = (k: string, line: string) => { if (this.told.has(k)) return false; this.told.add(k); this.bark = { who: 'Tip', line, t: 6 }; return true; };
     if ((this.territory.area.get(0) ?? 0) > 0 && this.owns('fieldCommand') && tell('border', 'The blue line is your border. Land inside it earns money. Build outward and it follows: buildings link to any of yours a few squares away.')) return;
     if (this.power.made > 0 && this.power.used >= this.power.made * 0.8 && tell('power', 'Power is getting tight. Build another generator before everything slows.')) return;
@@ -6819,7 +6812,7 @@ export class Game {
     if (this.barred(d.key, 0)) return false;
     if (d.kind === 'structure' && !(this.frame ? this.frame.builder : this.builders(0).length)) return false;
     if (d.key === 'derrick') return this.terrain.oil.some((o) => o.found && !o.tapped);
-    return (!!this.R.unlock || this.needsOf(d.key, 0).every((n) => this.owns(n))) && (d.kind === 'structure' || this.owns(d.from!)); // (SANDBOX: no unlocking)
+    return this.needsOf(d.key, 0).every((n) => this.owns(n)) && (d.kind === 'structure' || this.owns(d.from!));
   }
   tipFor(d: BuildDef) {
     if (d.kind === 'structure' && !this.builders(0).length) return 'NEEDS A BUILDER: TRAIN ONE AT THE FIELD COMMAND';
@@ -6867,7 +6860,7 @@ export class Game {
         else pw.used -= v;
       }
       if (team === 0 && pw.used > pw.made && was.used <= was.made) audio.fx('powerdown');
-      const speed = this.powerEff(team) * (team === 0 ? this.R.build ?? 1 : 1);
+      const speed = this.powerEff(team);
       for (const job of this.out.has(team) ? [] : this.prods[team].tick(dt, speed, (k) => this.blds.reduce((n, b) => n + (b.team === team && b.type === k && b.rise >= 1 && b.dying < 0 ? this.link(b) : 0), 0))) { // a cut-off factory works at half speed
         const d = job.def, at = job.at as Bld | undefined, fs = this.blds.filter((b) => b.team === team && b.type === d.from && b.rise >= 1 && b.dying < 0);
         const f = at && fs.includes(at) ? at : (d.key === 'builder' && this.neediest(team, fs)) || fs[(Math.random() * fs.length) | 0]; // out of the factory it was ordered from (a selected one), else any of yours (a builder: where work waits for one)
@@ -6884,8 +6877,7 @@ export class Game {
     for (const b of this.blds) if (b.type === 'fuelDepot' && b.team !== 2 && this.blds.some((o) => o.team === b.team && o.max > 0 && o.dying < 0 && o.type !== 'wall')) this.prods[b.team].credits += dt * 8 * (this.territory.linked.has(b) ? 2 : 1); // captured fuel sells: double once linked
     for (const b of this.blds) if (b.type === 'derrick' && b.rise >= 1 && b.dying < 0 && b.team !== 2) this.prods[b.team].credits += dt * (b.pw === 200 ? 10 : 5) * this.link(b); // oil sells: $5 a second, $10 on a big strike (half if cut off)
     if (this.R.earn) for (const team of this.sides) if (this.hostile(0, team)) this.prods[team].credits += (this.prods[team].credits - was[team]) * (this.R.earn - 1);
-    if (!this.R.endless) this.stats.earned += this.prods[0].credits - was[0]; // (what your land, towns and oil paid)
-    if (this.R.endless) this.prods[0].credits = Math.max(this.prods[0].credits, 1e6);
+    this.stats.earned += this.prods[0].credits - was[0]; // (what your land, towns and oil paid)
     this.updateConstruction(dt);
     if ((this.helpT -= dt) <= 0) { this.helpT = 0.5; this.builderHelp(); }
   }

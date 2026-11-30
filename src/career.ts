@@ -43,6 +43,7 @@ export function watchCareer(take: (c: Career) => void) { addEventListener('stora
 function keepForGood() { try { if (typeof document !== 'undefined') void navigator.storage?.persisted?.().then((yes) => yes || navigator.storage.persist()); } catch {} }
 
 export const LEVELS = ['easy', 'normal', 'hard', 'brutal'];
+export const MODE_IDS = ['standard', 'blitz', 'autopilot', 'west', 'nightmare']; // the modes (MODES in game.ts) the record counts; a retired one in an old record counts for nothing
 const atLeast = (level: string, min: string) => LEVELS.indexOf(level) >= LEVELS.indexOf(min);
 const SUMMED = ['caps', 'crates', 'drops', 'bounties', 'bridges', 'hearts', 'strikes', 'pulses', 'flanks', 'vets', 'elites', 'earned'] as const;
 export const ROSTER = ['builder', 'harvester', 'rifle', 'rocket', 'grenadier', 'scout', 'quad', 'tank', 'artillery', 'gunship', 'bomber', 'colossus'];
@@ -52,7 +53,7 @@ export const realTime = (st: Stats, pace: number) => st.time / pace;
 // ---- medals ----
 // Each says in plain words how to earn it and answers with progress: [how far, how far it needs]. They're tested against
 // the record as it would stand with this battle in it, during the battle (so most land the moment you earn them) and as
-// it ends. grade: 1 bronze, 2 silver, 3 gold. Nothing is earned in Sandbox, where money never runs out.
+// it ends. grade: 1 bronze, 2 silver, 3 gold.
 export interface Check { st: Stats; info: BattleInfo; c: Career; end: 'won' | 'lost' | null; real: number } // c: the record with this battle counted in
 export interface Medal { id: string; name: string; how: string; grade: 1 | 2 | 3; group: string; test: (k: Check) => [number, number] }
 const won = (k: Check, min = 'easy') => beat(k.info, k.end) && atLeast(k.info.level, min);
@@ -114,7 +115,7 @@ export const MEDALS: Medal[] = [
   { id: 'chal1', name: 'CHALLENGER', how: 'FINISH A CHALLENGE BATTLE WITH AT LEAST BRONZE (SERVICE RECORD, CHALLENGES).', grade: 1, group: 'MODES', test: (k) => yes(CHALLENGES.some((ch) => (k.c.chal[ch.id]?.grade ?? 0) >= 1)) },
   { id: 'chalgold', name: 'GOLD STANDARD', how: 'TAKE GOLD IN ANY CHALLENGE BATTLE.', grade: 2, group: 'MODES', test: (k) => yes(CHALLENGES.some((ch) => (k.c.chal[ch.id]?.grade ?? 0) >= 3)) },
   { id: 'chalall', name: 'CHALLENGE MASTER', how: 'TAKE GOLD IN EVERY CHALLENGE BATTLE.', grade: 3, group: 'MODES', test: (k) => tally(CHALLENGES.filter((ch) => (k.c.chal[ch.id]?.grade ?? 0) >= 3).length, CHALLENGES.length) },
-  { id: 'tour', name: 'WORLD TOUR', how: 'FINISH A BATTLE IN EVERY MODE.', grade: 1, group: 'MODES', test: (k) => tally(k.c.played.length, 6) },
+  { id: 'tour', name: 'WORLD TOUR', how: 'FINISH A BATTLE IN EVERY MODE.', grade: 1, group: 'MODES', test: (k) => tally(MODE_IDS.filter((m) => k.c.played.includes(m)).length, MODE_IDS.length) },
 
   { id: 'b10', name: 'ENLISTED', how: 'FINISH 10 BATTLES.', grade: 1, group: 'SERVICE', test: (k) => tally(k.c.battles, 10) },
   { id: 'b50', name: 'CAREER SOLDIER', how: 'FINISH 50 BATTLES.', grade: 2, group: 'SERVICE', test: (k) => tally(k.c.battles, 50) },
@@ -176,7 +177,7 @@ export const challengesOf = (medal: string) => CHALLENGES.filter((ch) => ch.unlo
 export const challengeOpen = (id: string, c: Career) => { const u = CHALLENGE[id]?.unlock ?? ''; return !!c.medals[u] || (c.chal[u]?.grade ?? 0) > 0; }; // (a medal, or the one before it beaten)
 
 // ---- weekly orders: three goals a week, the same for everyone that week, new every Monday ----
-// Each is earned in one battle (any mode but Sandbox), the moment you reach it; each pays experience.
+// Each is earned in one battle, the moment you reach it; each pays experience.
 export interface Order { id: string; text: string; xp: number; test: (st: Stats, info: BattleInfo, end: 'won' | 'lost' | null, real: number) => [number, number] }
 const kills = (st: Stats) => sum(st.slain);
 export const ORDERS: Order[] = [
@@ -212,7 +213,6 @@ export function orderDone(c: Career, ids: string[]) {
   saveCareer(c);
 }
 export function ordersNow(c: Career, st: Stats, info: BattleInfo, end: 'won' | 'lost' | null, real: number): string[] {
-  if (info.rules === 'sandbox') return [];
   const done = c.orders.week === weekNo() ? c.orders.done : [];
   return weekOrders().filter((o) => !done.includes(o.id)).filter((o) => { const [h, n] = o.test(st, info, end, real); return h >= n; }).map((o) => o.id);
 }
@@ -221,20 +221,19 @@ export function ordersNow(c: Career, st: Stats, info: BattleInfo, end: 'won' | '
 // The record as it stands with this battle counted (st: its numbers so far): what the medals are tested against.
 export function withBattle(c0: Career, st: Stats, info: BattleInfo, end: 'won' | 'lost' | null, real: number): Career {
   const c: Career = JSON.parse(JSON.stringify(c0)), kills = sum(st.slain);
-  const sandbox = info.rules === 'sandbox', add = (k: string, v: number) => { if (!sandbox) c.tot[k] = (c.tot[k] ?? 0) + v; }; // (Sandbox's endless money counts for none of it)
+  const add = (k: string, v: number) => { c.tot[k] = (c.tot[k] ?? 0) + v; };
   add('kills', kills); add('razed', st.razed[0]); add('built', st.built[0]); add('lost', st.lost[0]);
   for (const k of SUMMED) add(k, st[k]);
   add('giants', (st.slain.colossus ?? 0));
-  if (!sandbox) [st.made, st.kills, st.fell].forEach((r, j) => { for (const [k, n] of Object.entries(r)) (c.units[k] ??= [0, 0, 0])[j] += n; });
-  if (!sandbox) c.time += real;
-  const best = (k: string, v: number) => { if (!sandbox && v > (c.rec[k] ?? 0)) c.rec[k] = v; };
+  [st.made, st.kills, st.fell].forEach((r, j) => { for (const [k, n] of Object.entries(r)) (c.units[k] ??= [0, 0, 0])[j] += n; });
+  c.time += real;
+  const best = (k: string, v: number) => { if (v > (c.rec[k] ?? 0)) c.rec[k] = v; };
   best('mostKills', kills); best('peakArmy', st.peakArmy); best('peakLand', st.peakLand); best('peakHubs', st.peakHubs); best('earned', Math.round(st.earned));
   best('ace', st.mvp.kills); best('flanks', st.flanks); best('hearts', st.hearts); best('caps', st.caps); best('crates', st.crates);
   if (info.rules === 'nightmare') best('nightmare', Math.floor(real));
   if (end) {
-    if (!c.played.includes(info.rules)) c.played.push(info.rules); // (WORLD TOUR: Sandbox counts here, and nowhere else)
+    if (!c.played.includes(info.rules)) c.played.push(info.rules); // (WORLD TOUR)
     const ch = CHALLENGE[info.challenge ?? '']; if (ch) { const g = graded(ch, end === 'won', real), was = c.chal[ch.id]; if (beats(ch.goal, g, was)) c.chal[ch.id] = g; }
-    if (sandbox) return c; // (endless money: no battles, wins, streaks or time for the record)
     c.battles++; best('longest', Math.floor(real));
     const tick = (k: string) => { const r = (c.by[k] ??= [0, 0]); r[end === 'won' ? 0 : 1]++; };
     tick('level:' + info.level); tick('mode:' + info.rules); tick('side:' + info.side);
@@ -250,7 +249,6 @@ export function withBattle(c0: Career, st: Stats, info: BattleInfo, end: 'won' |
 export function beats(goal: string, g: { grade: number; score: number }, was?: { grade: number; score: number }) { return g.grade > 0 && (!was || g.grade > was.grade || (g.grade === was.grade && (goal === 'survive' ? g.score > was.score : g.score < was.score))); }
 // Medals newly earned against the record k.c (not yet in c0)
 export function earnedNow(c0: Career, k: Check): string[] {
-  if (k.info.rules === 'sandbox') return [];
   const out: string[] = [], c = k.c;
   for (const m of MEDALS) {
     if (c0.medals[m.id] || c.medals[m.id]) continue;
@@ -266,11 +264,11 @@ export function award(c: Career, ids: string[]) { for (const id of ids) { c.meda
 // A whole battle, finished: counted in and kept. during: the medals it earned along the way (already kept, see award).
 // Returns the record now, the battle as the record keeps it, and the rank before.
 export function recordBattle(c0: Career, st: Stats, info: BattleInfo, end: 'won' | 'lost', real: number, during: string[]): { c: Career; battle: Battle; rankWas: number } {
-  const sandbox = info.rules === 'sandbox', rankWas = rankOf(c0.xp - during.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0));
+  const rankWas = rankOf(c0.xp - during.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0));
   const c = withBattle(c0, st, info, end, real), k: Check = { st, info, c, end, real };
   const fresh = earnedNow(c0, k), medals = [...during, ...fresh];
   const ch = CHALLENGE[info.challenge ?? ''], cg = ch ? graded(ch, end === 'won', real) : null, chalXp = !cg ? 0 : ch!.rival ? (cg.grade && !c0.chal[ch!.id] ? 300 * (RIVALS.indexOf(ch!) + 1) : 0) : CHAL_XP[cg.grade] - CHAL_XP[c0.chal[ch!.id]?.grade ?? 0]; // (a rival pays once, more the higher up the ladder; a challenge pays for each grade the first time you reach it)
-  const xp = sandbox ? 0 : battleXp(st, real, end === 'won', info.level) + medals.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0) + Math.max(0, chalXp); // (what this battle earned, shown on its report)
+  const xp = battleXp(st, real, end === 'won', info.level) + medals.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0) + Math.max(0, chalXp); // (what this battle earned, shown on its report)
   c.xp += xp - during.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0); // (those earned along the way were given then)
   const battle: Battle = { ...info, at: Date.now(), won: end === 'won', time: Math.floor(real), kills: sum(st.slain), lost: st.lost[0], built: st.built[0], razed: st.razed[0], caps: st.caps, earned: Math.round(st.earned), peakArmy: st.peakArmy, peakLand: st.peakLand, mvp: { type: st.mvp.type, kills: st.mvp.kills, rank: st.mvp.rank }, chart: st.chart, medals: [...new Set(medals)], xp, ...(ch && cg ? { chal: { ...cg, better: beats(ch.goal, cg, c0.chal[ch.id]), first: cg.grade > 0 && !c0.chal[ch.id] } } : {}) };
   c.history = [battle, ...c.history].slice(0, HISTORY);
