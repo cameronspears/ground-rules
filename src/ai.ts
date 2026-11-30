@@ -6,6 +6,7 @@
 // with gunships, and aims the uplink's strike where it will hurt most.
 import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
 import type { Game } from './game';
+import { CALLS } from './game'; // (the call-ins' prices, read when it spends: the game is loaded by then)
 import { WEAPONS } from './combat';
 import { BuildDef, UPLINK_TIME, EMP_TIME, INTERCEPT_RANGE, MARAUDER } from './build';
 import { CELL, N, PLAY, T } from './terrain';
@@ -586,6 +587,7 @@ export class AI {
     }
     this.orbitalStrike();
     this.empStrike();
+    if (g.R.auto && g.general !== this) this.callIns();
     this.airRaid(idle);
     this.riderRaid(idle);
     // capture squads: the best site anywhere on the map, worth against distance and danger
@@ -893,6 +895,31 @@ export class AI {
       if (v > bs) { bs = v; best = [tx, ty]; }
     }
     if (best) g.launch(emp, best[0], best[1]);
+  }
+  // AUTOPILOT: the enemy spends its call-in points as you can spend yours (the same points, from the same fighting): an orbital
+  // strike or a barrage on a crowd of your troops it can see, away from its own; troops only out of what's left over a strike
+  // kept in hand. One every half minute at most, so each lands as a moment you can answer, not a storm.
+  nextCall = 0;
+  callIns() {
+    const g = this.g, pts = g.points[this.me], C = { troops: CALLS.reinforce.cost, barrage: CALLS.barrage.cost, orbital: CALLS.orbital.cost };
+    if (this.t < this.nextCall || pts < C.troops) return;
+    this.nextCall = this.t + 5;
+    const seen = g.units.filter((u) => u.def.weapon && !u.def.air && u.hp > 0 && (u.team === this.me || (this.rival(u.team) && g.seenBy(this.me, u.x, u.y) && !g.hid(u, this.me))));
+    const crowd = (r: number): [number, number, number] => { // the best spot: their worth caught within r squares, less twice its own
+      const r2 = r * CELL * r * CELL; let at: [number, number, number] = [0, 0, 0];
+      for (let k = 0; k < seen.length; k += 3) {
+        const o = seen[k]; if (o.team === this.me) continue;
+        let v = 0; for (const u of seen) if ((u.x - o.x) * (u.x - o.x) + (u.y - o.y) * (u.y - o.y) < r2) v += g.costOf(u.type, u.team) * (u.team === this.me ? -2 : 1);
+        if (v > at[2]) at = [o.x, o.y, v];
+      }
+      return at;
+    };
+    const fired = (kind: string, x = 0, y = 0) => { if (g.callIn(this.me, kind, x, y)) this.nextCall = this.t + 30; };
+    const big = pts >= C.orbital ? crowd(5) : null;
+    if (big && big[2] >= C.orbital * 1.5) return fired('orbital', big[0], big[1]);
+    const small = pts >= C.barrage ? crowd(3.5) : null;
+    if (small && small[2] >= C.barrage * 2) return fired('barrage', small[0], small[1]);
+    if (pts >= C.orbital + C.troops) fired('reinforce');
   }
   chargedEmp() { return this.g.blds.find((b) => b.team === this.me && b.type === 'empCannon' && b.rise >= 1 && b.dying < 0 && (b.timer ?? 0) >= EMP_TIME) ?? null; }
   chargedUplink() { return this.g.blds.find((b) => b.team === this.me && b.type === 'uplink' && b.rise >= 1 && b.dying < 0 && (b.timer ?? 0) >= UPLINK_TIME) ?? null; }

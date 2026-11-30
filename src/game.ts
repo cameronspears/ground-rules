@@ -252,7 +252,7 @@ const VOLUMES: [string, number][] = [['OFF', 0], ['QUIET', 0.35], ['NORMAL', 0.8
 // burning out. The browser applies it as it shows the battlefield, so it costs nothing to draw; the panel and menus stay as they
 // are. In play it rides on the colour grade's filter (grade in look.ts); on the title, with no grade, it is the filter)
 const BRIGHTS: [string, number][] = [['NORMAL', 0], ['BRIGHT', 0.7], ['BRIGHTER', 1.4]];
-const AUTO_EARN = 1.1; // (AUTOPILOT: the enemy earns this much more than your general, so left alone it slowly loses; 5% came out even once a computer on your side gathered before striking like the enemy, and 15% was a rout once armies doubled and the general answered its own radio questions in the enemy's favour)
+const AUTO_EARN = 1.05; // (AUTOPILOT: the enemy earns this much more than your general, and spends its call-in points as you can (ai.ts, callIns), so left alone it loses. Nov 2026, 4 maps, 20 minutes: left alone, the general's share of the armies averaged 41% on normal and 31% on hard; with a stand-in commander spending call-ins and aiming strikes the way the enemy does, 53% and 44%; 10% more made little odds against that stand-in. Before the enemy spent call-ins it earned 10% more)
 const RADIO_T = 20; // seconds to answer the general before it does the safe thing
 // The touch screen's round buttons (see drawPhone)
 function orb(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, fill: string, down: boolean) { // a round button: dark rim, lit top edge (pressed: no light, a pixel lower)
@@ -290,7 +290,7 @@ function pic(ctx: CanvasRenderingContext2D, name: string, cx: number, cy: number
   for (const p of pts) { ctx.fillStyle = p.c; ctx.fillRect(cx + p.x, cy + p.y, 1, 1); }
 }
 function wrapTo(str: string, w: number) { const out: string[] = []; let line = ''; for (const word of str.split(' ')) { const t = line ? line + ' ' + word : word; if (line && textWidth(t) > w) { out.push(line); line = word; } else line = t; } if (line) out.push(line); return out; }
-const CALLS: Record<string, { name: string; cost: number; note: string }> = {
+export const CALLS: Record<string, { name: string; cost: number; note: string }> = {
   reinforce: { name: 'REINFORCE', cost: 1200, note: '2 TANKS, 2 RIFLEMEN AND 2 ROCKET SOLDIERS ARRIVE AT ONCE AT YOUR MOST FORWARD SITE.' },
   barrage: { name: 'BARRAGE', cost: 1500, note: 'CLICK IT, THEN CLICK THE MAP: SHELLS RAIN ON THE SPOT FOR A FEW SECONDS. DEADLY TO AN ENEMY CROWD.' },
   orbital: { name: 'ORBITAL STRIKE', cost: 4000, note: 'CLICK IT, THEN CLICK THE MAP: A HUGE BLAST FROM ORBIT A FEW SECONDS LATER. IT ONLY DENTS A FIELD COMMAND.' },
@@ -299,7 +299,7 @@ const MODES: Record<string, Rules> = {
   standard: { name: 'STANDARD', tag: 'THE FULL WAR', icon: 'fieldCommand', note: 'THE GAME AS DESIGNED. SUGGESTED.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
   sandbox: { name: 'SANDBOX', tag: 'BUILD ANYTHING', icon: 'builder', note: 'EASY FUN: ENDLESS MONEY, INSTANT BUILDING, EVERY BUILDING UNLOCKED AND THE WHOLE MAP IN VIEW. BUILD ANYTHING.', goal: 'ENDLESS MONEY. BUILD ANYTHING.', build: 20, endless: true, see: true, unlock: true },
   blitz: { name: 'BLITZ', tag: '10-MINUTE WAR', icon: 'scout', note: 'A 10-MINUTE WAR: EVERYTHING RUNS THREE TIMES AS FAST FOR EVERY SIDE, AND WHOEVER HOLDS THE MOST GROUND WHEN THE CLOCK RUNS OUT WINS.', goal: 'MOST GROUND IN 10 MINUTES WINS', pace: 3, clock: 600 },
-  autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS AND STRIKES ONLY YOU CAN USE.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
+  autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS AND STRIKES YOUR GENERAL LEAVES TO YOU. THE ENEMY CALLS IN ITS OWN.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
   west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
   nightmare: { name: 'NIGHTMARE', tag: 'SURVIVE', icon: 'colossus', note: 'HOW LONG CAN YOU LAST? THE ENEMY EARNS TRIPLE, HITS HALF AGAIN AS HARD, AND YOU GET NO LAST STAND. YOUR BEST TIME IS KEPT.', goal: 'SURVIVE AS LONG AS YOU CAN', survive: true, earn: 3, start: 2, hit: 1.5, sudden: true },
 };
