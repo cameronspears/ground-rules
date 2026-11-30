@@ -3,11 +3,16 @@
 // radio voices are ElevenLabs voices (src/voice/radio.mp3). The clicks, the warning chime, the radio
 // crackle are made in code. (No music: the game's sound is the battle and the radio.) tools/voices.md says how to make more.
 //
-// The mix follows the camera. On screen a sound plays full, panned by where it is, a little louder
-// towards the middle where you're looking. Off screen, anywhere on the map, it's faint (fainter the
-// further away), muffled (the high end rolled off) and comes from its side: a fight to the left of
-// the camera is a dull thump in the left speaker. So what you hear is what you're looking at, the
-// world's own sounds, and a hint of where else things are happening.
+// The mix follows the camera, and every sound in the world comes from where it is, as it would if you
+// were there: you sit just below the bottom of the screen looking up it, the way the slanted camera
+// looks (see hear). So a sound has a direction all round you and a distance, and both reach your ears
+// the ways real ones do: from the side it's louder, sooner and brighter in the near ear; further off
+// it's quieter, duller and more of it is echo; behind you (below the screen) it's duller still. On
+// screen a sound plays full, a little louder towards the middle where you're looking. Off screen,
+// anywhere on the map, it's faint and muffled, more so the further away, but still from its own
+// direction: a fight off to the upper left is a far, echoing rumble ahead on the left; one below the
+// screen is a dull thud behind you. And a sound stays where it is in the world while it plays: scroll
+// past a burning building and it sweeps across from one ear to the other.
 //
 // Every sound has a layer (MIX). Each layer gets its own few places at once, so rifles never crowd
 // out the big guns and the world's own noises (a tree going down, an engine, a door) still get
@@ -117,16 +122,44 @@ const MIX: Record<string, [layer: number, level: number, wet: number]> = { // (w
 const PLACES = [Infinity, 4, 4, 2], PER_KIND = 2, OFF_MAX = 3, HOLD = 0.6, GAP = 0.07, TIRE = 2;
 const OFF = 0.15; // how loud a sound just off screen is (a sixth); it halves again over the next screen and a half
 
+// How a sound at screen point (sx, sy) reaches your two ears, with the camera's frame V. You sit B
+// half-widths below the middle of the frame (just past its bottom edge), facing up the screen: the
+// middle of the frame is ahead of you, its sides are to your sides, its top further ahead, and below
+// the frame is behind you. (A height on screen counts double: the ground is squashed top to bottom.)
+// From that direction and distance come the cues ears go by:
+// - which side: the near ear hears it louder, up to 0.65 ms sooner, and brighter, the far ear being in
+//   the head's shadow (each ear's [level, delay, brightness]);
+// - how far: quieter (gain), duller (air: the high end rolled off) and with more echo (room);
+// - in front or behind: behind, duller still, as the shells of your ears shade a sound from behind.
+// key: a big moment that matters to you, which comes through from anywhere half as loud and clear.
+const B = 1.2;
+export type Heard = { off: number; gain: number; air: number; room: number; ears: [level: number, delay: number, bright: number][] };
+export function hear(V: { x: number; y: number; w: number; h: number }, sx: number, sy: number, key = false): Heard {
+  const hw = V.w / 2, hh = V.h / 2, dx = sx - (V.x + hw), dy = sy - (V.y + hh);
+  const off = Math.hypot(Math.max(0, Math.abs(dx) - hw), Math.max(0, Math.abs(dy) - hh)) / hw; // how far outside the frame, in half-frames
+  const side = dx / hw, ahead = B - (2 * dy) / hw, r = Math.hypot(side, ahead) || 1e-3;
+  const s = side / r, back = Math.max(0, -ahead / r), a = Math.abs(s); // s: -1 hard left, 0 ahead or behind, 1 hard right; back: 1 straight behind
+  const near = key && off > 0;
+  const gain = near ? 0.5 : off > 0 ? OFF / (1 + off * 0.7) : 1 - 0.25 * Math.min(1, Math.hypot(dx / hw, dy / hh) / 1.4); // (on screen: fuller in the middle)
+  let air = 600 + (20000 * 0.45 ** (Math.max(0, r - 0.6) / 1.7) - 600) * Math.exp(-off * 3); // (duller up the screen, the top rolled off from 9 kHz; off it, muffled more and more)
+  if (near) air = Math.max(air, 4000);
+  air *= 1 - 0.55 * back;
+  const pan = ((0.85 * s + 1) * Math.PI) / 4, shade = 18000 * 0.1 ** a; // (equal power, the far ear 16 dB down at the side; its shadow rolls off from 1.8 kHz)
+  const ear = (far: boolean): [number, number, number] => [0, far ? 0.00065 * a : 0, far ? shade : 20000];
+  const L = ear(s > 0), R = ear(s < 0); L[0] = Math.cos(pan); R[0] = Math.sin(pan);
+  return { off, gain, air, room: near ? 0 : off > 0 ? 2.5 + 4 * Math.min(off, 2) : 0.4 + 0.6 * r ** 1.3, ears: [L, R] };
+}
 
 export class Audio {
   ctx: AudioContext | null = null;
   private level = 0.8; // how loud it all is (the SOUND setting)
   setLevel(v: number) { this.level = v; if (this.master) this.master.gain.setValueAtTime(v, 0); }
-  master!: GainNode; private sfx!: GainNode; private bed!: GainNode; private far!: BiquadFilterNode; private verb!: GainNode; private amb!: GainNode;
+  master!: GainNode; private sfx!: GainNode; private bed!: GainNode; private verb!: GainNode; private amb!: GainNode;
   private noise!: AudioBuffer;
   private radio: AudioBuffer | null = null; // the voice lines, once loaded
   private talking: AudioBufferSourceNode | null = null; private talkPri = 0; private talkEnd = 0; // who's on the radio, how much it matters, and when they stop
   private view = { x: 0, y: 0, w: 640, h: 360 };
+  private heard: { aim: (glide: number) => void; end: number }[] = []; private aimed = 0; // the sounds playing in the world now, re-aimed as the camera moves
   private last: Record<string, number> = {};
   private slots: { kind: string; layer: number; end: number; off: boolean }[] = []; // the sounds holding a place in the mix now
   private startsOf: Record<string, number[]> = {}; // when each kind started over the last TIRE seconds
@@ -160,7 +193,6 @@ export class Audio {
     this.master = ctx.createGain(); this.master.gain.value = this.level; this.master.connect(comp);
     this.sfx = ctx.createGain(); this.sfx.connect(this.master);
     this.bed = ctx.createGain(); this.bed.connect(this.sfx); // everything but the big moments, which it dips under
-    this.far = ctx.createBiquadFilter(); this.far.type = 'lowpass'; this.far.frequency.value = 700; this.far.connect(this.bed);
     this.amb = ctx.createGain(); this.amb.gain.value = 0; this.amb.connect(this.master);
     const radio = FILES[VOICES + 'radio.mp3'], lines = LINES[VOICES + 'clips.ts']; // (until they're in, lines show as text only)
     if (radio && lines) Promise.all([load(ctx, VOICES + 'radio'), lines()]).then(([b, c]) => { CLIPS = c; this.radio = b; }).catch(() => {});
@@ -175,30 +207,48 @@ export class Audio {
     load(ctx, SOUNDS + 'sfx').then((b) => { this.bank = b; this.startWind(); }).catch(() => {});
   }
 
-  // The camera's frame in screen-map pixels (Game.vx, vy, FW, FH). Called every frame.
-  setView(x: number, y: number, w: number, h: number) { const V = this.view; V.x = x; V.y = y; V.w = w; V.h = h; }
+  // The camera's frame in screen-map pixels (Game.vx, vy, FW, FH). Called every frame: as it moves,
+  // what's playing keeps to its place in the world (re-aimed 25 times a second, gliding between).
+  setView(x: number, y: number, w: number, h: number) {
+    const V = this.view, ctx = this.ctx;
+    if (V.x === x && V.y === y && V.w === w && V.h === h) return;
+    V.x = x; V.y = y; V.w = w; V.h = h;
+    if (!ctx || ctx.currentTime - this.aimed < 0.04) return;
+    this.aimed = ctx.currentTime;
+    for (const e of this.heard) if (e.end > this.aimed) e.aim(0.05);
+  }
 
-  // A gain and panner for one sound at a ground point, or null when the camera is too far away or its
-  // layer is full. key: a big moment that matters to you, heard from anywhere as a clear burst. t is when it should start; short: cut to that burst.
+  // A gain for one sound at a ground point, or null when its layer is full, and what it plays through to
+  // your ears: a level for how far, a filter for the air, and for each ear its delay, shadow and level.
+  // key: a big moment that matters to you, heard from anywhere as a clear burst (short: cut to that burst).
   private place(kind: string, layer: number, x: number, z: number, dur: number, vol: number, wet: number, key: boolean) {
     const ctx = this.ctx!, now = ctx.currentTime;
-    const [sx, sy] = toScreen(x, z), V = this.view, hw = V.w / 2, hh = V.h / 2;
-    const dx = sx - (V.x + hw), dy = sy - (V.y + hh);
-    const off = Math.hypot(Math.max(0, Math.abs(dx) - hw), Math.max(0, Math.abs(dy) - hh)) / hw; // how far outside the frame, in half-frames
+    const [sx, sy] = toScreen(x, z), V = this.view, h = hear(V, sx, sy, key), off = h.off;
     const short = off > 0 && key;
     this.slots = this.slots.filter((s) => s.end > now);
     const starts = (this.startsOf[kind] = (this.startsOf[kind] ?? []).filter((t) => t > now - TIRE));
     if (layer > 0 && (this.slots.filter((s) => s.layer === layer).length >= PLACES[layer] || now - (starts.at(-1) ?? -1) < GAP
       || this.slots.filter((s) => s.kind === kind).length >= (off > 0 ? 1 : PER_KIND) || (off > 0 && this.slots.filter((s) => s.off).length >= OFF_MAX))) return null;
-    const delay = short ? 0 : Math.min(0.3, off * 0.1);
+    const delay = short ? 0 : Math.min(0.3, off * 0.1); // (sound takes time to come from afar)
     this.slots.push({ kind, layer, end: now + delay + Math.min(dur, HOLD), off: off > 0 }); starts.push(now);
-    let g = vol * (0.85 + fx() * 0.3) / (1 + 0.15 * (starts.length - 1)) * Math.min(1, Math.sqrt(700 / V.w)); // (heard a lot lately: quieter; zoomed right out, each sound is a smaller part of a bigger picture)
-    if (short) g *= 0.5; else if (off > 0) g *= OFF / (1 + off * 0.7); else g *= 1 - 0.25 * Math.min(1, Math.hypot(dx / hw, dy / hh) / 1.4); // (on screen: fuller in the middle)
-    this.heat += g * 0.03;
-    const gain = ctx.createGain(), p = ctx.createStereoPanner();
-    gain.gain.value = g; p.pan.value = off > 0 ? 0.95 * dx / Math.hypot(dx, dy) : (dx / hw) * 0.6; // (off screen: from its side, mostly in that speaker)
-    gain.connect(p); p.connect(short || (layer === 0 && !off) ? this.sfx : off > 0 ? this.far : this.bed);
-    if (wet && !off) { const w = ctx.createGain(); w.gain.value = wet; p.connect(w); w.connect(this.verb); } // (echo only on screen: it would skip the muffling)
+    const g = vol * (0.85 + fx() * 0.3) / (1 + 0.15 * (starts.length - 1)) * Math.min(1, Math.sqrt(700 / V.w)); // (heard a lot lately: quieter; zoomed right out, each sound is a smaller part of a bigger picture)
+    this.heat += g * h.gain * 0.03;
+    const gain = ctx.createGain(); gain.gain.value = g;
+    const dist = ctx.createGain(); dist.channelCount = 1; dist.channelCountMode = 'explicit'; // (one point: one channel, split to the two ears below)
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.Q.value = 0;
+    const both = ctx.createChannelMerger(2), echo = ctx.createGain();
+    gain.connect(dist); dist.connect(air); both.connect(short || (layer === 0 && !off) ? this.sfx : this.bed); both.connect(echo); echo.connect(this.verb);
+    const ears = [0, 1].map((c) => {
+      const d = ctx.createDelay(0.01), shade = ctx.createBiquadFilter(), lv = ctx.createGain(); shade.type = 'lowpass'; shade.Q.value = 0;
+      air.connect(d); d.connect(shade); shade.connect(lv); lv.connect(both, 0, c);
+      return [lv.gain, d.delayTime, shade.frequency];
+    });
+    const aim = (glide: number) => {
+      const h = hear(this.view, sx, sy, key), t = ctx.currentTime, set = (p: AudioParam, v: number) => (glide ? p.setTargetAtTime(v, t, glide) : (p.value = v));
+      set(dist.gain, h.gain); set(air.frequency, h.air); set(echo.gain, (wet + 0.05) * h.room);
+      ears.forEach((e, i) => e.forEach((p, j) => set(p, h.ears[i][j])));
+    };
+    aim(0); this.heard = this.heard.filter((e) => e.end > now); this.heard.push({ aim, end: now + delay + dur + 0.5 });
     if (short) gain.gain.setTargetAtTime(0, now + 0.5, 0.15); // (a short burst from its side, not the whole thing)
     if (layer === 0 && (!off || short)) { const b = this.bed.gain; b.cancelScheduledValues(now); b.setTargetAtTime(0.45, now + delay, 0.03); b.setTargetAtTime(1, now + delay + 0.8, 0.4); } // the rest dips so it lands
     return { out: gain, t: now + delay, short };
