@@ -23,8 +23,14 @@ const clock = () => { const p = (globalThis as Timed).process; if (p?.cpuUsage) 
 function timed<A extends unknown[], R>(f: (...a: A) => R): (...a: A) => R {
   return (...a: A) => { const G = globalThis as Timed; if (!G.pathTiming) return f(...a); const t0 = clock(), r = f(...a), ms = clock() - t0; G.pathMs = (G.pathMs ?? 0) + ms; G.pathCalls = (G.pathCalls ?? 0) + 1; if (ms > (G.pathWorst ?? 0)) G.pathWorst = ms; if (ms > 5) { const h = (G.pathSlow ??= [0, 0, 0]); h[0]++; if (ms > 16) h[1]++; if (ms > 33) h[2]++; } return r; };
 }
+// The page's copy of the battle (split.ts) plans no routes: the rules' thread plans the real ones, and its next step overwrites
+// whatever the page made of an order. Planning there meant first bringing the page's map of what joins what up to date with
+// every change since the last order (each tree down, each wall up): the first order after a quiet spell froze the screen
+// for most of a second on a laptop, seconds on a phone. Here a route is straight to the spot, and every spot is reachable.
+export const routes = { planned: true };
 export const findPath = timed(findPathRaw);
 function findPathRaw(t: Terrain, sx: number, sy: number, tx: number, ty: number, crush: boolean, maxNodes = 50000): [number, number][] {
+  if (!routes.planned) { pathStats.reached = true; pathStats.instead = null; return [[tx, ty]]; }
   const scx = Math.max(0, Math.min(N - 1, Math.floor(sx / CELL))), scy = Math.max(0, Math.min(N - 1, Math.floor(sy / CELL))), s = scy * N + scx, cr = crush ? 1 : 0;
   let tcx = Math.max(0, Math.min(N - 1, Math.floor(tx / CELL))), tcy = Math.max(0, Math.min(N - 1, Math.floor(ty / CELL)));
   regions(t);
@@ -59,6 +65,7 @@ function findPathRaw(t: Terrain, sx: number, sy: number, tx: number, ty: number,
 }
 // Can a unit standing at (sx, sy) get to (tx, ty) at all? One look, no search (see PATCHES)
 export function reachable(t: Terrain, sx: number, sy: number, tx: number, ty: number, crush: boolean) {
+  if (!routes.planned) return true;
   regions(t);
   const cr = crush ? 1 : 0, cx = Math.floor(tx / CELL), cy = Math.floor(ty / CELL), rs = startRegion(Math.floor(sy / CELL) * N + Math.floor(sx / CELL), cr);
   if (rs < 0 || cx < 0 || cy < 0 || cx >= N || cy >= N) return false;
@@ -92,6 +99,7 @@ export function areaOf(t: Terrain, gx: number, gy: number, crush: boolean) {
 // the work allowed (it carries on from there next time); null if the area has no map yet or the map can't reach it (search the old way)
 export const sharedPath = timed(sharedPathRaw);
 function sharedPathRaw(t: Terrain, sx: number, sy: number, gx: number, gy: number, crush: boolean, work: number): [number, number][] | 'wait' | null {
+  if (!routes.planned) return null;
   const c = codes(t), s = Math.floor(sy / CELL) * N + Math.floor(sx / CELL), goal = areaOf(t, gx, gy, crush), cr = crush ? 1 : 0;
   pathStats.instead = null;
   if (fieldsOf !== t) { fields.clear(); demand.clear(); fieldsOf = t; }

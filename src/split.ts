@@ -18,6 +18,7 @@
 // again in the worker, which decides; the next step's numbers overwrite whatever the page's copy made of it.
 import type { Game } from './game';
 import { writeSave } from './save';
+import { routes } from './path';
 
 type Any = any; // (this file moves the game's own objects about by field name: types would only restate game.ts)
 type Unit = Any; type Bld = Any;
@@ -263,6 +264,7 @@ export class MainSide {
   lastMs = 0; // how long the page took over the last step it was sent (the reading of it)
   constructor(private g: Game, private I: Internals, private audio: Any) {
     const G = g as Any;
+    routes.planned = false; // (the worker plans every route: see path.ts)
     this.L = unitLayout(I.sample()); this.code = unitCode(this.L);
     const { consts, byConst } = G.codec(new Map());
     this.enc = encoderFor(consts, I.classes, (v) => v instanceof I.Unit, (b) => this.bidOf.get(b) ?? -1);
