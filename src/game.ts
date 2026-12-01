@@ -3999,7 +3999,8 @@ export class Game {
   // first hub stands, it's beaten only with no buildings and no builder left.)
   hadHub = new Set<number>(); lastStand = new Map<number, number>(); // when each side's last stand runs out
   endWhy = ''; // how the game ended, when it isn't the usual way (BLITZ's clock)
-  clockLeft() { return this.R.clock ? this.R.clock - this.stats.time / (this.R.pace ?? 1) : null; } // real seconds left on BLITZ's clock
+  realTime() { return this.stats.time / (this.R.pace ?? 1); } // seconds on a real clock (a quicker pace plays more game-seconds to each)
+  clockLeft() { return this.R.clock ? this.R.clock - this.realTime() : null; } // real seconds left on BLITZ's clock
   groundShares(): [number, number] { // the percent of the whole map your side holds, and the strongest enemy's (exact: rounded first, 23.4% against 23.2% came out a tie, and a tie lost)
     const all = this.playable(), pct = (t: number) => ((this.territory.area.get(t) ?? 0) / all) * 100;
     return [this.sides.filter((t) => this.friendly(t)).reduce((a, t) => a + pct(t), 0), Math.max(0, ...this.sides.filter((t) => this.hostile(0, t)).map(pct))];
@@ -5994,7 +5995,7 @@ export class Game {
   drawEnd() {
     const ctx = this.ctx, won = this.state === 'won', S = this.service, rep = S.report;
     ctx.fillStyle = won ? 'rgba(8,10,8,0.55)' : 'rgba(14,6,6,0.65)'; ctx.fillRect(0, 0, this.FW, this.FH);
-    const st = this.stats, real = st.time / (this.R.pace ?? 1), kills = Object.values(st.slain).reduce((a, b) => a + b, 0); // (real minutes: BLITZ runs three to the minute)
+    const st = this.stats, real = this.realTime(), kills = Object.values(st.slain).reduce((a, b) => a + b, 0); // (real minutes: BLITZ runs three to the minute)
     const rows: [string, string][] = [['BATTLE TIME', clockOf(real)], ['UNITS TRAINED', num(st.built[0])], ['UNITS LOST', num(st.lost[0])], ['ENEMIES DESTROYED', num(kills)], ['BUILDINGS RAZED', num(st.razed[0])], ['SITES CAPTURED', num(st.caps)],
       ['MONEY EARNED', '$' + num(st.earned)], ['BIGGEST ARMY', num(st.peakArmy)],
       ...this.ais.filter((a) => this.hostile(0, a.me)).map((a) => [`${['', 'RED', '', 'GREEN', 'GOLD'][a.me]} STRATEGY`, a.planName.toUpperCase()] as [string, string]),
@@ -6073,17 +6074,17 @@ export class Game {
     const S = this.service;
     if (this.state === 'play' && this.time >= S.checkAt) {
       S.checkAt = this.time + 1;
-      const info = this.battleInfo(), real = this.stats.time / (this.R.pace ?? 1), c = withBattle(S.career, this.stats, info, null, real), ids = earnedNow(S.career, { st: this.stats, info, c, end: null, real });
+      const info = this.battleInfo(), real = this.realTime(), c = withBattle(S.career, this.stats, info, null, real), ids = earnedNow(S.career, { st: this.stats, info, c, end: null, real });
       if (ids.length) { award(S.career, ids); S.during.push(...ids); for (const id of ids) S.toasts.push({ id, t: this.time }); audio.medal(); }
       const os = ordersNow(S.career, this.stats, info, null, real); // this week's orders, the moment they're done
       if (os.length) { orderDone(S.career, os); S.orders.push(...os); for (const id of os) S.toasts.push({ id, t: this.time, order: true }); audio.medal(); }
     }
     if (S.toasts.length) S.toasts = S.toasts.filter((q) => this.time - q.t < 6);
     if ((this.state === 'won' || this.state === 'lost') && !S.report) {
-      const r = recordBattle(S.career, this.stats, this.battleInfo(), this.state, this.stats.time / (this.R.pace ?? 1), S.during);
+      const r = recordBattle(S.career, this.stats, this.battleInfo(), this.state, this.realTime(), S.during);
       S.career = r.c; S.report = { battle: r.battle, rankWas: r.rankWas, at: this.time };
       forgetSave('auto'); // (a finished battle is no battle to carry on: CONTINUE offered it, and winning it again counted twice)
-      const info = this.battleInfo(), real = this.stats.time / (this.R.pace ?? 1), os = ordersNow(r.c, this.stats, info, this.state, real); // orders a win completes, and any medal they complete (FULL WEEK, DUTY CALLS)
+      const info = this.battleInfo(), real = this.realTime(), os = ordersNow(r.c, this.stats, info, this.state, real); // orders a win completes, and any medal they complete (FULL WEEK, DUTY CALLS)
       if (os.length) { orderDone(r.c, os); const more = earnedNow(r.c, { st: this.stats, info, c: r.c, end: this.state, real }); if (more.length) { award(r.c, more); r.battle.medals.push(...more); r.battle.xp += more.reduce((a, id) => a + MEDAL_XP[MEDAL[id].grade], 0); } }
       const done = [...S.orders, ...os]; if (done.length) { r.battle.orders = done; r.battle.xp += done.reduce((a, id) => a + (ORDERS.find((o) => o.id === id)?.xp ?? 0), 0); saveCareer(r.c); }
       S.report.rankWas = rankOf(r.c.xp - r.battle.xp); // (from before everything this battle earned, orders included)

@@ -48,7 +48,6 @@ const atLeast = (level: string, min: string) => LEVELS.indexOf(level) >= LEVELS.
 const SUMMED = ['caps', 'crates', 'drops', 'bounties', 'bridges', 'hearts', 'strikes', 'pulses', 'flanks', 'vets', 'elites', 'earned'] as const;
 export const ROSTER = ['builder', 'harvester', 'rifle', 'rocket', 'grenadier', 'scout', 'quad', 'tank', 'artillery', 'gunship', 'bomber', 'colossus'];
 const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
-export const realTime = (st: Stats, pace: number) => st.time / pace;
 
 // ---- medals ----
 // Each says in plain words how to earn it and answers with progress: [how far, how far it needs]. They're tested against
@@ -173,7 +172,6 @@ export const TRIMS: (Reward & { c: [string, string, string] })[] = [
 export function unlocked(r: Reward, c: Career) { return (r.from.medal === undefined || !!c.medals[r.from.medal]) && (r.from.rank === undefined || rankOf(c.xp) >= r.from.rank); }
 export function rewardHow(r: Reward) { return r.from.medal ? `EARN ${MEDAL[r.from.medal].name}: ${MEDAL[r.from.medal].how}` : r.from.rank !== undefined ? `REACH ${RANKS[r.from.rank]}.` : 'YOURS FROM THE START.'; }
 export function rewardsOf(medal?: string, rank?: number) { return [...PAINTS, ...TRIMS].filter((r) => (medal && r.from.medal === medal) || (rank !== undefined && r.from.rank === rank)); }
-export const challengesOf = (medal: string) => CHALLENGES.filter((ch) => ch.unlock === medal); // the challenges a medal opens
 export const challengeOpen = (id: string, c: Career) => { const u = CHALLENGE[id]?.unlock ?? ''; return !!c.medals[u] || (c.chal[u]?.grade ?? 0) > 0; }; // (a medal, or the one before it beaten)
 
 // ---- weekly orders: three goals a week, the same for everyone that week, new every Monday ----
