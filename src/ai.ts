@@ -17,12 +17,15 @@ export type Level = 'easy' | 'normal' | 'hard' | 'brutal';
 // towers: defence lines it lays and towers it wants beyond each hub's own guard (0 from normal up: the money went into its
 // army instead, and that computer was ahead at the end in 10 of 14 25-minute matches against the one that laid them).
 // think: seconds between decisions; tactics: flanks and pincers; anticipate: prepares for what you
-// could do, not just what it has seen.
-export const LEVELS: Record<Level, { wave: number; first: number; gap: number; salvagers: number; capture: boolean; towers: number; infantry: number; think: number; tactics: boolean; anticipate: boolean; retreat: number; hubEvery: number; crew: number; buildEvery: number; depth: number; grow: number; cap: boolean; guns: number }> = { // grow: units a wave gains every 150 s; cap: send only that many (else everything idle); guns: the most field guns it keeps // buildEvery: seconds between new buildings (0: as fast as it can); depth: units queued per factory (0: enough to keep every factory busy)
-  easy: { wave: 12, first: 600, gap: 300, salvagers: 1, capture: false, towers: 1, infantry: 16, think: 2.5, tactics: false, anticipate: false, retreat: 0.2, hubEvery: 300, crew: 0, buildEvery: 45, depth: 1, grow: 6, cap: true, guns: 8 }, // easy runs its base at a person's pace, attacks with a wave of the planned size (not everything it has), and keeps few field guns
-  normal: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, towers: 0, infantry: 72, think: 1.5, tactics: true, anticipate: false, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
-  hard: { wave: 24, first: 110, gap: 130, salvagers: 3, capture: true, towers: 0, infantry: 96, think: 0.75, tactics: true, anticipate: true, retreat: 0.35, hubEvery: 140, crew: 1, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
-  brutal: { wave: 28, first: 80, gap: 100, salvagers: 4, capture: true, towers: 0, infantry: 120, think: 0.4, tactics: true, anticipate: true, retreat: 0.4, hubEvery: 100, crew: 2, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+// could do, not just what it has seen; missions: capture squads out at once.
+// What carries strength (Dec 2026, computer against itself, 20 maps from both sides): how often it thinks, above all, then
+// capture squads and, from minute 15 or so, salvagers. Bigger and more frequent waves, more builders, quicker new hubs, more
+// foot soldiers, retreating sooner or later, and standing guards made no difference or cost it.
+export const LEVELS: Record<Level, { wave: number; first: number; gap: number; salvagers: number; capture: boolean; missions: number; towers: number; infantry: number; think: number; tactics: boolean; anticipate: boolean; retreat: number; hubEvery: number; crew: number; buildEvery: number; depth: number; grow: number; cap: boolean; guns: number }> = { // grow: units a wave gains every 150 s; cap: send only that many (else everything idle); guns: the most field guns it keeps // buildEvery: seconds between new buildings (0: as fast as it can); depth: units queued per factory (0: enough to keep every factory busy)
+  easy: { wave: 12, first: 600, gap: 300, salvagers: 1, capture: false, missions: 0, towers: 1, infantry: 16, think: 2.5, tactics: false, anticipate: false, retreat: 0.2, hubEvery: 300, crew: 0, buildEvery: 45, depth: 1, grow: 6, cap: true, guns: 8 }, // easy runs its base at a person's pace, attacks with a wave of the planned size (not everything it has), and keeps few field guns
+  normal: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, missions: 16, towers: 0, infantry: 72, think: 1.5, tactics: true, anticipate: false, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  hard: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, missions: 24, towers: 0, infantry: 72, think: 0.75, tactics: true, anticipate: true, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  brutal: { wave: 18, first: 150, gap: 170, salvagers: 4, capture: true, missions: 32, towers: 0, infantry: 72, think: 0.2, tactics: true, anticipate: true, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
 };
 
 export type Plan = 'armour' | 'air' | 'siege' | 'colossus';
@@ -603,7 +606,7 @@ export class AI {
         .map((b) => { const risk = this.danger(b.cx, b.cy); return { b, n: risk > 0 || b.team !== 2 ? 3 : 1, score: (WORTH[b.type] ?? 2) / (1 + dm.hypot(b.cx - hx, b.cy - hy) / 50) - risk * 0.6 }; })
         .filter((s) => s.score > 0.5).sort((a, b) => b.score - a.score);
       for (const s of sites) {
-        if (missions >= 16 || spare.length < 3) break; // (sixteen errands at once, counted by site: a walk across the map takes minutes. A few stay home)
+        if (missions >= this.cfg.missions || spare.length < 3) break; // (sixteen errands at once on normal, counted by site: a walk across the map takes minutes. A few stay home)
         const [sx, sy] = g.posOf(s.b);
         spare.sort((a, b) => dm.hypot(a.x - sx, a.y - sy) - dm.hypot(b.x - sx, b.y - sy)); // the nearest go
         for (const u of spare.splice(0, s.n)) g.sendIn(u, s.b);

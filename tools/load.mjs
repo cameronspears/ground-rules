@@ -36,7 +36,7 @@ export const workerCount = (jobs) => Math.max(1, Math.min(jobs, +process.env.WOR
 // memory). Waiting runs queue in the order they asked. A seat is a file holding its owner's process id; one whose owner
 // died (Ctrl-C) is taken back. Anything that sits down also lowers its own priority, and the processes it starts
 // inherit that, so the browser, the game and the editor stay quick while a batch runs.
-const SEATS = Math.max(1, availableParallelism() - 2), SEAT_DIR = join(tmpdir(), 'ground-rules-seats');
+const SEATS = +process.env.SEATS || Math.max(1, availableParallelism() - 2), SEAT_DIR = join(tmpdir(), 'ground-rules-seats');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const owner = (f) => { try { return +readFileSync(join(SEAT_DIR, f), 'utf8'); } catch { return 0; } };
 const held = new Set(); let tickets = 0, niced = false;

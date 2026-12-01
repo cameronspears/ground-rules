@@ -56,6 +56,16 @@ export function defaultJobs() {
   return Math.max(1, Math.min(cpus().length - 1, Math.floor(totalmem() / 2 ** 30 / 2.5)));
 }
 
+// A match's score in a pair (sim.mjs --vs, --rival, --style; cloud.mjs): this computer's score against the other one. A match's score is this computer's share of all the fighters' worth on
+// the field, averaged over every minute played (a win counts as all of it from then on). Each map and run is played from
+// both sides and the two averaged, so the edge of the side you start on cancels. Why the average, and not who was ahead at
+// the end: a late battle swings on chance, so the end of a match is mostly noise (against a computer with one harvester
+// fewer, 32 matches of 25 minutes couldn't tell; the average over 12 minutes could, from a quarter of the play). The
+// early minutes are near-certain and the late ones noisy, and the average weighs them as such.
+export const share = (r) => { const me = r.old ? 0 : 1, won = r.old ? 'won' : 'lost', end = Math.ceil(r.at / 60); let s = 0;
+  for (let m = 1; m <= r.min; m++) { const q = r.rows.find((x) => x.m === m); s += r.end !== 'play' && m >= end ? (r.end === won ? 1 : 0) : (q?.['val' + me] ?? 0) / Math.max(1, (q?.['val' + me] ?? 0) + (q?.['val' + (1 - me)] ?? 0)); }
+  return s / r.min; };
+
 // xs: one number a pair in [0, 1], in the order the pairs started (50% is level). The score, its give-or-take (95%), and
 // a verdict once one is safe: clear of 50% by 2.6 standard errors (stricter than the usual 2, as it's looked at after
 // every pair), or narrower than `close` points either side of 50%. Never before six pairs.

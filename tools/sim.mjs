@@ -24,11 +24,13 @@
 //   --min 8: a quicker look at the opening; --min 25: to judge the late game too (noisier: it needs more maps)
 //   --all: play every map even once the answer is clear; --maps/--runs: a fixed set instead
 //   --vs HEAD with nothing changed must say LEVEL at exactly 50%: that's its self-test.
+//   --rival normal: the same scoreboard, this computer at --level against itself at that level (the difficulty ladder:
+//     --level brutal --rival normal should come out well above 50%).
 //   --style rush|turtle|boom|raid: the same scoreboard, the plain computer against a sparring partner (tools/styles.js).
 //     WORSE there means that way of playing beats it: a weak spot to fix.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { args, opt, secs, MAPS, mindOf, bundled, child as run, pool as runAll, progress, defaultJobs, verdict as judge, sayIt } from './batch.mjs';
+import { args, opt, secs, MAPS, mindOf, bundled, child as run, pool as runAll, progress, defaultJobs, verdict as judge, sayIt, share } from './batch.mjs';
 
 const here = fileURLToPath(import.meta.url), child = (job) => run(here, job), pool = (jobs, n, each) => runAll(here, jobs, n, each);
 
@@ -40,6 +42,7 @@ async function one(job) {
   const [p1, p0] = job.plans;
   if (game.R.auto) { game.plan = p1; game.menu('deploy'); if (p0 !== 'random' && game.general) game.general.plan = p0; } // (AUTOPILOT: the deploy makes your general)
   else await match.start(p1, p0, job.mind ? { [job.old]: mind } : undefined); // (--vs: the other computer plays side job.old)
+  if (job.rival) { const i = game.ais.findIndex((a) => a.me === job.old), was = game.ais[i], a = new was.constructor(game, job.rival, job.old, was.plan); a.lean = was.lean; game.ais[i] = a; if (game.ai === was) game.ai = a; } // (--rival: side job.old plays at that level)
   if (job.force) force(game, job.force);
   if (job.style) (await import('./styles.js')).style(game, job.old, job.style); // (--style: side job.old plays that way)
   const t0 = performance.now();
@@ -68,17 +71,7 @@ const median = (xs) => { const s = xs.filter((x) => x !== undefined).sort((a, b)
 const span = (xs) => { const s = xs.filter((x) => x !== undefined); return s.length ? (Math.min(...s) === Math.max(...s) ? `${s[0]}` : `${Math.min(...s)}–${Math.max(...s)}`) : '-'; };
 const who = (r) => { const k = r.sides?.[0] !== r.sides?.[1] || r.force ? 'val' : 'army'; return r.end === 'won' ? 'blue won' : r.end === 'lost' ? 'red won' : (r.last[k + '0'] ?? 0) > (r.last[k + '1'] ?? 0) * 1.3 ? 'blue ahead' : (r.last[k + '1'] ?? 0) > (r.last[k + '0'] ?? 0) * 1.3 ? 'red ahead' : 'even'; }; // (sides that differ: by what the armies are worth, as a Swarm army is half again as many for the money)
 
-// --vs: this computer's score against the other one. A match's score is this computer's share of all the fighters' worth on
-// the field, averaged over every minute played (a win counts as all of it from then on). Each map and run is played from
-// both sides and the two averaged, so the edge of the side you start on cancels. Why the average, and not who was ahead at
-// the end: a late battle swings on chance, so the end of a match is mostly noise (against a computer with one harvester
-// fewer, 32 matches of 25 minutes couldn't tell; the average over 12 minutes could, from a quarter of the play). The
-// early minutes are near-certain and the late ones noisy, and the average weighs them as such.
-const share = (r) => { const me = r.old ? 0 : 1, won = r.old ? 'won' : 'lost', end = Math.ceil(r.at / 60); let s = 0;
-  for (let m = 1; m <= r.min; m++) { const q = r.rows.find((x) => x.m === m); s += r.end !== 'play' && m >= end ? (r.end === won ? 1 : 0) : (q?.['val' + me] ?? 0) / Math.max(1, (q?.['val' + me] ?? 0) + (q?.['val' + (1 - me)] ?? 0)); }
-  return s / r.min; };
-// pairs: [[a, b] ...] in the order they were started (both sides played): see judge in batch.mjs
-const verdict = (pairs, close) => judge(pairs.map(([a, b]) => (share(a) + share(b)) / 2), close);
+const verdict = (pairs, close) => judge(pairs.map(([a, b]) => (share(a) + share(b)) / 2), close); // (share: how a match scores, in batch.mjs)
 function scoreboard(pairs, close, vs) {
   const { n, m, err, say } = verdict(pairs, close), rs = pairs.flat(), pts = (r) => { const w = who(r), me = r.old ? 'blue' : 'red'; return w === 'even' ? 0.5 : w.startsWith(me) ? 1 : 0; };
   const count = (v) => rs.filter((r) => pts(r) === v).length;
@@ -103,7 +96,7 @@ async function check() {
 
 // ---- a batch ----
 async function main() {
-  const vs = opt('vs', undefined), sty = opt('style', undefined), paired = vs || sty; // (--style: the plain computer against a sparring partner, scored as --vs is)
+  const vs = opt('vs', undefined), sty = opt('style', undefined), rival = opt('rival', undefined), paired = vs || sty || rival; // (--style: the plain computer against a sparring partner, scored as --vs is)
   // --vs plays one run on each of many maps, 12 minutes, until the answer is clear (see scoreboard); else two maps, three runs, 25 minutes
   const maps = (opt('maps', undefined)?.split(',') ?? (paired ? MAPS.slice(0, Number(opt('pairs', 40))) : [777, 4242])).map(Number), runs = Number(opt('runs', paired ? 1 : 3)), min = Number(opt('min', paired ? 12 : 25));
   const mode = opt('mode', 'standard'), level = opt('level', 'normal'), size = Number(opt('size', 362)), plans = opt('plans', 'armour,armour').split(','), sides = opt('sides', 'army,army').split(',');
@@ -112,7 +105,8 @@ async function main() {
   if (vs) { // the scoreboard
     if (mode === 'autopilot') { console.log('--vs plays computer against computer: not in AUTOPILOT'); process.exit(1); }
     const m = mindOf(vs); jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, ...m, old })));
-  } else if (sty) jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, old, style: sty, vs: `a ${sty.toUpperCase()} player` })));
+  } else if (rival) jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, old, rival, vs: `the same computer on ${rival.toUpperCase()}` })));
+  else if (sty) jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, old, style: sty, vs: `a ${sty.toUpperCase()} player` })));
   const file = await bundled(jobs[0].mind); for (const j of jobs) j.bundle = file;
   console.log(`${jobs.length} matches (${maps.join(', ')} × ${runs} runs${paired ? ', each played twice' : ''}), ${min} min, ${mode}, ${level}, red ${jobs[0].sides[0]} ${jobs[0].plans[0]} vs blue ${jobs[0].sides[1]} ${jobs[0].plans[1]}, ${jobsN} at once`);
   const t0 = Date.now(); let done = 0;
