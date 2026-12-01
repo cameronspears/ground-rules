@@ -6,7 +6,7 @@
 // with gunships, and aims the uplink's strike where it will hurt most.
 import * as dm from './dmath'; // maths that comes out the same on every device (never the browser's own Math.sin and the like in the rules)
 import type { Game } from './game';
-import { CALLS } from './game'; // (the call-ins' prices, read when it spends: the game is loaded by then)
+import { CALLS, AUTO_EDGE } from './game'; // (the call-ins' prices, read when it spends: the game is loaded by then)
 import { WEAPONS } from './combat';
 import { BuildDef, UPLINK_TIME, EMP_TIME, INTERCEPT_RANGE, MARAUDER } from './build';
 import { CELL, N, PLAY, T } from './terrain';
@@ -37,14 +37,19 @@ const CORE: [string, number][] = [['scrapyard', 1], ['barracks', 1], ['fieldComm
 const blasts = (u: any) => !!u.def.weapon && WEAPONS[u.def.weapon]?.kind === 'shell';
 // Every game escalates on a clock, whatever the plan: something new and big every few minutes (they used to wait for minute 20 to 25)
 const ESCALATE: [string, number, number][] = [['airfield', 1, 8], ['provingGround', 1, 12], ['empCannon', 1, 15]];
-// What each plan adds, slotted in once it's past the given minute.
-const PLAN_WANTS: Record<Plan, [string, number, number][]> = {
-  armour: [['depot', 2, 4], ['depot', 3, 9], ['workshop', 1, 6], ['provingGround', 1, 22]],
-  air: [['airfield', 1, 5], ['airfield', 2, 10], ['flakTower', 2, 8], ['airfield', 3, 16]],
-  siege: [['workshop', 1, 4], ['radar', 1, 6], ['depot', 2, 7], ['depot', 3, 12]], // field guns: the depots turn out one for every tank
-  colossus: [['reactor', 1, 10], ['provingGround', 1, 12]],
+// Each plan is a way of fighting you can see within a few minutes: what the army is made of, how big and how often its
+// attacks come, and what it goes for. (They used to differ in a few buildings and a couple of numbers, and every army came out
+// the same: mostly foot soldiers, as the barracks soaked up whatever the plan didn't spend.)
+// wants: what it adds, slotted in once it's past the given minute; foot: its foot soldiers, against the usual cap; guns: tanks
+// for every field gun; air: aircraft it keeps, [to start, one more every so many seconds]; supers: Colossi it keeps;
+// size, gap: its waves' size and the wait between them, against its level's
+type Doctrine = { name: string; how: string; wants: [string, number, number][]; foot: number; guns: number; air: [number, number]; supers: number; size: number; gap: number };
+const DOCTRINE: Record<Plan, Doctrine> = {
+  armour: { name: 'an armoured push', how: 'FOUR TANK FACTORIES BY MINUTE 8 AND HALF THE FOOT SOLDIERS, ATTACKING MORE OFTEN.', wants: [['depot', 2, 2], ['depot', 3, 4], ['workshop', 1, 6], ['depot', 4, 8], ['provingGround', 1, 22]], foot: 0.5, guns: 4, air: [4, 75], supers: 1, size: 1, gap: 0.85 }, // tank waves, often (smaller ones, more often, were beaten one by one)
+  air: { name: 'air power', how: 'UP TO FOUR AIRFIELDS. GUNSHIPS AND BOMBERS RAID THEIR ECONOMY EVERY HALF MINUTE; THE GROUND ARMY ATTACKS LESS OFTEN, BUT BIGGER.', wants: [['airfield', 1, 3], ['airfield', 2, 6], ['flakTower', 2, 8], ['airfield', 3, 10], ['airfield', 4, 16]], foot: 0.6, guns: 3, air: [12, 20], supers: 1, size: 1.2, gap: 1.3 }, // gunships and bombers raid all game; the ground army waits longer
+  siege: { name: 'an artillery siege', how: 'A FIELD GUN FOR EVERY TWO TANKS, AND RADAR EARLY. ITS ATTACKS GO FOR THEIR DEFENCES, SHELLED FROM OUT OF REACH.', wants: [['workshop', 1, 3], ['radar', 1, 5], ['depot', 2, 6], ['depot', 3, 11]], foot: 1, guns: 2, air: [4, 75], supers: 1, size: 1.1, gap: 1.1 }, // (a gun for every tank and a half, fewer soldiers and walking into the towers: 5 wins in 24) // a gun line behind every wave, aimed at the defences
+  colossus: { name: 'a super-unit', how: 'A PROVING GROUND BY MINUTE 6 AND A NEW COLOSSUS EVERY TEN MINUTES, UP TO THREE. ITS ATTACKS WAIT TO MARCH WITH THE GIANT.', wants: [['workshop', 1, 3], ['provingGround', 1, 6], ['reactor', 1, 9], ['provingGround', 2, 16]], foot: 0.8, guns: 3, air: [4, 75], supers: 3, size: 1, gap: 1 }, // waves march with a Colossus
 };
-const PLAN_NAMES: Record<Plan, string> = { armour: 'an armoured push', air: 'air power', siege: 'an artillery siege', colossus: 'a super-unit' };
 const WORTH: Record<string, number> = { uplink: 22, fuelDepot: 10, powerPlant: 9, townHall: 8, motorPool: 8, commTower: 7, repairYard: 6, recruitOffice: 6, bunker: 3 }; // how much each capturable site is worth having
 const CAMO = ['rifle', 'rocket', 'grenadier', 'artillery']; // can hide still in forest (matches game.ts)
 const DEFENCES = ['guardTower', 'emplacement', 'flakTower'];
@@ -80,13 +85,15 @@ export class AI {
     this.nextWave = this.cfg.tactics ? Math.min(this.cfg.first, 90) : this.cfg.first; this.think = (me % 6) * this.cfg.think / 18; // each side thinks at its own moment
     if (g.nations(me)) this.nextHub *= this.landPace; // (WILD WEST: the Plains Nations' first new camp comes as much sooner as the Settlers dig with more prospectors)
     const options = g.nations(me) ? PLANS[level].filter((p) => p !== 'air') : PLANS[level]; // (WILD WEST: the Plains Nations have no airships to build a plan on)
-    this.plan = plan && PLAN_WANTS[plan] && !(plan === 'air' && g.nations(me)) ? plan : options[(Math.random() * options.length) | 0]; // (a stored choice from an older version may no longer exist)
+    this.plan = plan && DOCTRINE[plan] && !(plan === 'air' && g.nations(me)) ? plan : options[(Math.random() * options.length) | 0]; // (a stored choice from an older version may no longer exist)
   }
   // WILD WEST: how quickly it spreads the Plains Nations' camps, against normal. Land is their money as gold is the Settlers', and a
   // sharper computer digs the Settlers' gold with more prospectors (salvagers): it claims the Nations' land as much faster to match
   // (hard: two camps in the time normal takes for three... the other way round).
   get landPace() { return 2 / this.cfg.salvagers; }
-  get planName() { return PLAN_NAMES[this.plan]; }
+  get planName() { return DOCTRINE[this.plan].name; }
+  get planHow() { return DOCTRINE[this.plan].how; }
+  private get doc() { return DOCTRINE[this.plan]; }
   // AUTOPILOT: the player's calls. Building up calls an attack under way back home.
   setStance(s: 'hold' | 'own' | 'attack') {
     this.stance = s;
@@ -271,7 +278,7 @@ export class AI {
     }
     while (g.owns('depot', this.me) && q.depot.length < this.depth('depot')) {
       // the army mix leans on the plan, and answers what it has seen
-      const guns = this.plan === 'siege' ? 2 : 3; // a field gun for every two tanks on a siege (one for every tank was the weakest plan by far: 4 of 24 test matches won)
+      const guns = this.doc.guns;
       const pick = mine('scout') < (this.cfg.anticipate ? 2 : 1) ? this.D.scout
         : mine('quad') < Math.min(32, Math.ceil(i.air * 2) + Math.floor(i.infantry / 12)) ? this.D.quad // quad guns answer aircraft (two for each it has seen: about their price, where one for every 1.5 was a third of it) and crowds of soldiers
         : g.owns('workshop', this.me) && mine('artillery') < Math.min(this.cfg.cap ? this.cfg.guns : Infinity, Math.max(Math.ceil(mine('tank') / guns), Math.min(this.cfg.guns, Math.floor(Math.max(i.defences, [...this.known].filter((b) => DEFENCES.includes(b.type)).length) / 4)))) ? this.D.artillery : this.D.tank; // field guns to crack the defences it has seen
@@ -279,12 +286,12 @@ export class AI {
       q.depot.push({ def: pick, spent: 0 }); spare -= pick.cost;
     }
     const many = 1 / g.strength([], this.me); // (SWARM: caps on how many, raised so they hold as much strength)
-    const airCap = ((this.plan === 'air' ? 10 : 4) + this.cfg.crew + Math.floor(this.t / (this.plan === 'air' ? 38 : 75))) * many;
-    if (g.owns('airfield', this.me) && q.airfield.length < 2 && mine('gunship') + mine('bomber') < airCap && spare > this.D.bomber.cost) q.airfield.push({ def: mine('bomber') < mine('gunship') / 2 ? this.D.bomber : this.D.gunship, spent: 0 });
+    const airCap = (this.doc.air[0] + this.cfg.crew + Math.floor(this.t / this.doc.air[1])) * many;
+    while (g.owns('airfield', this.me) && q.airfield.length < this.depth('airfield') && mine('gunship') + mine('bomber') < airCap && spare > this.D.bomber.cost) { const d = mine('bomber') < mine('gunship') / 2 ? this.D.bomber : this.D.gunship; q.airfield.push({ def: d, spent: 0 }); spare -= d.cost; }
     // a super-unit when the plan calls for one (or late in any long game)
-    const wantSupers = (this.plan === 'colossus' ? 2 : 1) + (this.t > 1900 ? 1 : 0);
+    const wantSupers = Math.min(this.doc.supers, 1 + Math.floor(this.t / 600)) + (this.t > 1900 ? 1 : 0); // (a super-unit plan: one more every ten minutes)
     if (g.owns('provingGround', this.me) && !q.provingGround.length && mine('colossus') < wantSupers && p.credits > 1200) q.provingGround.push({ def: this.D.colossus, spent: 0 });
-    const infantryCap = Math.round(this.cfg.infantry * (1 + this.t / 200) * many); // grows with the game: three times what it was from normal up: foot soldiers are the best value it can buy (the computer with three times as many was ahead at the end of 11 of 12 25-minute matches; twice and four times as many did a little less well); spare money goes to armour
+    const infantryCap = Math.round(this.cfg.infantry * (this.t < 360 ? 1 : this.doc.foot) * (1 + this.t / 200) * many); // (every plan opens on foot soldiers: they win the first fights, and a plan with fewer from the start lost those and never caught up) // grows with the game: three times what it was from normal up: foot soldiers are the best value it can buy (the computer with three times as many was ahead at the end of 11 of 12 25-minute matches; twice and four times as many did a little less well); spare money goes to armour
     while (g.owns('barracks', this.me) && q.barracks.length < this.depth('barracks') && mine('rifle') + mine('rocket') + mine('grenadier') < infantryCap && spare > this.D.rifle.cost + 50) {
       const flood = i.armourW > 1500 && i.footW < i.armourW * 0.2; // an armour flood: few soldiers seen among a lot of vehicles
       const wantRockets = flood ? 2 : i.colossus || i.air > 2 || i.heavies > 2 ? 1 : 0.5; // rockets answer big armour and aircraft (an armour flood seen: two for every rifleman, which beat a tank flood by twice the margin of the usual mix in staged clashes)
@@ -410,7 +417,7 @@ export class AI {
     const i = this.intel, min = this.t / 60, out: [string, number][] = [];
     if (i.strike) out.push(['radar', 1], ['flakTower', 3]);
     if (i.air > 0.5) out.push(['flakTower', Math.min(8, Math.max(1 + Math.ceil(i.air / 2), (this.g.nations(this.me) ? Math.ceil(this.count('fieldCommand') / 2) : this.count('scrapyard')) + 1))]); // any aircraft seen: flak goes up, one by each scrapyard (the Plains Nations dig no gold: one for every two camps. Counting the scrapyards they can't build as plenty, it put up eight)
-    for (const [k, n, at] of PLAN_WANTS[this.plan]) if (min >= at) out.push([k, n]);
+    for (const [k, n, at] of this.doc.wants) if (min >= at) out.push([k, n]);
     for (const [k, n, at] of ESCALATE) if (min >= at && (k !== 'empCannon' || this.cfg.tactics)) out.push([k, n]); // (and in nextStructure, ahead of more factories and towers)
     if (min > 32) out.push(['provingGround', 2]); // and escalates again
     return [...out, ...CORE];
@@ -426,7 +433,7 @@ export class AI {
     if (g.terrain.oil.some((o) => o.found && !o.tapped && dm.hypot(o.cx - hx, o.cy - hy) < 30)) return this.D.derrick;
     const cash = g.prods[this.me].credits;
     { // the plan's milestones (and a long game's escalation) come before more factories and towers, or a busy, growing empire never gets round to them
-      const min = this.t / 60, due: [string, number, number][] = [...PLAN_WANTS[this.plan].filter(([, , at]) => min >= at), ...ESCALATE.filter(([k, , at]) => min >= at && (k !== 'empCannon' || this.cfg.tactics))];
+      const min = this.t / 60, due: [string, number, number][] = [...this.doc.wants.filter(([, , at]) => min >= at), ...ESCALATE.filter(([k, , at]) => min >= at && (k !== 'empCannon' || this.cfg.tactics))];
       for (const [k, n] of due) {
         if (this.count(k) >= n || cash < this.D[k].cost * 0.4) continue;
         const d = this.D[k]; if (this.needs(d.key).every((x) => g.owns(x, this.me))) return d;
@@ -434,9 +441,9 @@ export class AI {
       }
     }
     { // factories keep pace with the empire: about one more for each hub, so a bigger empire fields a bigger army
-      const hubs = this.have('fieldCommand'), F: [string, number][] = [['depot', 1], ['barracks', 0.6], ['workshop', 0.25]];
+      const hubs = this.have('fieldCommand'), F: [string, number][] = [['depot', 1], ['barracks', 0.6 * this.doc.foot], ['workshop', 0.25], ...(this.plan === 'air' ? [['airfield', 0.6] as [string, number]] : [])]; // (its plan's factories: fewer barracks for fewer soldiers, airfields for air power)
       const f = F.filter(([k]) => this.needs(k).every((n) => g.owns(n, this.me))).sort((a, b) => this.count(a[0]) / a[1] - this.count(b[0]) / b[1])[0];
-      if (f && hubs >= 3 && cash > this.D[f[0]].cost && this.have('depot') + this.have('barracks') + this.have('workshop') < 1 + hubs) return this.D[f[0]]; // only once it has spread out: early on, money buildings come first
+      if (f && hubs >= 3 && cash > this.D[f[0]].cost && this.have('depot') + this.have('barracks') + this.have('workshop') + (this.plan === 'air' ? this.have('airfield') : 0) < 1 + hubs) return this.D[f[0]]; // only once it has spread out: early on, money buildings come first
     }
     if (cash > 1500 && g.owns('barracks', this.me) && !g.nations(this.me)) { // each hub holds its ground (the Plains Nations build no forts): a line of the right towers facing the enemy
       const h = this.weakHub();
@@ -449,7 +456,7 @@ export class AI {
       }
     }
     if (cash > 4000) { // money truly piling up: more factories, so it turns into army (below that, the factories it has are kept busy)
-      const F: [string, number][] = [['depot', 1], ['barracks', 0.7], ['airfield', this.plan === 'air' ? 0.8 : 0.35], ['workshop', 0.3]];
+      const F: [string, number][] = [['depot', 1], ['barracks', 0.7 * this.doc.foot], ['airfield', this.plan === 'air' ? 0.8 : 0.35], ['workshop', 0.3]];
       const f = F.filter(([k]) => this.needs(k).every((n) => g.owns(n, this.me))).sort((a, b) => this.count(a[0]) / a[1] - this.count(b[0]) / b[1])[0];
       if (f && this.count(f[0]) < 3 + Math.floor(cash / 4000)) return this.D[f[0]];
     }
@@ -761,11 +768,12 @@ export class AI {
       }
       return;
     }
-    const want = Math.round((this.cfg.wave + Math.floor(Math.max(0, this.t - this.cfg.first) / 150) * this.cfg.grow) * (this.ahead() ? 0.6 : 1) / g.strength([], this.me)); // (SWARM: as strong a wave, so more of them) // waves grow from the first one: about 75 strong by half an hour on normal
+    const want = Math.round((this.cfg.wave + Math.floor(Math.max(0, this.t - this.cfg.first) / 150) * this.cfg.grow) * this.doc.size * (this.ahead() ? 0.6 : 1) / g.strength([], this.me)); // (SWARM: as strong a wave, so more of them) // waves grow from the first one: about 75 strong by half an hour on normal
     let ground = idle.filter((u) => u.type !== 'scout' && !u.def.air);
     const forced = this.strikeAt; this.strikeAt = null;
     if (this.stance === 'hold' && !forced) return; // (AUTOPILOT: told to build up)
     if (forced ? !ground.length : this.stance === 'attack' ? ground.length < Math.min(want, 6) : this.t < this.nextWave || ground.length < want || this.behind()) return; // (told to attack: as soon as it has a few, whatever it thinks)
+    if (!forced && this.stance !== 'attack' && this.plan === 'colossus' && this.waves && this.t < 1500 && !ground.some((u) => u.type === 'colossus') && this.mine('colossus') > this.g.units.filter((u) => u.team === this.me && u.type === 'colossus').length) return; // (a super-unit plan: once its giant is on the way, the wave waits to march with it)
     if (this.cfg.cap) ground = ground.slice(0, want); // easy: a wave of the planned size; the rest stay home
     const uplink = this.waves ? null : g.blds.find((b) => b.type === 'uplink' && b.team !== this.me && b.dying < 0);
     const target = forced ?? (uplink ? g.posOf(uplink) : this.pickTarget(undefined, ground.length)); // the first wave races for the citadel: the prize in the middle, the same distance from everyone
@@ -797,7 +805,7 @@ export class AI {
     for (const gp of groups) g.orderUnits(gp.units, gp.stage[0], gp.stage[1], true, true);
     if (guns.length) g.orderUnits(guns, gunStage[0], gunStage[1], false, true);
     this.wave = { state: 'gather', units: ground, hp0: 0, stage: groups[0].stage, target, until: this.t + (uplink && this.cfg.tactics ? 25 : 75), groups, guns, tactic }; // (the race for the citadel: it barely waits, to get there first: a later start lost ground, 47.4%)
-    this.nextWave = this.t + (this.stance === 'attack' ? 20 : this.cfg.gap); // (told to attack: the next wave as soon as there's one)
+    this.nextWave = this.t + (this.stance === 'attack' ? 20 : this.cfg.gap * this.doc.gap); // (told to attack: the next wave as soon as there's one)
   }
 
   // Where to hit: buildings worth a lot and defended little, with economy counting double.
@@ -808,7 +816,7 @@ export class AI {
     for (const b of this.known) { // only what it has scouted
       if (b.team !== this.foe || b.max <= 0 || b.dying >= 0 || b.type === 'wall') continue;
       const value = g.costOf(b.type) * (b.type === 'fieldCommand' ? 3 : econ.includes(b.type) ? 2 : 1), dist = dm.hypot(b.cx - hx, b.cy - hy); // a hub is the prize: it cuts their network
-      let score = value / 1000 - this.danger(b.cx, b.cy) * 1.5 * Math.min(1, 20 / Math.max(1, strength)) - dist * 0.03; // a big army minds defences less
+      let score = value / 1000 - this.danger(b.cx, b.cy) * 1.5 * Math.min(1, 20 / Math.max(1, strength)) - dist * 0.03 + (this.plan === 'siege' && DEFENCES.includes(b.type) ? 3 : 0); // (a siege goes for the defences others steer round: its guns outrange them) // a big army minds defences less
       if (avoid && dm.hypot((b.cx + 1) * CELL - avoid[0], (b.cy + 1) * CELL - avoid[1]) < 25 * CELL) score -= 100; // the flank goes somewhere else
       if (score > bs) { bs = score; best = g.posOf(b); }
     }
@@ -823,14 +831,14 @@ export class AI {
     for (const u of g.units) if (u.team === this.me && u.type === 'gunship' && u.hp < u.def.hp * 0.4 && u.goal && u.amove && !this.told.has(u)) g.orderUnits([u], hx * CELL, hy * CELL, false);
     const bombers = idle.filter((u) => u.type === 'bomber' && u.hp > u.def.hp * 0.7);
     if (bombers.length >= 2 && this.t >= this.nextBomb) {
-      this.nextBomb = this.t + 60;
+      this.nextBomb = this.t + (this.plan === 'air' ? 30 : 60);
       const targets = [...this.known].filter((b) => this.rival(b.team) && b.max > 0 && b.dying < 0 && b.type !== 'wall').map((b) => [b.cx + 1, b.cy + 1, g.costOf(b.type)] as [number, number, number]);
       const best = targets.map((t) => ({ t, s: t[2] / 1000 - this.danger(t[0], t[1], true) * 2 })).sort((a, b) => b.s - a.s)[0]?.t; // score each once, then sort
       if (best) g.orderUnits(bombers, best[0] * CELL, best[1] * CELL, true, true);
     }
     const ships = idle.filter((u) => u.type === 'gunship' && u.hp > u.def.hp * 0.7);
     if (this.t < this.nextRaid || ships.length < 3) return;
-    this.nextRaid = this.t + 70;
+    this.nextRaid = this.t + (this.plan === 'air' ? 30 : 70); // (air power: the raids never stop)
     const prey = g.units.filter((u) => this.rival(u.team) && !u.def.air && (u.type === 'harvester' || u.type === 'builder' || u.def.vehicle) && g.seenBy(this.me, u.x, u.y) && !g.hid(u, this.me)).map((u) => [u.x / CELL, u.y / CELL]) as [number, number][];
     const target = prey.map((p) => ({ p, s: this.danger(p[0], p[1], true) })).sort((a, b) => a.s - b.s)[0]?.p;
     if (target) g.orderUnits(ships, target[0] * CELL, target[1] * CELL, true, true);
@@ -907,7 +915,7 @@ export class AI {
   }
   // AUTOPILOT: the enemy spends its call-in points as you can spend yours (the same points, from the same fighting): an orbital
   // strike or a barrage on a crowd of your troops it can see, away from its own; troops only out of what's left over a strike
-  // kept in hand. One every half minute at most, so each lands as a moment you can answer, not a storm.
+  // kept in hand. One every half minute at most on normal (more often the harder the level), so each lands as a moment you can answer, not a storm.
   nextCall = 0;
   callIns() {
     const g = this.g, pts = g.points[this.me], C = { troops: CALLS.reinforce.cost, barrage: CALLS.barrage.cost, orbital: CALLS.orbital.cost };
@@ -923,7 +931,7 @@ export class AI {
       }
       return at;
     };
-    const fired = (kind: string, x = 0, y = 0) => { if (g.callIn(this.me, kind, x, y)) this.nextCall = this.t + 30; };
+    const fired = (kind: string, x = 0, y = 0) => { if (g.callIn(this.me, kind, x, y)) this.nextCall = this.t + (g.general === this ? 30 : AUTO_EDGE[g.level].call); }; // (the level sets how often the enemy's come)
     const big = pts >= C.orbital ? crowd(5) : null;
     if (big && big[2] >= C.orbital * 1.5) return fired('orbital', big[0], big[1]);
     const small = pts >= C.barrage ? crowd(3.5) : null;
