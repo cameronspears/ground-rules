@@ -250,7 +250,19 @@ const VOLUMES: [string, number][] = [['OFF', 0], ['QUIET', 0.35], ['NORMAL', 0.8
 // (an exposure curve, see end in surface.ts: black stays black, the rest brightens, the highlights ease off instead of
 // burning out. The graphics card applies it as the battlefield goes on screen; the panel and menus stay as they are)
 const BRIGHTS: [string, number][] = [['NORMAL', 0], ['BRIGHT', 0.7], ['BRIGHTER', 1.4]];
-const AUTO_EARN = 1.05; // (AUTOPILOT: the enemy earns this much more than your general, and spends its call-in points as you can (ai.ts, callIns), so left alone it loses. Nov 2026, 4 maps, 20 minutes: left alone, the general's share of the armies averaged 41% on normal and 31% on hard; with a stand-in commander spending call-ins and aiming strikes the way the enemy does, 53% and 44%; 10% more made little odds against that stand-in. Before the enemy spent call-ins it earned 10% more)
+// AUTOPILOT's difficulty is what the enemy is given, as the levels hardly differ in how well a general plays (Nov 2026, 4 maps,
+// 15 minutes, a stand-in commander spending your call-ins and aiming your strikes the way the enemy does: a normal general
+// against a brutal enemy held 44% of the armies, a brutal general 42%, so picking BRUTAL made both sides brutal and changed
+// nothing). earn: the enemy's income, times this; start: its starting money; call: seconds between its call-ins. More income
+// alone soon stops counting (twice the income only took the stand-in from 42% to 27%: factories can only turn out so much),
+// hence the head start and the call-ins. The enemy spends its call-in points as you can (ai.ts, callIns), so left alone you lose
+// from normal up.
+export const AUTO_EDGE: Record<Level, { earn: number; start: number; call: number }> = {
+  easy: { earn: 0.9, start: 1, call: 45 }, normal: { earn: 1.15, start: 1, call: 30 }, hard: { earn: 1.4, start: 1.5, call: 25 }, brutal: { earn: 2, start: 2, call: 15 },
+};
+// what the enemy gets at a level, said on the settings page
+const autoNote = (l: Level) => { const e = AUTO_EDGE[l], pc = (x: number) => Math.round(Math.abs(x - 1) * 100);
+  return `IN AUTOPILOT THE LEVEL IS WHAT THE ENEMY GETS: IT EARNS ${e.earn === 2 ? 'TWICE WHAT YOUR GENERAL DOES' : `${pc(e.earn)}% ${e.earn < 1 ? 'LESS' : 'MORE'} THAN YOUR GENERAL`}${e.start > 1 ? `, STARTS WITH ${e.start === 2 ? 'TWICE YOUR MONEY' : `${pc(e.start)}% MORE MONEY THAN YOU`}` : ''} AND CALLS IN EVERY ${e.call} SECONDS AT MOST.${l === 'easy' ? ' LEFT ALONE, YOUR GENERAL CAN WIN.' : ''}`; };
 const RADIO_T = 20; // seconds to answer the general before it does the safe thing
 // The touch screen's round buttons (see drawPhone)
 function orb(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, fill: string, down: boolean) { // a round button: dark rim, lit top edge (pressed: no light, a pixel lower)
@@ -296,7 +308,7 @@ export const CALLS: Record<string, { name: string; cost: number; note: string }>
 const MODES: Record<string, Rules> = {
   standard: { name: 'STANDARD', tag: 'THE FULL WAR', icon: 'fieldCommand', note: 'THE GAME AS DESIGNED. SUGGESTED.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
   blitz: { name: 'BLITZ', tag: '10-MINUTE WAR', icon: 'scout', note: 'A 10-MINUTE WAR: EVERYTHING RUNS THREE TIMES AS FAST FOR EVERY SIDE, AND WHOEVER HOLDS THE MOST GROUND WHEN THE CLOCK RUNS OUT WINS.', goal: 'MOST GROUND IN 10 MINUTES WINS', pace: 3, clock: 600 },
-  autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, BUT THE ENEMY EARNS MORE: LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS AND STRIKES YOUR GENERAL LEAVES TO YOU. THE ENEMY CALLS IN ITS OWN.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true, earn: AUTO_EARN },
+  autopilot: { name: 'AUTOPILOT', tag: 'YOU COMMAND', icon: 'fieldCommand', note: 'A COMPUTER GENERAL RUNS YOUR SIDE, AND THE ENEMY GETS MORE THE HARDER THE LEVEL: FROM NORMAL UP, LEFT ALONE, YOU LOSE. YOU MAKE THE BIG CALLS: ITS PLAN AND STANCE, ITS QUESTIONS ON THE RADIO, AND THE CALL-INS AND STRIKES YOUR GENERAL LEAVES TO YOU. THE ENEMY CALLS IN ITS OWN.', goal: 'YOUR GENERAL FIGHTS. YOU MAKE THE BIG CALLS.', auto: true },
   west: { name: 'WILD WEST', tag: 'GOLD AND GUNS', icon: 'rifle', note: 'THE FULL WAR ON THE FRONTIER: PRAIRIE AND DESERT AND GOLD RUSHES. PLAY THE SETTLERS (FORTS, GOLD AND STEAM) OR THE PLAINS NATIONS (QUICK RIDERS WHO LIVE OFF THE LAND), AGAINST EITHER.', goal: 'KNOCK DOWN THEIR FIELD COMMANDS. KEEP YOURS.' },
   nightmare: { name: 'NIGHTMARE', tag: 'SURVIVE', icon: 'colossus', note: 'HOW LONG CAN YOU LAST? THE ENEMY EARNS TRIPLE, HITS HALF AGAIN AS HARD, AND YOU GET NO LAST STAND. YOUR BEST TIME IS KEPT.', goal: 'SURVIVE AS LONG AS YOU CAN', survive: true, earn: 3, start: 2, hit: 1.5, sudden: true },
 };
@@ -719,12 +731,12 @@ export class Game {
     const bright = { id: 'brightness', label: `BRIGHTNESS: ${BRIGHTS[this.brightness][0]}`, note: 'BRIGHTER IF YOUR SCREEN OR ROOM MAKES THE BATTLEFIELD HARD TO SEE.' };
     if (this.state === 'title') {
       const LEVEL_NOTE: Record<string, string> = { easy: 'A GENTLE ENEMY: SMALL ATTACKS NOW AND THEN, FROM MINUTE 10. SUGGESTED FOR YOUR FIRST GAMES.', normal: 'A REAL OPPONENT: IT ATTACKS EVERY FEW MINUTES WITH EVERYTHING IT HAS.', hard: 'QUICKER: IT ANSWERS A FIGHT AS IT TURNS, SENDS MORE SQUADS FOR THE MAP\'S PRIZES AND PREPARES FOR WHAT YOU COULD DO.', brutal: 'IT REACTS IN A BLINK, GRABS EVERY PRIZE AND OUT-EARNS YOU BY MID-GAME. FOR WHEN HARD IS EASY.' };
-      const PLAN_NOTE: Record<string, string> = { random: 'THE ENEMY PICKS ITS OWN WAY TO WIN: YOU FIND OUT WHEN IT ARRIVES.', armour: 'THE ENEMY BUILDS TANKS.', air: 'THE ENEMY BUILDS GUNSHIPS AND BOMBERS: HAVE ANTI-AIRCRAFT READY.', siege: 'THE ENEMY BUILDS FIELD GUNS TO BREAK DEFENCES: A RADAR LETS YOUR CANNONS ANSWER.', colossus: 'THE ENEMY SAVES UP FOR A GIANT SUPER-UNIT.' };
+      const PLAN_NOTE: Record<string, string> = { random: 'THE ENEMY PICKS ITS OWN WAY TO WIN: YOU FIND OUT WHEN IT ARRIVES.', armour: 'THE ENEMY BUILDS TANK FACTORIES AND ATTACKS OFTEN.', air: 'THE ENEMY BUILDS UP TO FOUR AIRFIELDS AND RAIDS YOUR ECONOMY ALL GAME: HAVE ANTI-AIRCRAFT READY.', siege: 'THE ENEMY BUILDS FIELD GUNS AND GOES FOR YOUR DEFENCES: A RADAR LETS YOUR CANNONS ANSWER.', colossus: 'THE ENEMY BUILDS A PROVING GROUND EARLY, AND ITS ATTACKS MARCH WITH A GIANT SUPER-UNIT.' };
       const learn = { id: 'learn', label: 'LEARN TO PLAY', note: `A GUIDED FIRST GAME AGAINST AN ENEMY THAT WAITS: BUILD, TRAIN, TAKE GROUND, FIGHT. ABOUT TEN MINUTES.${this.learned() ? '' : ' SUGGESTED: START HERE.'}` };
       const deploy = { id: 'deploy', label: this.rules === 'standard' || TOUCH ? 'START' : `START ${this.R.name}`, note: '' }, newHere = !TOUCH && !this.learned() && !this.loadItems().length; // (a touch screen plays only AUTOPILOT: no lesson, which teaches building)
       if (this.titlePage === 'map') return [{ id: 'map:back', label: 'BACK', note: 'BACK TO THE SETTINGS, WITH THIS MAP CHOSEN.' }, { ...deploy, label: 'PLAY THIS MAP' }]; // (the picker's own buttons and keys: see drawMapPage)
       if (this.titlePage === 'setup') return [ // the settings page: what matters most first
-        { id: 'level', label: `ENEMY: ${this.level.toUpperCase()}`, note: LEVEL_NOTE[this.level] },
+        { id: 'level', label: `ENEMY: ${this.level.toUpperCase()}`, note: this.R.auto ? autoNote(this.level) : LEVEL_NOTE[this.level] },
         { id: 'players', label: `OPPONENTS: ${storedPlayers() - 1}`, note: 'HOW MANY COMPUTER ENEMIES. MORE MEANS A BIGGER, LONGER WAR. ONE IS SUGGESTED TO START.' },
         ...(storedPlayers() === 4 ? [{ id: 'mode', label: `TEAMS: ${this.mode === 'teams' ? '2 V 2' : 'FREE FOR ALL'}`, note: this.mode === 'teams' ? 'YOU AND AN ALLY AGAINST TWO ENEMIES.' : 'EVERYONE FOR THEMSELVES.' }] : []),
         { id: 'plan', label: `ENEMY PLAN: ${this.plan.toUpperCase()}`, note: PLAN_NOTE[this.plan] },
@@ -1574,9 +1586,9 @@ export class Game {
       if (this.players === 4 && this.mode === 'teams') this.ally = [0, 1, 2, 1, 0, 5]; // you and gold against red and green
       this.setFactions();
       this.ais = this.sides.filter((t) => t !== 0).map((t) => new AI(this, this.level, t, t === 1 && this.plan !== 'random' ? (this.plan as Plan) : undefined));
-      if (this.R.auto) this.ais.push(new AI(this, this.level, 0)); // (AUTOPILOT: your own general, as good as the enemy's, but the enemy earns more: left alone it slowly loses, and your calls are what win)
+      if (this.R.auto) this.ais.push(new AI(this, this.level, 0)); // (AUTOPILOT: your own general, at the enemy's level; what makes a level hard is what the enemy gets, AUTO_EDGE)
       this.ai = this.ais[0];
-      for (const t of this.sides) this.prods[t].credits = this.money * (this.hostile(0, t) ? CHALLENGE[this.challenge]?.foeStart ?? this.R.start ?? 1 : 1);
+      for (const t of this.sides) this.prods[t].credits = this.money * (this.hostile(0, t) ? CHALLENGE[this.challenge]?.foeStart ?? (this.R.auto ? AUTO_EDGE[this.level].start : this.R.start) ?? 1 : 1);
       if (!this.lesson) this.readyBase(); // (the lesson teaches putting these up)
       { const [bx, by] = this.terrain.bases[0]; this.centre(bx * CELL, by * CELL); this.vx = this.goalX; this.vy = this.goalY; } // back home: the title screen drifts the camera across the map, and a few minutes on it left you staring at fog
       if (CHALLENGE[this.challenge]) this.banner = { title: CHALLENGE[this.challenge].name, sub: CHALLENGE[this.challenge].brief, t: 7, c: C.gold }; // (a challenge: its goal and its catch)
@@ -6351,7 +6363,7 @@ export class Game {
     head('YOUR GENERAL', y); y += 13;
     const plan = `PLAN: ${gen.planName.toUpperCase()}`;
     this.buttons.push({ id: 'genPlan', x: L, y, w: W, h: 16, label: textWidth(plan) <= W - 6 ? plan : plan.replace('PLAN: ', '') });
-    this.hudTips.push({ x: L, y, w: W, h: 16, title: 'YOUR GENERAL\'S PLAN', body: 'WHAT YOUR GENERAL BUILDS ITS ARMY AROUND: ARMOUR, AIR POWER, FIELD GUNS OR A SUPER-UNIT. CLICK FOR THE NEXT ONE.' });
+    this.hudTips.push({ x: L, y, w: W, h: 16, title: 'YOUR GENERAL\'S PLAN', body: `${gen.planName.toUpperCase()}: ${gen.planHow} CLICK FOR THE NEXT PLAN.` });
     y += 18;
     (['hold', 'own', 'attack'] as const).forEach((st, i) => {
       const x = L + i * (bw + 2);
@@ -6914,7 +6926,8 @@ export class Game {
     for (const b of this.blds) if (b.type === 'townHall' && b.team !== 2 && this.blds.some((o) => o.team === b.team && o.max > 0 && o.dying < 0 && o.type !== 'wall')) this.prods[b.team].credits += dt * 5 * (this.territory.linked.has(b) ? 2 : 1); // town trade: double once linked
     for (const b of this.blds) if (b.type === 'fuelDepot' && b.team !== 2 && this.blds.some((o) => o.team === b.team && o.max > 0 && o.dying < 0 && o.type !== 'wall')) this.prods[b.team].credits += dt * 8 * (this.territory.linked.has(b) ? 2 : 1); // captured fuel sells: double once linked
     for (const b of this.blds) if (b.type === 'derrick' && b.rise >= 1 && b.dying < 0 && b.team !== 2) this.prods[b.team].credits += dt * (b.pw === 200 ? 10 : 5) * this.link(b); // oil sells: $5 a second, $10 on a big strike (half if cut off)
-    if (this.R.earn) for (const team of this.sides) if (this.hostile(0, team)) this.prods[team].credits += (this.prods[team].credits - was[team]) * (this.R.earn - 1);
+    const earn = this.R.auto ? AUTO_EDGE[this.level].earn : this.R.earn; // (AUTOPILOT: the level sets it)
+    if (earn) for (const team of this.sides) if (this.hostile(0, team)) this.prods[team].credits += (this.prods[team].credits - was[team]) * (earn - 1);
     this.stats.earned += this.prods[0].credits - was[0]; // (what your land, towns and oil paid)
     this.updateConstruction(dt);
     if ((this.helpT -= dt) <= 0) { this.helpT = 0.5; this.builderHelp(); }

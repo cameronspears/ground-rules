@@ -227,7 +227,7 @@ export class WorkerSide {
     const field = (k: string, v: Any) => { dropped = false; const e = enc(v) ?? null; if (dropped && k !== 'radio' && !this.warned.has(k)) { this.warned.add(k); console.warn(`split: Game.${k} holds functions, which stay behind`); } if (!full && same(this.sentG.get(k), e)) return; this.sentG.set(k, e); gs.push(k, e); };
     for (const k of Object.keys(G)) if (!PAGE.has(k) && !RULES.has(k) && !OWN.has(k) && typeof G[k] !== 'function') field(k, G[k]); // (functions: the worker's own stand-ins for drawing, above)
     field('terrain.oil', G.terrain.oil);
-    const ais = G.ais.map((x: Any) => ({ me: x.me, role: x.role, stance: x.stance, plan: x.plan, planName: x.planName }));
+    const ais = G.ais.map((x: Any) => ({ me: x.me, role: x.role, stance: x.stance, plan: x.plan, planName: x.planName, planHow: x.planHow }));
     const aisNew = full || !same(this.sentAis, ais) ? (this.sentAis = ais) : null;
     lap('fields');
     // new shells in flight; trees starting to fall; changed squares
