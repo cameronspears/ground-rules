@@ -26,6 +26,7 @@
 //   --vs HEAD with nothing changed must say LEVEL at exactly 50%: that's its self-test.
 //   --rival normal: the same scoreboard, this computer at --level against itself at that level (the difficulty ladder:
 //     --level brutal --rival normal should come out well above 50%).
+//   --tweak '{"infantry":200}': the tested computer's level with those settings changed (try an idea before writing it in).
 //   --style rush|turtle|boom|raid: the same scoreboard, the plain computer against a sparring partner (tools/styles.js).
 //     WORSE there means that way of playing beats it: a weak spot to fix.
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -43,6 +44,7 @@ async function one(job) {
   if (game.R.auto) { game.plan = p1; game.menu('deploy'); if (p0 !== 'random' && game.general) game.general.plan = p0; } // (AUTOPILOT: the deploy makes your general)
   else await match.start(p1, p0, job.mind ? { [job.old]: mind } : undefined); // (--vs: the other computer plays side job.old)
   if (job.rival) { const i = game.ais.findIndex((a) => a.me === job.old), was = game.ais[i], a = new was.constructor(game, job.rival, job.old, was.plan); a.lean = was.lean; game.ais[i] = a; if (game.ai === was) game.ai = a; } // (--rival: side job.old plays at that level)
+  if (job.tweak) for (const a of game.ais) if (a.me !== job.old) a.cfg = { ...a.cfg, ...job.tweak }; // (--tweak: the tested side's level, changed)
   if (job.force) force(game, job.force);
   if (job.style) (await import('./styles.js')).style(game, job.old, job.style); // (--style: side job.old plays that way)
   const t0 = performance.now();
@@ -101,7 +103,7 @@ async function main() {
   const maps = (opt('maps', undefined)?.split(',') ?? (paired ? MAPS.slice(0, Number(opt('pairs', 40))) : [777, 4242])).map(Number), runs = Number(opt('runs', paired ? 1 : 3)), min = Number(opt('min', paired ? 12 : 25));
   const mode = opt('mode', 'standard'), level = opt('level', 'normal'), size = Number(opt('size', 362)), plans = opt('plans', 'armour,armour').split(','), sides = opt('sides', 'army,army').split(',');
   const jobsN = Number(opt('jobs', defaultJobs()));
-  let jobs = maps.flatMap((map) => Array.from({ length: runs }, (_, k) => ({ map, run: k + 1, size, mode, level, plans: [plans[0], plans[1] ?? plans[0]], sides: [sides[0], sides[1] ?? sides[0]], min, force: opt('force', undefined) })));
+  let jobs = maps.flatMap((map) => Array.from({ length: runs }, (_, k) => ({ map, run: k + 1, size, mode, level, plans: [plans[0], plans[1] ?? plans[0]], sides: [sides[0], sides[1] ?? sides[0]], min, force: opt('force', undefined), tweak: opt('tweak', undefined) && JSON.parse(opt('tweak')) })));
   if (vs) { // the scoreboard
     if (mode === 'autopilot') { console.log('--vs plays computer against computer: not in AUTOPILOT'); process.exit(1); }
     const m = mindOf(vs); jobs = jobs.flatMap((j) => [0, 1].map((old) => ({ ...j, ...m, old })));

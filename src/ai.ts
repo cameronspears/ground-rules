@@ -17,15 +17,17 @@ export type Level = 'easy' | 'normal' | 'hard' | 'brutal';
 // towers: defence lines it lays and towers it wants beyond each hub's own guard (0 from normal up: the money went into its
 // army instead, and that computer was ahead at the end in 10 of 14 25-minute matches against the one that laid them).
 // think: seconds between decisions; tactics: flanks and pincers; anticipate: prepares for what you
-// could do, not just what it has seen; missions: capture squads out at once.
+// could do, not just what it has seen; missions: capture squads out at once; lean: no flak, radar, reactor or workshop
+// from the basics (LEAN), only when there's a reason: aircraft or a strike seen, its plan or the clock.
 // What carries strength (Dec 2026, computer against itself, 20 maps from both sides): how often it thinks, above all, then
-// capture squads and, from minute 15 or so, salvagers. Bigger and more frequent waves, more builders, quicker new hubs, more
+// capture squads and, from minute 15 or so, salvagers; then a lean base and more foot soldiers (money into army
+// sooner: brutal with both 62.9% against normal over 12 minutes on 30 fresh maps, 54.5% without). Bigger and more frequent waves, more builders, quicker new hubs, more
 // foot soldiers, retreating sooner or later, and standing guards made no difference or cost it.
-export const LEVELS: Record<Level, { wave: number; first: number; gap: number; salvagers: number; capture: boolean; missions: number; towers: number; infantry: number; think: number; tactics: boolean; anticipate: boolean; retreat: number; hubEvery: number; crew: number; buildEvery: number; depth: number; grow: number; cap: boolean; guns: number }> = { // grow: units a wave gains every 150 s; cap: send only that many (else everything idle); guns: the most field guns it keeps // buildEvery: seconds between new buildings (0: as fast as it can); depth: units queued per factory (0: enough to keep every factory busy)
-  easy: { wave: 12, first: 600, gap: 300, salvagers: 1, capture: false, missions: 0, towers: 1, infantry: 16, think: 2.5, tactics: false, anticipate: false, retreat: 0.2, hubEvery: 300, crew: 0, buildEvery: 45, depth: 1, grow: 6, cap: true, guns: 8 }, // easy runs its base at a person's pace, attacks with a wave of the planned size (not everything it has), and keeps few field guns
-  normal: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, missions: 16, towers: 0, infantry: 72, think: 1.5, tactics: true, anticipate: false, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
-  hard: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, missions: 24, towers: 0, infantry: 72, think: 0.75, tactics: true, anticipate: true, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
-  brutal: { wave: 18, first: 150, gap: 170, salvagers: 4, capture: true, missions: 32, towers: 0, infantry: 72, think: 0.2, tactics: true, anticipate: true, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+export const LEVELS: Record<Level, { wave: number; first: number; gap: number; salvagers: number; capture: boolean; missions: number; lean: boolean; towers: number; infantry: number; think: number; tactics: boolean; anticipate: boolean; retreat: number; hubEvery: number; crew: number; buildEvery: number; depth: number; grow: number; cap: boolean; guns: number }> = { // grow: units a wave gains every 150 s; cap: send only that many (else everything idle); guns: the most field guns it keeps // buildEvery: seconds between new buildings (0: as fast as it can); depth: units queued per factory (0: enough to keep every factory busy)
+  easy: { wave: 12, first: 600, gap: 300, salvagers: 1, capture: false, missions: 0, lean: false, towers: 1, infantry: 16, think: 2.5, tactics: false, anticipate: false, retreat: 0.2, hubEvery: 300, crew: 0, buildEvery: 45, depth: 1, grow: 6, cap: true, guns: 8 }, // easy runs its base at a person's pace, attacks with a wave of the planned size (not everything it has), and keeps few field guns
+  normal: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, missions: 16, lean: false, towers: 0, infantry: 72, think: 1.5, tactics: true, anticipate: false, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  hard: { wave: 18, first: 150, gap: 170, salvagers: 2, capture: true, missions: 24, lean: true, towers: 0, infantry: 120, think: 0.5, tactics: true, anticipate: true, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
+  brutal: { wave: 18, first: 150, gap: 170, salvagers: 4, capture: true, missions: 32, lean: true, towers: 0, infantry: 200, think: 0.2, tactics: true, anticipate: true, retreat: 0.3, hubEvery: 200, crew: 0, buildEvery: 0, depth: 0, grow: 12, cap: false, guns: 32 },
 };
 
 export type Plan = 'armour' | 'air' | 'siege' | 'colossus';
@@ -37,6 +39,7 @@ const CORE: [string, number][] = [['scrapyard', 1], ['barracks', 1], ['fieldComm
   ['flakTower', 2], ['guardTower', 3], ['emplacement', 3], ['reactor', 1], ['scrapyard', 4], ['flakTower', 3], ['guardTower', 4], ['emplacement', 4],
   ['barracks', 3], ['depot', 3], ['reactor', 2]];
 // units whose guns fire explosives (only those can bring down a bridge)
+const LEAN = new Set(['flakTower', 'radar', 'reactor', 'workshop']); // what a lean base leaves out of the basics
 const blasts = (u: any) => !!u.def.weapon && WEAPONS[u.def.weapon]?.kind === 'shell';
 // Every game escalates on a clock, whatever the plan: something new and big every few minutes (they used to wait for minute 20 to 25)
 const ESCALATE: [string, number, number][] = [['airfield', 1, 8], ['provingGround', 1, 12], ['empCannon', 1, 15]];
@@ -423,7 +426,7 @@ export class AI {
     for (const [k, n, at] of this.doc.wants) if (min >= at) out.push([k, n]);
     for (const [k, n, at] of ESCALATE) if (min >= at && (k !== 'empCannon' || this.cfg.tactics)) out.push([k, n]); // (and in nextStructure, ahead of more factories and towers)
     if (min > 32) out.push(['provingGround', 2]); // and escalates again
-    return [...out, ...CORE];
+    return [...out, ...(this.cfg.lean ? CORE.filter(([k]) => !LEAN.has(k)) : CORE)];
   }
 
   private nextStructure(): BuildDef | null {

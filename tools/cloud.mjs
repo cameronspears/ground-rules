@@ -9,7 +9,7 @@
 //                                               each quoted argument is one experiment: sim.mjs options (not --vs: no git there)
 //   node tools/cloud.mjs clean                  remove any sandboxes a stopped run left behind
 //
-// Options: --maps 16 (maps per experiment, played from both sides)  --per 4 (maps per sandbox)  --at-once 30 (sandboxes
+// Options: --maps 16 (maps per experiment, played from both sides)  --from 0 (skip that many maps: a fresh set)  --per 4 (maps per sandbox)  --at-once 30 (sandboxes
 // running at once)  --out path (every match as JSON). The code sent is this checkout as it is now, edits included.
 // Prints one line per experiment: its share against the other side and the verdict (as sim.mjs's scoreboard).
 import { execFile, spawn } from 'node:child_process';
@@ -68,7 +68,7 @@ async function main() {
   const words = (s) => s.match(/'[^']*'|\S+/g).map((w) => w.replace(/^'|'$/g, '')); // (a --tweak's JSON goes in single quotes)
   const exps = args.filter((a) => a.includes(' ')).map((s) => ({ s, args: words(s) }));
   if (!exps.length || !existsSync(SNAP)) { console.log(existsSync(SNAP) ? 'Name at least one experiment: see the top of tools/cloud.mjs' : 'No snapshot yet: run node tools/cloud.mjs setup'); process.exit(1); }
-  const nMaps = Number(opt('maps', 16)), per = Number(opt('per', 4)), atOnce = Number(opt('at-once', 30)), maps = MAPS.slice(0, nMaps);
+  const nMaps = Number(opt('maps', 16)), per = Number(opt('per', 4)), atOnce = Number(opt('at-once', 30)), maps = MAPS.slice(Number(opt('from', 0)), Number(opt('from', 0)) + nMaps); // (--from 40: maps it hasn't been tuned on)
   const jobs = exps.flatMap((e, x) => Array.from({ length: Math.ceil(nMaps / per) }, (_, k) => ({ x, k, args: e.args, maps: maps.slice(k * per, k * per + per) })));
   const mins = Math.max(...exps.map((e) => Number(e.args[e.args.indexOf('--min') + 1]) || 12));
   console.log(`${exps.length} experiments × ${nMaps} maps from both sides: ${jobs.length} sandboxes, ${atOnce} at once (about ${Math.round(jobs.length * 3 * mins / 12)} cents)`);
