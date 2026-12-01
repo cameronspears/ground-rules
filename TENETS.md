@@ -226,9 +226,9 @@ The ladder as a share of the armies' worth, averaged minute by minute (`node too
 | Match | 12 minutes | 20 minutes | 25 minutes |
 |---|---|---|---|
 | Normal vs easy | 74.5% | | |
-| Hard vs normal | 51.4% | 54.2% | |
-| Brutal vs hard | 52.6% | 57.1% | |
-| Brutal vs normal | 55.3% | 62.6% | 66.4% |
+| Hard vs normal | 53.2% | 57.8% | |
+| Brutal vs hard | 52.6% | 56.7% | |
+| Brutal vs normal | 56.6% | 65.6% | 66.4% (before each plan got its own way of fighting) |
 
 (The old hard and brutal, before Dec 2026: brutal 51.8% against normal over 12 minutes, 56% over 20; hard 51.4% over 12.)
 
