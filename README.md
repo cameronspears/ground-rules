@@ -57,4 +57,4 @@ The build goes to `dist/` and is published on Vercel.
 
 ## Licence
 
-© Cameron Spears. All rights reserved. The code is public to read, but you may not copy, change or redistribute the game or its art and sound without permission.
+© Cameron Spears. All rights reserved. The code is public to read, but you may not copy, change or redistribute the game or its art and sound without permission. The full terms are in [LICENSE](LICENSE).
