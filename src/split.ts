@@ -40,7 +40,7 @@ const PAGE = new Set(('turrets canvas ctx hud hctx kH HW HH looks treeLooks stum
   'lifeTick campfireSpots herds weeds carrion pianoT bakeLater lying scorches shakeAt split seed seedName picker previews players ground0 lessonSteps goals goalDone arrows view shadeWorker treeAt treeSort unitLooks service tch fling askedFull phone look hudRects follow followOn followT radioSeen kBase taps flash capLine capT hudx frontsH bannerAt replied alertSeen alertAt0 newsAlert').split(' ')); // (goals: the NEXT STEPS list, checked as it's drawn)
 // The rules' own working tables (grids, route caches, the fog's bookkeeping): never needed on the page.
 const RULES = new Set(('grid gridUsed bgridUsed gx gy gid gair grad gveh gridAt slot gridTeams teamsOk gridR eyes eyesStale bgrid pathBudget lit litOf fogT ' +
-  'fogAt fogWide fogMark treeCells fallingRows claimed claimMark wellNear wellsOf asked nextAuto sampleAt mapArea').split(' '));
+  'fogAt fogWide fogMark treeCells fallingRows claimed claimMark wellNear wellsOf asked nextAuto sampleAt mapArea danger').split(' ')); // (danger: where each side has been shot at lately, five whole-map tables the salvagers read; copied and compared every step for nothing)
 // With a way of their own across (below)
 const OWN = new Set('all culled units trees blds puffs blasts tracers fires flares bodies shells vis territory terrain ais ai time'.split(' '));
 const STREAMS = ['puffs', 'blasts', 'tracers', 'fires', 'flares', 'bodies'] as const; // only ever drawn: the worker keeps none
@@ -50,7 +50,7 @@ const REFS = ['mother', 'base', 'enter', 'strike', 'ride', 'buildSite', 'target'
 const MAYBE = ['face', 'turret'];
 const RARE = ['goal', 'path', 'queue', 'riders'];
 const UNSENT = new Set(['def', 'type', 'id', 'selected', 'px', 'py', 'qx', 'qy', // made on the page, or the page's own
-  'post', 'home', 'spot', 'mopUp', 'chaseTo', 'cant', 'wave', 'gather']); // (and the rules' private plans: nothing drawn reads them)
+  'post', 'home', 'spot', 'mopUp', 'chaseTo', 'cant', 'wave', 'gather', 'pw']); // (and the rules' private plans: nothing drawn reads them)
 // The drawing a step asks for: the worker passes the call on, and the page makes it
 const DRAWN = ['scorch', 'quake', 'wreck', 'rubble', 'repaintSquares', 'handOver'];
 const DRAWN_T = ['track', 'oilPool', 'scrapGone'];
@@ -150,7 +150,7 @@ export class WorkerSide {
   private out = { ev: [] as Any[], ...Object.fromEntries(STREAMS.map((k) => [k, [] as Any[]])) } as Record<string, Any[]>;
   private bids = new WeakMap<Bld, number>(); private nextBid = 1;
   private L; private code; private enc;
-  private sentG = new Map<string, Any>(); private sentB = new Map<number, Any>(); private sentU = new WeakMap<Unit, Any[]>(); private known = new Set<number>();
+  private sentG = new Map<string, Any>(); private sentB = new Map<number, Any>(); private sentU: Any[][] = []; private known = new Uint8Array(1024); // (both by unit id: a set and a weak map asked of every unit, every step, cost)
   private sentShells = new WeakSet<object>(); private fell = new WeakSet<object>(); private ground: (Uint8Array | Uint16Array)[] = [];
   private warned = new Set<string>(); private fogged = false; private landed = false; private full = true; private sentAis: Any = null;
   private byConst: Map<string, object>;
@@ -208,8 +208,9 @@ export class WorkerSide {
     this.code.write(us, a, c, ref);
     for (let i = 0; i < n; i++) {
       const u = us[i]; ids[i] = u.id;
-      if (!this.known.has(u.id)) { this.known.add(u.id); born.push(u.id, u.type, u.team); }
-      let memo = this.sentU.get(u); if (!memo) this.sentU.set(u, (memo = new Array(RARE.length * 2).fill(GONE)));
+      if (u.id >= this.known.length) { const k = new Uint8Array(Math.max(u.id + 1, this.known.length * 2)); k.set(this.known); this.known = k; }
+      if (!this.known[u.id]) { this.known[u.id] = 1; born.push(u.id, u.type, u.team); }
+      let memo = this.sentU[u.id]; if (!memo) this.sentU[u.id] = memo = new Array(RARE.length * 2).fill(GONE);
       for (let j = 0; j < RARE.length; j++) { const v = u[RARE[j]], s = sizeOf(v); if (memo[j * 2] !== v || memo[j * 2 + 1] !== s || full) { memo[j * 2] = v; memo[j * 2 + 1] = s; rare.push(u.id, j, enc(v) ?? null); } }
     }
     lap('units');
