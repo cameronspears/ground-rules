@@ -2605,7 +2605,7 @@ export class Game {
           ctx.globalAlpha = 0.38; ctx.drawImage(s.shadow, Math.round(x - s.sx), Math.round(y - s.sy)); ctx.globalAlpha = 1;
           ctx.drawImage(s.img, Math.round(x - s.ax), Math.round(y - s.ay));
           ctx.drawImage(st.img, Math.round(x - st.ax), Math.round(y - st.ay));
-        });
+        }, spread([s.shadow, s.sx, s.sy], [s.img, s.ax, s.ay], [st.img, st.ax, st.ay]));
         row.splice(i, 1);
         const cl = this.treeCells?.get(t.cellOf(tr.y) * N + t.cellOf(tr.x)); if (cl) cl.splice(cl.indexOf(tr), 1);
         const ci = t.idx(t.cellOf(tr.x), t.cellOf(tr.y));
@@ -3660,7 +3660,7 @@ export class Game {
     const cx2 = c.getContext('2d')!; cx2.drawImage(spr.img, 0, 0);
     cx2.globalCompositeOperation = 'source-atop'; cx2.fillStyle = 'rgba(28,22,18,0.78)'; cx2.fillRect(0, 0, c.width, c.height);
     this.scorch(sx, sy, 9);
-    this.terrain.stamp(Math.round(sx), Math.round(sy), (ctx, x, y) => ctx.drawImage(c, Math.round(x - spr.ax), Math.round(y - spr.ay)));
+    this.terrain.stamp(Math.round(sx), Math.round(sy), (ctx, x, y) => ctx.drawImage(c, Math.round(x - spr.ax), Math.round(y - spr.ay)), spread([c, spr.ax, spr.ay]));
   }
 
   // The building is gone: scorched rubble where it stood, and the ground is free again.
@@ -3830,7 +3830,7 @@ export class Game {
       if (fx() < 0.25) continue;
       const [sx, sy] = toScreen(gx, gy), lift = this.terrain.lift(gx, gy);
       const c = DEB[(fx() * DEB.length) | 0];
-      this.terrain.stamp(Math.round(sx), Math.round(sy - lift), (ctx, x, y) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); });
+      this.terrain.stamp(Math.round(sx), Math.round(sy - lift), (ctx, x, y) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); }, 2);
     }
   }
   // A soldier's sprite tipped over onto the ground and darkened: how he lies where he fell (made once per facing).
@@ -7734,5 +7734,8 @@ function trimBox(s: Sprite) {
 }
 
 let genMs = 0; // how long making the map took (for the load report)
+// how far pictures drawn at (x - ax, y - ay) can reach from (x, y): a mark's reach for Terrain.stamp, so only the chunks it lands on
+// are drawn on and sent to the card again (by default all nine round it were)
+const spread = (...pics: [{ width: number; height: number }, number, number][]) => { let r = 0; for (const [c, ax, ay] of pics) r = Math.max(r, ax, ay, c.width - ax, c.height - ay); return Math.ceil(r) + 2; };
 const nextFrame = () => new Promise<void>((r) => { waiting.push(r); chan.port2.postMessage(0); });
 

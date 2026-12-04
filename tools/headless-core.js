@@ -78,7 +78,7 @@ export function prepare(mods, opts = {}) {
     Game.prototype.drawFogMini = function () { this.fogMini.width = MINI.s; };
     Game.prototype.drawLandMini = () => {};
     Territory.prototype.trace = function () { this.lines.clear(); };
-    Terrain.prototype.stamp = () => {};
+    Terrain.prototype.stamp = () => {}; Terrain.prototype.track = () => {};
     Game.prototype.updateLife = () => {};
   }
 }

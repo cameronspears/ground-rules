@@ -319,6 +319,7 @@ export class Terrain {
   }
   // a layer back from the painters (a patch), baked into the map
   putLayer(i: number, d: Uint8ClampedArray) {
+    this.flushMarks();
     const c = document.createElement('canvas');
     c.width = CH; c.height = CH;
     c.getContext('2d')!.putImageData(new ImageData(d as Uint8ClampedArray<ArrayBuffer>, CH, CH), 0, 0);
@@ -813,7 +814,7 @@ export class Terrain {
       if (d > r + 2) continue;
       const [sx, sy] = toScreen(gx, gy), px = Math.round(sx), py = Math.round(sy - this.lift(gx, gy));
       const c = d > r ? '#3a3226' : hash3(gx, 2, gy) < 0.04 ? '#6a7a86' : d < r * 0.5 && hash3(gx, 3, gy) < 0.08 ? '#2e3438' : '#141210';
-      this.stamp(px, py, (ctx, x, y) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); });
+      this.stamp(px, py, (ctx, x, y) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); }, 2);
     }
   }
 
@@ -1685,6 +1686,7 @@ export class Terrain {
 
   // Back on the main thread: turn painted pixels into a chunk canvas.
   putChunk(i: number, d: Uint8ClampedArray) {
+    this.flushMarks();
     const c = document.createElement('canvas');
     c.width = CH; c.height = CH;
     c.getContext('2d', { willReadFrequently: true })!.putImageData(new ImageData(d as Uint8ClampedArray<ArrayBuffer>, CH, CH), 0, 0); // (kept in plain memory: the battlefield copies a tile to the graphics card again each time it's marked, and reading one back off the card is slow)
@@ -1742,6 +1744,7 @@ export class Terrain {
 
   // Draw the ground for the view (view origin vx, vy in map pixels).
   draw(ctx: CanvasRenderingContext2D, vx: number, vy: number, w: number, h: number) {
+    this.flushMarks();
     const c0 = Math.max(0, Math.floor(vx / CH)), c1 = Math.min(this.cw - 1, Math.floor((vx + w) / CH));
     const r0 = Math.max(0, Math.floor((vy - OY) / CH)), r1 = Math.min(this.chh - 1, Math.floor((vy + h - OY) / CH));
     for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const k = this.chunks[r * this.cw + c]; if (k) ctx.drawImage(k, c * CH - vx, r * CH + OY - vy); }
@@ -1751,6 +1754,7 @@ export class Terrain {
   // One pixel painted into the ground: it lies in exactly one chunk, so only that one is touched.
   private dotCtx: CanvasRenderingContext2D[] = [];
   dot(sx: number, sy: number, c: string) {
+    this.flushMarks();
     const cx = Math.floor(sx / CH), cy = Math.floor((sy - OY) / CH);
     if (cx < 0 || cx >= this.cw || cy < 0) return;
     const k = cy * this.cw + cx, ch = this.chunks[k]; if (!ch) { const x = sx - cx * CH, y = sy - OY - cy * CH, col = c; this.later(k, (g) => { g.fillStyle = col; g.fillRect(x, y, 1, 1); }); return; }
@@ -1759,6 +1763,7 @@ export class Terrain {
   }
   // reach: how far the mark spreads from (sx, sy), in pixels (only the chunks it overlaps are drawn on; most marks touch one)
   stamp(sx: number, sy: number, fn: (ctx: CanvasRenderingContext2D, x: number, y: number) => void, reach = CH) {
+    this.flushMarks(); // (tread marks made before this, drawn first, as they were)
     const cx = Math.floor(sx / CH), cy = Math.floor((sy - OY) / CH);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (cx + dx < 0 || cx + dx >= this.cw || cy + dy < 0) continue;
@@ -1799,7 +1804,7 @@ export class Terrain {
       const edge = gx < cx * CELL || gy < cy * CELL || gx >= (cx + 1) * CELL || gy >= (cy + 1) * CELL;
       if (edge && hash3(gx, 3, gy) < 0.5) continue;
       const [sx, sy] = toScreen(gx, gy), px = Math.round(sx), py = Math.round(sy - this.lift(gx, gy));
-      this.stamp(px, py, (ctx, x, y) => { ctx.fillStyle = hash3(gx, 7, gy) < 0.05 ? '#8a5030' : SOILS[(hash3(gx, 5, gy) * 4) | 0]; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); });
+      this.stamp(px, py, (ctx, x, y) => { ctx.fillStyle = hash3(gx, 7, gy) < 0.05 ? '#8a5030' : SOILS[(hash3(gx, 5, gy) * 4) | 0]; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); }, 2);
     }
   }
 
@@ -1817,14 +1822,31 @@ export class Terrain {
     const [qx, qy] = toScreen(px, py);
     const sx = Math.round(qx), sy = Math.round(qy - this.lift(px, py)), a = angle + YAW;
     const ox = -dm.sin(a) * half, oy = dm.cos(a) * half;
-    this.stamp(sx, sy, (ctx, x, y) => {
-      ctx.fillStyle = t === T.DIRT || t === T.SCRAP ? 'rgba(40,28,16,0.06)' : 'rgba(30,38,18,0.06)';
-      ctx.fillRect(Math.round(x + ox), Math.round(y + oy), 1, 1);
-      ctx.fillRect(Math.round(x - ox), Math.round(y - oy), 1, 1);
-    });
+    // Only the chunks the two dots can land on (as stamp would: by default every neighbour was drawn on, off its edge, and sent to the
+    // card again), and kept to be drawn together (flushMarks): a big battle lays hundreds a step, each drawn alone cost the screen
+    const dirt = t === T.DIRT || t === T.SCRAP ? 1 : 0, reach = Math.ceil(half) + 2, cx = Math.floor(sx / CH), cy = Math.floor((sy - OY) / CH);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (cx + dx < 0 || cx + dx >= this.cw || cy + dy < 0) continue;
+      if (Math.floor((sx + dx * reach) / CH) !== cx + dx && dx || Math.floor((sy - OY + dy * reach) / CH) !== cy + dy && dy) continue;
+      const k = (cy + dy) * this.cw + cx + dx, x = sx - (cx + dx) * CH, y = sy - OY - (cy + dy) * CH, x1 = Math.round(x + ox), y1 = Math.round(y + oy), x2 = Math.round(x - ox), y2 = Math.round(y - oy);
+      if (!this.chunks[k]) { if (k < this.cw * this.chh) this.later(k, (g) => { g.fillStyle = TREAD[dirt]; g.fillRect(x1, y1, 1, 1); g.fillRect(x2, y2, 1, 1); }); continue; } // not painted yet: done when it is
+      let q = this.marks.get(k); if (!q) this.marks.set(k, (q = []));
+      q.push(dirt, x1, y1, x2, y2);
+    }
+  }
+  marks = new Map<number, number[]>(); // tread marks waiting to be drawn, by chunk, in the order they were made
+  flushMarks() { // drawn just as they'd have been one by one (each chunk's dots in order: the same pixels), before any other mark and each frame
+    if (!this.marks.size) return;
+    for (const [k, q] of this.marks) {
+      const c = this.chunks[k], g = c.getContext('2d')!; let was = -1;
+      for (let j = 0; j < q.length; j += 5) { if (q[j] !== was) { was = q[j]; g.fillStyle = TREAD[was]; } g.fillRect(q[j + 1], q[j + 2], 1, 1); g.fillRect(q[j + 3], q[j + 4], 1, 1); }
+      touch(c);
+    }
+    this.marks.clear();
   }
 }
 
+const TREAD = ['rgba(30,38,18,0.06)', 'rgba(40,28,16,0.06)']; // tread marks on grass, on dirt or scrap
 export function mixHex(a: number, b: number, t: number) {
   const m = (s: number) => Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * t);
   return (m(16) << 16) | (m(8) << 8) | m(0);
