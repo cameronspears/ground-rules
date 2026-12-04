@@ -3656,9 +3656,12 @@ export class Game {
   // the burnt-out hull stays behind, pressed into the ground (key: the unit's look; only ever drawn)
   wreck(key: string, heading: number, sx: number, sy: number) {
     const look = this.looks[key], spr = facing(look.body, heading + YAW);
-    const c = document.createElement('canvas'); c.width = spr.img.width; c.height = spr.img.height;
-    const cx2 = c.getContext('2d')!; cx2.drawImage(spr.img, 0, 0);
-    cx2.globalCompositeOperation = 'source-atop'; cx2.fillStyle = 'rgba(28,22,18,0.78)'; cx2.fillRect(0, 0, c.width, c.height);
+    let c = burnt.get(spr); // (each facing's burnt-out picture made once: a fresh canvas for every wreck cost the screen in a big fight)
+    if (!c) {
+      c = document.createElement('canvas'); c.width = spr.img.width; c.height = spr.img.height; burnt.set(spr, c);
+      const cx2 = c.getContext('2d')!; cx2.drawImage(spr.img, 0, 0);
+      cx2.globalCompositeOperation = 'source-atop'; cx2.fillStyle = 'rgba(28,22,18,0.78)'; cx2.fillRect(0, 0, c.width, c.height);
+    }
     this.scorch(sx, sy, 9);
     this.terrain.stamp(Math.round(sx), Math.round(sy), (ctx, x, y) => ctx.drawImage(c, Math.round(x - spr.ax), Math.round(y - spr.ay)), spread([c, spr.ax, spr.ay]));
   }
@@ -5302,6 +5305,7 @@ export class Game {
       const nx = h.home[0] + dm.cos(h.a) * 3 * dt, ny = h.home[1] + dm.sin(h.a) * 3 * dt;
       if (t.inside(t.cellOf(nx), t.cellOf(ny)) && t.open(t.cellOf(nx), t.cellOf(ny), false) && prairieAt(nx, ny) > 0.4) { h.home[0] = nx; h.home[1] = ny; } else h.a += Math.PI * (0.5 + fx()); // (keeping to the grass)
     }
+    let bangs: number[] | null = null;
     for (const a of this.agents) {
       a.step += dt * 9;
       // anything armed coming close (or a blast nearby) makes people and animals scatter;
@@ -5310,7 +5314,7 @@ export class Game {
       const wild = a.kind === 'deer' || WILDLIFE.includes(a.kind); let threat: { x: number; y: number } | null = null, td = wild ? 90 : person ? 170 : 46; // (wild animals keep further off, and from anyone)
       if (a.kind !== 'car' && a.kind !== 'pickup' && ((this.lifeTick + a.step) % 3) < 1) { // looked at every few frames, through the unit grid
         this.near(a.x, a.y, td, (u) => { if (u.team === 2 || (!person && !wild && !u.def.vehicle) || (person && !u.def.weapon && !u.def.vehicle)) return; const d = dm.hypot(u.x - a.x, u.y - a.y); if (d < td) { td = d; threat = u; } });
-        if (person && !threat) for (const b of [...this.blasts, ...this.tracers.map((r) => ({ x: r.x1, y: r.y1 }))]) { const [gx, gy] = toGround(b.x, b.y); if (dm.hypot(gx - a.x, gy - a.y) < 220) { threat = { x: gx, y: gy }; break; } } // explosions and gunfire nearby
+        if (person && !threat) { if (!bangs) { bangs = []; for (const b of this.blasts) bangs.push(...toGround(b.x, b.y)); for (const r of this.tracers) bangs.push(...toGround(r.x1, r.y1)); } for (let k = 0; k < bangs.length; k += 2) if (dm.hypot(bangs[k] - a.x, bangs[k + 1] - a.y) < 220) { threat = { x: bangs[k], y: bangs[k + 1] }; break; } } // explosions and gunfire nearby (where each fell, worked out once a step: each person used to, for every one on the map)
       }
       if (a.hidden) { if (threat) a.hidden = 8; else if ((a.hidden -= dt) <= 0) { a.hidden = 0; a.goal = null; } continue; } // indoors: wait for calm
       if (threat) {
@@ -5330,7 +5334,7 @@ export class Game {
         if (d < 4) { a.ri!++; if (a.ri! >= a.route!.length) { a.route = []; a.tries = 0; a.wait = 6 + fx() * 10; } continue; } // arrived: park a while
         const want = dm.atan2(dy, dx);
         a.heading += Math.max(-dt * 3, Math.min(dt * 3, angDiff(a.heading, want)));
-        const ahead = this.units.some((u) => dm.hypot(u.x - (a.x + dm.cos(a.heading) * 16), u.y - (a.y + dm.sin(a.heading) * 16)) < u.def.radius + 8);
+        const hx = a.x + dm.cos(a.heading) * 16, hy = a.y + dm.sin(a.heading) * 16, ahead = this.units.some((u) => { const R = u.def.radius + 8; return Math.abs(u.x - hx) < R && Math.abs(u.y - hy) < R && dm.hypot(u.x - hx, u.y - hy) < R; }); // (the box first: nothing outside it can be that close)
         if (!ahead) {
           const go = Math.max(0.15, dm.cos(angDiff(a.heading, want))), nx = a.x + dm.cos(a.heading) * a.speed * dt * go, ny = a.y + dm.sin(a.heading) * a.speed * dt * go;
           if (t.open(t.cellOf(nx), t.cellOf(ny), false)) { a.x = nx; a.y = ny; } // never into water or a building
@@ -7736,6 +7740,7 @@ function trimBox(s: Sprite) {
 let genMs = 0; // how long making the map took (for the load report)
 // how far pictures drawn at (x - ax, y - ay) can reach from (x, y): a mark's reach for Terrain.stamp, so only the chunks it lands on
 // are drawn on and sent to the card again (by default all nine round it were)
+const burnt = new WeakMap<Sprite, HTMLCanvasElement>(); // a wreck's picture, by the facing it fell in (see wreck)
 const spread = (...pics: [{ width: number; height: number }, number, number][]) => { let r = 0; for (const [c, ax, ay] of pics) r = Math.max(r, ax, ay, c.width - ax, c.height - ay); return Math.ceil(r) + 2; };
 const nextFrame = () => new Promise<void>((r) => { waiting.push(r); chan.port2.postMessage(0); });
 

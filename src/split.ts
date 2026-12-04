@@ -361,7 +361,9 @@ export class MainSide {
     for (let i = 0; i < m.born.length; i += 3) { const [id, type, team] = [m.born[i], m.born[i + 1], m.born[i + 2]]; const u = new I.Unit(type, G.unitDef(type, team), team, 0, 0); u.id = id; this.byId[id] = u; }
     const n = m.ids.length, us: Unit[] = new Array(n);
     for (let i = 0; i < n; i++) us[i] = this.byId[m.ids[i]];
-    const live = new Set(us); for (const u of G.units) if (!live.has(u)) { u.gone = true; if (this.byId[u.id] === u) { this.byId[u.id] = undefined; this.ghosts.set(u.id, new WeakRef(u)); } }
+    if (this.liveAt.length <= this.byId.length) { const a = new Uint32Array(this.byId.length * 2 + 64); a.set(this.liveAt); this.liveAt = a; } // (each id here this step, marked with the step's number: a set of thousands built every step cost)
+    for (let i = 0; i < n; i++) this.liveAt[m.ids[i]] = this.steps;
+    for (const u of G.units) if (!(this.liveAt[u.id] === this.steps && this.byId[u.id] === u)) { u.gone = true; if (this.byId[u.id] === u) { this.byId[u.id] = undefined; this.ghosts.set(u.id, new WeakRef(u)); } }
     if (this.steps % 200 === 0) for (const [id, w] of this.ghosts) if (!w.deref()) this.ghosts.delete(id);
     G.units = us;
     this.code.read(us, m.a, m.c, (v: number) => (v > 0 ? this.unit(v) ?? null : v < 0 ? this.byBid[-v] ?? null : null));
@@ -419,7 +421,7 @@ export class MainSide {
     G.eyesStale = true;
     this.owedDecor += m.dt; // (the page's own decoration ages in the next frame: the step's reading and the aging never land in one frame)
   }
-  private owedDecor = 0;
+  private owedDecor = 0; private liveAt = new Uint32Array(0);
   decor() {
     const G = this.g as Any, dt = this.owedDecor, P = this.prof; if (!dt) return;
     this.owedDecor = 0;
