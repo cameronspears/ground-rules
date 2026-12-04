@@ -166,7 +166,41 @@ Real frames, everything together (rules in the worker, shared routes, the surfac
 18. **Smoke, dust and sparks in flat lists** (`Puffs`), and two cuts the owner agreed: **at most 15,000 puffs** (the oldest go first) and **at most 40 FLANKED words drawn on screen**. A clash at full speed had 60,000-77,000 puffs and a thousand words at once.
 19. **The map's trees sorted once** and merged in as the frame is drawn (about 8,000 in view at the furthest zoom): a 3,000-unit frame at noon, 19-20 ms to 13-14, every pixel the same.
 
-## Not reached, and why
+## Ninth round: a quicker start, and the page's share of a big fight (4 December 2026)
+
+Measured in a cloud container (headless Chromium, 4 cores, software graphics), production build. Every change is checked the same way: pinned match fingerprints identical (Standard, Swarm, Wild West), every baked picture and painter hash identical, the fixed draw-check battle frame hashes the same, the page's copy of the battle matches the rules thread (`tools/split-probe.js`), `npm run check` passes.
+
+| | Before | After | |
+|---|---|---|---|
+| Load to the title, a mountainous map (seed 7919) | 7.6 s | about 4 s | 1.9x |
+| Load to the title, typical maps | about 7.5 s | 4-5 s | about 1.6x |
+| Making a map (40 seeds) | | | 1.5x |
+| Mountains built before the title | 3.5 s | 1.2 s | 2.9x |
+| The page reading one rules step, 3,000-unit fight | 9.7 ms | 3.8 ms | 2.6x |
+| Tread marks drawn per step, same fight | about 4.6 ms | about 1 ms | 4.6x |
+| Countryside (people, animals, cars) per step, same fight | 2.2 ms | 0.5 ms | 4.4x |
+| The worker packing one step for the page, 3,000 units | about 4.0 ms | about 2.8 ms | 1.4x |
+
+20. **Show what's on screen first.** The title waits for the 4 map chunks the still title camera shows, not 16 (a margin all round is kept for loads straight into play); only the mountains in view are built before the title, the rest one peak at a time after it; trees' falling pictures bake after the title. Borrowed from the oldest rule in streaming games: load what the player sees, then the rest ([Factorio FFF #204](https://factorio.com/blog/post/fff-204), "touch less memory", for the same idea applied to memory).
+21. **Ask only what can reach.** Each map square asked every pond, scrap field and peak about itself; now an index by 8x8 block lists only those in reach, in the same order, so the sums come out bit-identical. Mountain heights are shared between a range's peaks and kept per chunk in the painter (each pixel asked five times).
+22. **Battle marks only where they land.** A tread mark was stamped onto all nine chunks round it, and each draw flagged its chunk to go to the graphics card again. Marks now say how far they reach, and tread marks (about 520 a step) are queued per chunk and drawn together just before that chunk is next used. Borrowed from [PixiJS v8](https://pixijs.com/blog/pixi-v8-launches): re-upload only what changed.
+23. **Work out shared facts once.** Every person in the countryside asked every blast on the map where it fell; now once a step. A wreck's darkened picture is made once per facing. The roll call of live units is a flat array, not a set rebuilt every step.
+24. **Send only what the page reads.** The five whole-map danger tables (where each side was shot at lately) were copied and compared every step for the page, which never reads them. Units are looked up by id in flat arrays instead of sets and weak maps.
+
+Passed on:
+
+- **Bucket queues for route search** (Dial's algorithm): faster on paper, but ties break in a different order, so routes and every pinned match would change.
+- **Flow fields shared by whole armies** ([Supreme Commander 2, Game AI Pro ch. 23](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf)): the right long-term idea for 10,000 units, but it changes how units move: the owner's call.
+- **A data-oriented core** (units' hot numbers in flat arrays): still the biggest lever for the rules, and still a rewrite of most of `game.ts`. In normal play a rules step is about 3 ms, so it only matters past a few thousand units.
+- **Tried and dropped, no measurable gain:** growing the baking canvas less often; unpacking fields in `move()`; filtering worn ground in the worker.
+
+## Not reached, and why (ninth round)
+
+- **Real frame rates.** This container draws with software graphics, so only processor time is measured. Try a big battle on the Mac to see the frame rate.
+- **Load under 2 s.** About 4 s here. What's left is painting the four chunks in view and baking the army's pictures, each already split across workers.
+- **The rules at 10,000 units** are unchanged by this round (median step about 40 ms in Node): see the data-oriented core above.
+
+## Not reached, and why (eighth round)
 
 - **With ease at 10,000.** A rules step still takes ~36 ms, and ~250 ms in the first second after ten thousand units are all given orders at once (route-finding backlog). At 20 steps a second that's most of a core: frames that carry a step stutter. Route-finding is ~40% of a step and capped on purpose; the rest is reading thousands of large unit objects.
 - **Next steps, biggest first:** a data-oriented core: units' hot numbers (position, heading, health, target, team) in flat arrays instead of thousands of large objects, which the rules loop over far faster and which a second thread can read, so the rules can then move off the drawing's thread; then share routes for armies ordered together.

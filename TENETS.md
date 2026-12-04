@@ -211,7 +211,7 @@ Measured on maps 4242 and 777 (Nov 2026); rows not re-measured since keep their 
 | Update time | about 2 ms on average over 30 minutes with 700–850 units; 2–3 pauses over 40 ms; 15 game-minutes in 36 s with no screen on one core | Smooth with thousands of units |
 | Biggest fight (both sides' fighters within about 12 squares, `tools/match.js`) | 36–100 units by minute 3 to 9, 100–160 by minute 12 to 21, 160–260 by minute 24 (large map, normal, armour against armour, maps 777 and 4242) | Hundreds in one place, several times a game |
 | First real fight | about minute 3 now that every side starts with a squad (Autopilot on normal, 2 players, default map); it was minute 10–11 on the largest map, most often at the citadel | Soon enough to matter |
-| Loading (to the title) | about 4 s on the large map and about 4.7 s on the largest, measured on a busy machine | Quick |
+| Loading (to the title) | about 4 s on the large map and about 4.7 s on the largest, measured on a busy machine; cut by about 40% since (7.6 s to about 4 s in headless Chromium, 4 December 2026; not re-timed on the Mac) | Quick |
 
 ### Difficulty ladder (computer vs computer, largest map, with the last-stand rule and the citadel)
 
