@@ -825,12 +825,19 @@ export class Game {
       for (const team of ['tank', 'colossus'].includes(key) ? [...this.sides, 2] : ['rifle', 'rocket', 'scout'].includes(key) ? [...this.sides, MARAUDER] : this.sides) later.push({ keys: [key + team, ...(key === 'fieldCommand' && team === 0 ? ['icon:' + key] : [])], run: () => this.bakeUnit(key, team) });
     const variants: ModelDef[] = WEST ? [saguaro(1), saguaro(2), ...[3, 4, 5, 6, 7, 8].map(sagebrush), broadleaf(5), broadleaf(6), broadleaf(9)] : [pine(1), pine(2), pine(3), pine(4), broadleaf(5), broadleaf(6)]; // (WILD WEST: see treeLook)
     for (const def of variants) jobs.push(() => {
-      const fall: Sprite[][] = [];
-      for (let dir = 0; dir < 4; dir++) {
-        const a = (dir * Math.PI) / 2 + YAW, axis = { x: dm.sin(a), y: 0, z: -dm.cos(a) }; // fall directions on the turned map
-        fall.push([0.5, 1.0, 1.5].map((ang) => bake(def, 'body', { tilt: { axis, angle: ang } })[0]));
-      }
-      this.treeLooks.push({ stand: bake(def, 'body', { lit: true })[0], fall });
+      // a tree falling (four ways, three steps each) is only seen in play: baked after the title, or when first asked for
+      let fall: Sprite[][] | null = null;
+      const key = 'treefall' + this.treeLooks.length, bakeFall = () => {
+        if (fall) return fall;
+        this.bakeLater.delete(key); fall = [];
+        for (let dir = 0; dir < 4; dir++) {
+          const a = (dir * Math.PI) / 2 + YAW, axis = { x: dm.sin(a), y: 0, z: -dm.cos(a) }; // fall directions on the turned map
+          fall.push([0.5, 1.0, 1.5].map((ang) => bake(def, 'body', { tilt: { axis, angle: ang } })[0]));
+        }
+        return fall;
+      };
+      this.bakeLater.set(key, bakeFall);
+      this.treeLooks.push({ stand: bake(def, 'body', { lit: true })[0], get fall() { return bakeFall(); } });
     });
     jobs.push(() => { this.stumpLook = bake(stump(), 'body')[0]; });
     for (const [key, make] of Object.entries(CIVIC)) jobs.push(() => {
@@ -858,11 +865,16 @@ export class Game {
     // the map is painted by background workers while the sprites are baked here
     const t0 = performance.now();
     let mapAt = 0;
-    const painting = this.paintInWorkers(saved && typeof saved.G.vx === 'number' ? [saved.G.vx + this.worldW() / 2, saved.G.vy + this.FH / 2] : undefined).then(() => { mapAt = performance.now() - t0; });
+    // Straight into play (a save, a restart, a challenge, the lesson): the title waits for a chunk's margin round the view too, so the
+    // first scroll finds ground painted. Else the title shows a still camera: only the chunks on screen hold it up, and the margin is
+    // painted behind it while you choose (it took the title about twice as long, for ground nobody could see yet).
+    let toPlay = !!saved; try { toPlay ||= ['conquer-skip', 'conquer-challenge', 'conquer-learn'].some((k) => !!sessionStorage.getItem(k)); } catch {}
+    const focus: [number, number] | undefined = saved && typeof saved.G.vx === 'number' ? [saved.G.vx + this.worldW() / 2, saved.G.vy + this.FH / 2] : undefined;
+    const painting = this.paintInWorkers(focus, toPlay ? CH : 0).then(() => { mapAt = performance.now() - t0; });
     const slow: [number, number][] = [];
     for (let j = 0; j < jobs.length; j++) { const s = performance.now(); jobs[j](); slow.push([j, performance.now() - s]); this.loadStep++; await nextFrame(); }
     const spritesAt = performance.now() - t0;
-    this.buildMountains(); // (while the painters finish: it needs only the map, and the title waits on them anyway)
+    { const [fx, fy] = focus ?? toScreen(t.bases[0][0] * CELL, t.bases[0][1] * CELL); this.buildMountains(toPlay ? undefined : [fx, fy, this.worldW() / 2, this.FH / 2]); } // (while the painters finish: it needs only the map, and the title waits on them anyway)
     const mountainsMs = performance.now() - t0 - spritesAt;
     while (!mapAt && this.bakeLater.size) { this.bakeLater.values().next().value!(); await nextFrame(); } // and the pictures for after the title, while the painters still work: fewer left to bake once it's up
     await painting;
@@ -890,6 +902,8 @@ export class Game {
   // The pictures not yet baked, a few at a time between frames, while you're on the menu
   async bakeRest() {
     const t0 = performance.now();
+    for (const m = this.mountainsLater; m && m.left.length > 1; ) { m.one(m.left.shift()!); await new Promise((r) => setTimeout(r, 0)); } // (a peak at a time between frames)
+    this.finishMountains();
     while (this.bakeLater.size) {
       const s = performance.now();
       while (this.bakeLater.size && performance.now() - s < 12) this.bakeLater.values().next().value!();
@@ -898,12 +912,12 @@ export class Game {
     this.loadReport.bakeRestMs = Math.round(performance.now() - t0);
   }
 
-  paintInWorkers(focus?: [number, number]): Promise<void> { // focus: the middle of the opening view, in map pixels (your base, or where a loaded save was looking)
+  paintInWorkers(focus?: [number, number], margin = CH): Promise<void> { // focus: the middle of the opening view, in map pixels (your base, or where a loaded save was looking); margin: ground round the view to have painted before it starts
     const t = this.terrain, n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 2)); // leave a core or two for the game itself
     return new Promise((done) => {
       const [bx, by] = focus ?? toScreen(t.bases[0][0] * CELL, t.bases[0][1] * CELL), todo = t.neededChunks(bx, by);
       // start once the chunks the opening view can show are painted (with a margin); the rest carries on in the background
-      const vw = this.worldW() + CH * 2, vh = this.FH + CH * 2, near = todo.filter((i) => { const cx = (i % t.cw) * CH, cy = Math.floor(i / t.cw) * CH - 24; return cx < bx + vw / 2 && cx + CH > bx - vw / 2 && cy < by + vh / 2 && cy + CH > by - vh / 2; });
+      const vw = this.worldW() + margin * 2, vh = this.FH + margin * 2, near = todo.filter((i) => { const cx = (i % t.cw) * CH, cy = Math.floor(i / t.cw) * CH - 24; return cx < bx + vw / 2 && cx + CH > bx - vw / 2 && cy < by + vh / 2 && cy + CH > by - vh / 2; });
       const first = new Set(near.length ? near : todo.slice(0, 12)); this.loadFirst = first.size;
       let left = first.size, started = false;
       const map = t.toData();
@@ -4181,19 +4195,37 @@ export class Game {
   // raised by its height and the slope below it filled in, front to back, so it stands up out of the
   // angled view. It's lit from the top left, snow on the summits, scree at the foot, and drawn in
   // depth order like a building, so whatever's behind it is hidden.
-  mountains: { img: HTMLCanvasElement; imgs: HTMLCanvasElement[]; x: number; y: number; sortY: number }[] = [];
-  buildMountains() {
+  mountains: { img: HTMLCanvasElement; imgs: HTMLCanvasElement[]; x: number; y: number; sortY: number; me: number }[] = [];
+  // near: the opening view's middle and half-size in screen pixels. The peaks it can show are built now, the rest a few at a time
+  // once the title is up (mountainsLater): on a mountainous map they were seconds of the wait for the title
+  buildMountains(near?: [number, number, number, number]) {
     { const R = this.hillR, M = N * R, t = this.terrain; this.hillH = new Float32Array(M * M); // raised ground's height, for the land's shadows
       for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) this.hillH[y * M + x] = t.elev[t.idx(Math.floor(x / R), Math.floor(y / R))] * LIFT; }
     const t = this.terrain, STEP = 2, SH = [0x34322e, 0x44423c, 0x5a5750, 0x6e6a60, 0x7c786c, 0x8c887c, 0xa8a294, 0xc4beb2];
-    t.peaks.forEach(([px, py, pr], me) => {
+    // The height at each point (and which peak won it), worked out once: a range's peaks share ground, and each used to work
+    // out all of its own box (on a mountainous map, nearly half the asking was over again). Kept per rock square, as asked.
+    const PER = (CELL / STEP) * (CELL / STEP), slot = new Int32Array(N * N).fill(-1);
+    let hs = new Float64Array(PER * 256), who = new Int16Array(PER * 256), used = 0;
+    const heightAt = (gx: number, gy: number, c: number) => {
+      let q = slot[c];
+      if (q < 0) {
+        q = slot[c] = used++;
+        if (used * PER > hs.length) { const h2 = new Float64Array(hs.length * 2), w2 = new Int16Array(hs.length * 2); h2.set(hs); w2.set(who); hs = h2; who = w2; }
+        hs.fill(NaN, q * PER, used * PER);
+      }
+      const o = q * PER + ((gy % CELL) / STEP) * (CELL / STEP) + (gx % CELL) / STEP;
+      if (hs[o] !== hs[o]) { hs[o] = t.mountainH(gx, gy); who[o] = t.peakOf; }
+      return o;
+    };
+    const one = (me: number) => {
+      const [px, py, pr] = t.peaks[me];
       const mesa = WEST || !!t.kind.mesa, K = WEST ? pr * 11 : mesa ? pr * 17 : 126, R = pr * 1.3; // (a badlands mesa stands taller than a Wild West one) // pixels of height per unit (a mountain's own height grows with its size: see mountainH), and reach in squares
       const gx0 = Math.max(0, Math.floor(px - R)) * CELL, gx1 = Math.min(N, Math.ceil(px + R)) * CELL, gy0 = Math.max(0, Math.floor(py - R)) * CELL, gy1 = Math.min(N, Math.ceil(py + R)) * CELL;
       const W = Math.ceil((gx1 - gx0) / STEP), Hh = Math.ceil((gy1 - gy0) / STEP), hm = new Float32Array(W * Hh).fill(-1), mine = new Uint8Array(W * Hh); // mine: this peak's own part of its range (the rest is drawn by its neighbours, so a range has no seams or doubled rock)
       for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) {
         const gx = gx0 + i * STEP, gy = gy0 + j * STEP, c = t.idx(Math.min(N - 1, Math.floor(gx / CELL)), Math.min(N - 1, Math.floor(gy / CELL)));
         if (t.type[c] !== T.ROCK) continue;
-        const h = t.mountainH(gx, gy); if (h > 0) { hm[j * W + i] = h; mine[j * W + i] = +(t.peakOf === me); }
+        const o = heightAt(gx, gy, c), h = hs[o]; if (h > 0) { hm[j * W + i] = h; mine[j * W + i] = +(who[o] === me); }
       }
       // distance from the rock's edge (two-pass chamfer), so the slopes rise gently from the foot instead of in steps
       const dist = new Float32Array(W * Hh);
@@ -4247,8 +4279,22 @@ export class Game {
         return cv;
       });
       const [, csy] = toScreen((px + 0.5) * CELL, (py + 0.5) * CELL);
-      this.mountains.push({ img: imgs[1], imgs, x: minX, y: minY, sortY: csy });
+      this.mountains.push({ img: imgs[1], imgs, x: minX, y: minY, sortY: csy, me });
+    };
+    const later: number[] = [];
+    t.peaks.forEach(([px, py, pr], me) => {
+      const [sx, sy] = toScreen((px + 0.5) * CELL, (py + 0.5) * CELL), r = pr * 1.3 * CELL * 1.2 + 200; // (its picture's reach on screen, and its height, generously)
+      if (!near || (Math.abs(sx - near[0]) < near[2] + r && Math.abs(sy - near[1]) < near[3] + r)) one(me); else later.push(me);
     });
+    this.mountainsLater = later.length ? { one, left: later } : null;
+  }
+  mountainsLater: { one: (me: number) => void; left: number[] } | null = null;
+  finishMountains() { // the rest, then in the peaks' own order and with every one's shadow, as if all had been built at once
+    const m = this.mountainsLater; if (!m) return;
+    for (const me of m.left.splice(0)) m.one(me);
+    this.mountainsLater = null;
+    this.mountains.sort((a, b) => a.me - b.me);
+    if (this.shadeImg) { this.shadeImg = null; this.shadeWorker?.terminate(); this.shadeWorker = undefined; this.shadeWant = -999; } // (shadows worked out before every mountain stood: again)
   }
   // ---- day and night ----
   // Illumination flares: purely for show (night never hides anything), fired up over fights after dark.

@@ -406,6 +406,14 @@ export class Terrain {
       if (four) { v += snoise(N - 1 - y, x, s, z); v += snoise(mx, my, s, z); v += snoise(N - 1 - my, mx, s, z); } else v += snoise(mx, my, s, z);
       return Math.max(0, Math.min(1, 0.5 + (v / (four ? 4 : 2) - 0.5) * (four ? 2.3 : 1.7)));
     };
+    // Which of a list of round things (ponds, fields, peaks) can reach each square: a square asks only those whose box (x and y
+    // within reach) covers its block of 8 by 8, in the list's own order, so every sum and every "the last one wins" comes out
+    // exactly as when it asked them all (most of making a map was asking every square about every scrap field on it)
+    const reachOf = <F extends number[]>(list: F[], reach: (f: F) => number) => {
+      const B = 8, W = Math.ceil(N / B), cells: number[][] = Array.from({ length: W * W }, () => []);
+      list.forEach((f, k) => { const R = reach(f) + 1, x0 = Math.max(0, Math.floor((f[0] - R) / B)), x1 = Math.min(W - 1, Math.floor((f[0] + R) / B)), y0 = Math.max(0, Math.floor((f[1] - R) / B)), y1 = Math.min(W - 1, Math.floor((f[1] + R) / B)); for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) cells[by * W + bx].push(k); });
+      return (x: number, y: number) => cells[(y >> 3) * W + (x >> 3)];
+    };
     const be = r(18, 26), bd = (HALF - be * Math.SQRT2) / 2, b0: P = [Math.round(C[0] - bd), Math.round(C[1] + bd)]; // the first base: at the left end of the screen's rectangle, be squares in from the edge
     this.bases = orbit(b0);
     const dBase = (x: number, y: number) => { let d = Infinity; for (const [bx, by] of this.bases) d = Math.min(d, dm.hypot(x - bx, y - by)); return d; };
@@ -571,6 +579,7 @@ export class Terrain {
     fields.push([C[0], C[1], 4.5, 2.2]);
     // foothills: a shelf of high ground round every range, ragged at its edge, so a mountain rises off a plateau worth holding (ramps are cut into it below, as into any plateau)
     const foot = (x: number, y: number) => { if (WEST || K.foot === false) return false; for (const [px, py, pr] of peaks) { const R = pr * 1.25 + 7; if (Math.abs(x - px) < R && Math.abs(y - py) < R && dm.hypot(x - px, y - py) < pr * 1.2 + 1 + sn(x, y, 9, 17) * 6) return true; } return false; };
+    const pondsAt = reachOf(ponds, (p) => p[2] * 1.25), fieldsAt = reachOf(fields, (f) => f[2] * 1.3);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       if (!this.inside(x, y)) continue; // off the map: left as it is
       const i = this.idx(x, y), db = dBase(x, y), dr = riverD(x, y);
@@ -586,10 +595,10 @@ export class Terrain {
         if (K.ring === 'water' && causeway(x, y)) t = dr < hw ? T.FORD : T.DIRT; // (a causeway is dry land, fording the river where it meets it)
       }
       if (t !== T.FORD && t !== T.BRIDGE && (sea(x, y) || isle(x, y))) { t = T.WATER; if (K.isles && isle(x, y)) isleAt[i] = 1; }
-      for (const [px, py, pr] of ponds) if (Math.abs(x - px) < pr * 1.25 && Math.abs(y - py) < pr * 1.25 && dm.hypot(x - px, y - py) < pr * (0.8 + sn(x, y, 4, 12) * 0.4)) t = T.WATER; // (the first tests skip squares out of reach of any noise)
+      for (const k of pondsAt(x, y)) { const [px, py, pr] = ponds[k]; if (Math.abs(x - px) < pr * 1.25 && Math.abs(y - py) < pr * 1.25 && dm.hypot(x - px, y - py) < pr * (0.8 + sn(x, y, 4, 12) * 0.4)) t = T.WATER; } // (the first tests skip squares out of reach of any noise)
       for (const lk of lakes) if (Math.abs(x - lk[0]) < lk[2] * 1.1 && Math.abs(y - lk[1]) < lk[2] * 1.1 && dm.hypot(x - lk[0], y - lk[1]) < shoreR(lk, dm.atan2(y - lk[1], x - lk[0]))) t = T.WATER; // lakes, with smooth wavy shores
-      for (const [sx, sy, sr, rich] of fields)
-        if (t !== T.WATER && t !== T.BRIDGE && t !== T.FORD && Math.abs(x - sx) < sr * 1.3 && Math.abs(y - sy) < sr * 1.3 && dm.hypot(x - sx, y - sy) < sr * (0.75 + sn(x, y, 3, 8) * 0.5)) { t = T.SCRAP; this.scrap[i] = Math.round((300 + ch(x, y, 1) * 400) * rich); }
+      for (const k of fieldsAt(x, y)) { const [sx, sy, sr, rich] = fields[k];
+        if (t !== T.WATER && t !== T.BRIDGE && t !== T.FORD && Math.abs(x - sx) < sr * 1.3 && Math.abs(y - sy) < sr * 1.3 && dm.hypot(x - sx, y - sy) < sr * (0.75 + sn(x, y, 3, 8) * 0.5)) { t = T.SCRAP; this.scrap[i] = Math.round((300 + ch(x, y, 1) * 400) * rich); } }
       if (t === T.GRASS && db > 14 && dr > 5 && dc > island + 4 && dFlank(x, y) > 9 && ch(x, y, 2) < 0.004 * K.rocks) t = T.ROCK; // scattered rocks (never on the citadel's island)
       this.type[i] = t;
       let e = 0;
@@ -643,23 +652,24 @@ export class Terrain {
       if (t === T.WATER || t === T.BRIDGE || t === T.FORD || t === T.SCRAP) continue;
       for (let k = 0; k < ridges.length; k++) { const b = ridgeBox[k]; if (x < b[0] || y < b[1] || x > b[2] || y > b[3]) continue; if (lineDist(x, y, ridges[k])[0] < 1.3 + sn(x, y, 5, 14) * 1.1) { this.type[i] = T.ROCK; this.elev[i] = 2; break; } } // (each ridge's box, widened past its widest, skips the squares out of its reach)
     }
+    const peaksAt = reachOf(peaks, (p) => p[2] * 1.3);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { // mountain massifs: impassable rock
       const i = this.idx(x, y), t = this.type[i];
       if (t === T.WATER || t === T.BRIDGE || t === T.FORD) continue;
-      for (const [px, py, pr] of peaks) if (Math.abs(x - px) < pr * 1.3 && Math.abs(y - py) < pr * 1.3 && dm.hypot(x - px, y - py) < pr * (0.65 + sn(x, y, 6, 23) * 0.6)) { this.type[i] = T.ROCK; this.elev[i] = 2; this.scrap[i] = 0; break; }
+      for (const k of peaksAt(x, y)) { const [px, py, pr] = peaks[k]; if (Math.abs(x - px) < pr * 1.3 && Math.abs(y - py) < pr * 1.3 && dm.hypot(x - px, y - py) < pr * (0.65 + sn(x, y, 6, 23) * 0.6)) { this.type[i] = T.ROCK; this.elev[i] = 2; this.scrap[i] = 0; break; } }
     }
     // The lie of the land: a smooth height for every square, so water can run downhill and plants can
     // tell a sunny slope from a shaded one. Plateaus and mountains stand high, river valleys and lake
     // basins sink low, and gentle rolls run between (symmetric noise, so twins match).
     {
-      const H = this.height;
+      const H = this.height, pondsNear = reachOf(ponds, (p) => p[2] * 2.5);
       for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
         const i = this.idx(x, y), e = this.elev[i];
         let h = sn(x, y, 70, 41) * 1.4 + sn(x, y, 26, 42) * 0.4 + (e === 2 ? 2.6 : e === 1 ? 1.3 : 0) + (this.type[i] === T.ROCK ? 1.5 : 0);
         h -= 1.8 * dm.exp(-riverD(x, y) / 10); // the river's valley
         if (K.sea) h -= 2.2 * dm.exp(-Math.max(0, this.edge(x, y) - seaD(x, y)) / 8); // the land falls away to the sea
         for (const lk of lakes) { const d = dm.hypot(x - lk[0], y - lk[1]) / lk[2]; if (d < 2) h -= 1.6 * dm.pow(1 - d / 2, 1.5); } // lake basins
-        for (const [px, py, pr] of ponds) { const d = dm.hypot(x - px, y - py) / pr; if (d < 2.5) h -= 0.8 * (1 - d / 2.5); }
+        for (const k of pondsNear(x, y)) { const [px, py, pr] = ponds[k]; const d = dm.hypot(x - px, y - py) / pr; if (d < 2.5) h -= 0.8 * (1 - d / 2.5); }
         H[i] = h;
       }
       for (let pass = 0; pass < 2; pass++) { const c = H.slice(); for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) { const i = this.idx(x, y); if (this.elev[i]) continue; let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += c[i + dy * N + dx]; H[i] = s / 9; } } // soften the low ground (cliff edges stay sharp)
@@ -1248,13 +1258,13 @@ export class Terrain {
     // Each pixel asks about the ground round it too, so the same spots are asked about several times: while a chunk
     // is painted (aim), the answers for the ground under it are kept. Hard and soft ground type per ground pixel
     // (-1: not yet worked out), and the painted height per screen pixel.
-    const GW = Math.ceil((YC + 2 * YS) * (CH + 40)) + 40, memoH = new Int8Array(GW * GW), memoS = new Int8Array(GW * GW);
+    const GW = Math.ceil((YC + 2 * YS) * (CH + 40)) + 40, memoH = new Int8Array(GW * GW), memoS = new Int8Array(GW * GW), memoM = new Float64Array(GW * GW); // (memoM: a mountain's height, asked five times a pixel at whole ground points)
     const EW = CH + 16, EH = CH + 2 * LIFT + 16, memoE = new Int8Array(EW * EH);
     let gx0 = 1e9, gy0 = 1e9, sx0 = 1e9, sy0 = 1e9;
     this.aim = (i: number) => {
       sx0 = (i % this.cw) * CH - 8; sy0 = Math.floor(i / this.cw) * CH + OY - 8;
       gx0 = Math.floor(toGround(sx0, sy0)[0]) - 20; gy0 = Math.floor(toGround(sx0 + EW, sy0)[1]) - 20; // (the window's left and top corners, with room for the neighbours asked about)
-      memoH.fill(-1); memoS.fill(-1); memoE.fill(-1);
+      memoH.fill(-1); memoS.fill(-1); memoE.fill(-1); if (this.peaks.length) memoM.fill(NaN);
     };
     const typeW = (px: number, py: number, isSoft: boolean) => {
       px = Math.round(px); py = Math.round(py);
@@ -1486,7 +1496,7 @@ export class Terrain {
         }
       }
       if (hard === T.ROCK && this.peaks.length) { // a mountain: relief-shaded from a height map, snow up high, scree at the foot
-        const H = (x: number, y: number) => this.mountainH(x, y);
+        const H = (x: number, y: number) => { const mx = x - gx0, my = y - gy0; if (mx >= 0 && my >= 0 && mx < GW && my < GW) { const i = my * GW + mx; let v = memoM[i]; if (v !== v) memoM[i] = v = this.mountainH(x, y); return v; } return this.mountainH(x, y); }; // (whole ground points: surface is handed rounded ones)
         const hh = H(gx, gy);
         if (hh > -9) {
           const nx = H(gx + 2, gy) - H(gx - 2, gy), ny = H(gx, gy + 2) - H(gx, gy - 2);
